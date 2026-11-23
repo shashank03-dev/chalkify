@@ -1,0 +1,8 @@
+# Routed on the app's own host (/api/auth/*) so the SameSite=Strict, host-only cookies work.
+name = "board-auth"
+main = "index.ts"
+compatibility_date = "2026-11-01"
+compatibility_flags = ["nodejs_compat"]
+# Secrets (wrangler secret put): DATABASE_URL, AUTH_JWT_PRIVATE_JWKS, RESEND_API_KEY
+[vars]
+APP_URL = "https://app.example"

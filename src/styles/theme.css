@@ -1,0 +1,71 @@
+@import "tailwindcss";
+
+/* Brand tokens (spec 2). Light is default; dark follows the OS unless data-theme is set. */
+:root {
+  --c-primary: #3b3fd8;
+  --c-primary-dark: #2a2da8;
+  --c-accent: #ffb020;
+  --c-success: #1fa971;
+  --c-danger: #e5484d;
+  --c-paper: #fcfbf7;
+  --c-ink: #1c1d22;
+  --c-muted: #6b6f7b;
+  --c-surface: #ffffff;
+  --c-border: #e6e4dc;
+  /* AI ink: teacher ink at 85% blended toward Chalk Indigo */
+  --c-ai-ink: color-mix(in srgb, var(--c-ink) 85%, var(--c-primary));
+  --focus-ring: 0 0 0 3px color-mix(in srgb, var(--c-primary) 45%, transparent);
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --c-paper: #14151a;
+    --c-ink: #ecedee;
+    --c-surface: #1c1e25;
+    --c-border: #2c2f38;
+    --c-muted: #9a9eaa;
+    --c-primary: #6e72ff;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --c-paper: #14151a;
+  --c-ink: #ecedee;
+  --c-surface: #1c1e25;
+  --c-border: #2c2f38;
+  --c-muted: #9a9eaa;
+  --c-primary: #6e72ff;
+  color-scheme: dark;
+}
+
+@theme inline {
+  --color-primary: var(--c-primary);
+  --color-primary-dark: var(--c-primary-dark);
+  --color-accent: var(--c-accent);
+  --color-success: var(--c-success);
+  --color-danger: var(--c-danger);
+  --color-paper: var(--c-paper);
+  --color-ink: var(--c-ink);
+  --color-muted: var(--c-muted);
+  --color-surface: var(--c-surface);
+  --color-border: var(--c-border);
+  --color-ai-ink: var(--c-ai-ink);
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-space-grotesk), var(--font-inter), ui-sans-serif, sans-serif;
+  --font-hand: var(--font-teacher, var(--font-kalam)), "Comic Sans MS", cursive;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, monospace;
+}
+
+html, body { background: var(--c-paper); color: var(--c-ink); }
+body { font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
+h1, h2, h3 { font-family: var(--font-display); }
+:focus-visible { outline: none; box-shadow: var(--focus-ring); border-radius: 6px; }
+
+@keyframes chalk-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.35; transform: scale(0.7); } }
+.chalk-pulse { animation: chalk-pulse 1.4s ease-in-out infinite; transform-origin: center; }
+@keyframes ghost-in { from { opacity: 0; } to { opacity: 1; } }
+.ghost-in { animation: ghost-in 120ms ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  .chalk-pulse, .ghost-in { animation: none; }
+}

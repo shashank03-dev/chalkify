@@ -1,0 +1,25 @@
+# Orchestrator + sync room in one Worker so the orchestrator can RPC the room DO directly.
+name = "board-orchestrator"
+main = "index.ts"
+compatibility_date = "2026-11-01"
+compatibility_flags = ["nodejs_compat"]
+
+[[durable_objects.bindings]]
+name = "ORCHESTRATOR"
+class_name = "LectureOrchestrator"
+
+# The rooms live in the board-sync Worker (the one browsers connect to); bind to its class, never host a copy here.
+[[durable_objects.bindings]]
+name = "SYNC_ROOM"
+class_name = "SyncRoom"
+script_name = "board-sync"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["LectureOrchestrator"]
+
+[[r2_buckets]]
+binding = "ASSETS"
+bucket_name = "board-assets"
+
+# Secrets: DEEPGRAM_API_KEY, GEMINI_API_KEY, SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, AUTH_JWKS

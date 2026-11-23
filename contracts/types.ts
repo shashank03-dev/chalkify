@@ -1,4 +1,4 @@
-// Shared contracts for Chalkify. Read-only for sub-agents; request changes in your report.
+// Shared contracts for the app (name lives in BRAND). Read-only for sub-agents; request changes in your report.
 // Import as `@contracts/types`.
 
 // ---------- Gate (spec 4.2, 4.14 A1, 4.15 F1/F2) ----------

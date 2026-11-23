@@ -1,0 +1,9 @@
+node_modules/
+.next/
+.env.local
+.env*.local
+.wrangler/
+coverage/
+test-results/
+playwright-report/
+_parts/*/node_modules/

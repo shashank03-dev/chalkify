@@ -1,0 +1,20 @@
+// Gate thresholds (spec 4.2, A1, edge cases). Tune on recorded lectures.
+export const GATE = {
+  commitThreshold: 0.85,
+  ghostThreshold: 0.6,
+  hysteresisDrop: 0.15,
+  ghostFadeMs: 4000,
+  contextWindowMs: 20_000,
+  minSegmentMs: 1500,
+  cooldownMs: 4000,
+  perNodeRepeatMs: 20_000,
+  gateTimeoutMs: 600,
+  trayTieDelta: 0.1,
+  voiceThreshold: 0.7,
+  minAsrConfidence: 0.6,
+  dismissMuteCount: 3,
+  idleAsrCloseMs: 30_000,
+  confusion: { repeatCount: 3, repeatWindowMs: 120_000, threshold: 1.0 },
+  focusIdleUnlockMs: 10_000,
+  checkpointEveryMs: 15_000,
+} as const;

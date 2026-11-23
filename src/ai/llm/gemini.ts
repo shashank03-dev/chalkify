@@ -26,7 +26,7 @@ export class GeminiProvider implements LlmProvider {
   }
 
   private get gateModel() {
-    return this.o.gateModel ?? "gemini-2.5-flash-lite";
+    return this.o.gateModel ?? "gemini-flash-lite-latest";
   }
 
   /** Explicit cache for the briefing system prompt. Small prompts fall back to implicit prefix caching. */
@@ -68,7 +68,7 @@ export class GeminiProvider implements LlmProvider {
       'Return JSON {"nodes":[{"id","label"}],"edges":[{"from","to","label"}]} with at most 6 nodes: a box-and-arrow diagram of what the teacher said.\n' +
       `Topic: ${req.node?.title ?? "unknown"}\nTranscript: ${req.transcript}`;
     const out = await this.call(
-      this.o.plannerModel ?? "gemini-2.5-flash",
+      this.o.plannerModel ?? "gemini-flash-latest",
       {
         contents: [{ role: "user", parts: [{ text: prompt }] }],
         generationConfig: { responseMimeType: "application/json", temperature: 0.2, maxOutputTokens: 400, thinkingConfig: { thinkingBudget: 128 } },

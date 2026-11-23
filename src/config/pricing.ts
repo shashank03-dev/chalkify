@@ -3,8 +3,8 @@ export const PRICING = {
   checkedOn: "2026-11-23",
   asr: { provider: "deepgram-nova-3", usdPerMinute: 0.0077 },
   llm: {
-    gate: { model: "gemini-2.5-flash-lite", usdPerMInput: 0.1, usdPerMOutput: 0.4, usdPerMCachedInput: 0.025 },
-    planner: { model: "gemini-2.5-flash", usdPerMInput: 0.3, usdPerMOutput: 2.5, usdPerMCachedInput: 0.075 },
+    gate: { model: "gemini-flash-lite-latest", usdPerMInput: 0.1, usdPerMOutput: 0.4, usdPerMCachedInput: 0.025 },
+    planner: { model: "gemini-flash-latest", usdPerMInput: 0.3, usdPerMOutput: 2.5, usdPerMCachedInput: 0.075 },
   },
   fixedMonthlyUsd: { supabasePro: 25, cloudflareWorkers: 5 },
   // Expected range per class-hour from the research report, shown next to actuals.

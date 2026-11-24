@@ -3,8 +3,10 @@
 // - Everything that appears is drawn as ordered strokes: SVG elements with a stroke and no fill, in DOM order
 //   = drawing order. Fills, textures and text fade in after the stroke that bounds them.
 // - The reveal is stepped: it advances in whole frames of MOTION.frameMs (10 fps), never a smooth tween.
-// - Line boil: each drawing is rendered MOTION.boilVariants times with seeds (base seed + variant index) and the
-//   variants are swapped every frame. Render functions stay deterministic for a given (seed, variant).
+// - Line boil: each drawing is rendered MOTION.boilVariants times with seeds (variantSeed) and the variants are
+//   swapped every frame. Render functions stay deterministic for a given (seed, variant). Producers (shapes,
+//   handwriting, doodles) only emit the markup from boilMarkup(); the renderer owns the CSS/JS that plays it:
+//   variant 0 is the one drawn on, and the swapping starts after the draw-on has finished.
 // - The draw-on plays once, only for drawings that appeared just now (see drawIn.ts drawInMode); a reload or a
 //   culled shape coming back never replays it. Only the boil loops.
 // - Reduced motion: no draw-on and no boil; a short fade instead.
@@ -26,3 +28,11 @@ export function toFrames(ms: number): number {
 
 /** Seed for boil variant `i` of a drawing: deterministic, distinct per variant. */
 export const variantSeed = (seed: string, i: number) => (i === 0 ? seed : `${seed}~${i}`);
+
+/** Markup contract for the line boil: one group holding every variant; the renderer animates it. */
+export const BOIL = { group: "data-boil", variant: "data-boil-variant" } as const;
+
+/** Wraps per-variant SVG markup (variant 0 first) into the boil group. One variant = no boil. */
+export function boilMarkup(variants: string[]): string {
+  return `<g ${BOIL.group}="${variants.length}">${variants.map((v, i) => `<g ${BOIL.variant}="${i}">${v}</g>`).join("")}</g>`;
+}

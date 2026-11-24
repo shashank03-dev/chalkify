@@ -25,6 +25,7 @@ export default defineConfig({
         "src/server/**": { statements: 100, branches: 100, functions: 100, lines: 100 },
         "src/canvas/animation/**": { statements: 100, branches: 100, functions: 100, lines: 100 },
         "src/canvas/handwriting/**": { statements: 100, branches: 100, functions: 100, lines: 100 },
+        "src/library/doodles/**": { statements: 100, branches: 100, functions: 100, lines: 100 },
       },
     },
   },

@@ -2,18 +2,48 @@
 // a wrong drawing on a live board is worse than no drawing.
 import { z } from "zod";
 import { resolveComponent } from "./catalog";
-import { DECISION_MAX_ITEMS, NONE, type Decision, type Item } from "./types";
+import { DECISION_MAX_ITEMS, DECISION_MAX_OPS, NONE, type BoardItem, type Decision, type Item, type Op, type Target } from "./types";
 
 export const LIMITS = { title: 80, note: 140, tex: 300, variables: 4, symbol: 12, meaning: 40, nodes: 8, label: 40, edges: 12 } as const;
 
 const str = (max: number) => z.string().trim().min(1).max(max);
 
 const Raw = z.object({
-  action: z.enum(["none", "draw", "undo", "replace_last"]),
+  action: z.enum(["none", "draw", "undo", "replace_last", "command"]),
   confidence: z.number().catch(0),
   items: z.array(z.unknown()).optional(),
   item: z.unknown().optional(), // tolerate the single-item shape too
+  ops: z.array(z.unknown()).optional(),
+  target: z.unknown().optional(),
 });
+
+const RawOp = z.object({
+  op: z.enum(["clear", "zoom_in", "zoom_out", "zoom_fit", "back", "remove", "zoom_to", "highlight", "enlarge", "shrink"]),
+  target: z.unknown().optional(),
+});
+const TARGETED = new Set(["remove", "zoom_to", "highlight", "enlarge", "shrink"]);
+
+/**
+ * The model names drawings by the short refs the prompt listed ("s3", or "s3.root" for a part).
+ * Maps a ref back to the real id; an unknown drawing is null, an unknown part falls back to the whole drawing.
+ */
+export function resolveRef(ref: unknown, board: BoardItem[]): Target | null {
+  if (typeof ref !== "string") return null;
+  const m = /^s(\d+)(?:\.(.+))?$/.exec(ref.trim());
+  const item = m ? board[Number(m[1]) - 1] : undefined;
+  if (!item) return null;
+  const part = m![2];
+  return part && item.parts?.some((p) => p.id === part) ? { id: item.id, part } : { id: item.id };
+}
+
+function toOp(raw: unknown, board: BoardItem[]): Op | null {
+  const p = RawOp.safeParse(raw);
+  if (!p.success) return null;
+  const { op } = p.data;
+  if (!TARGETED.has(op)) return { op } as Op;
+  const target = resolveRef(p.data.target, board);
+  return target ? ({ op, target } as Op) : null;
+}
 
 const Component = z.object({ kind: z.literal("component"), component: z.string(), params: z.unknown().optional(), title: str(LIMITS.title).optional() });
 const Formula = z.object({
@@ -55,7 +85,8 @@ function toItem(raw: unknown): Item | null {
   }
 }
 
-export function parseDecision(text: string): Decision {
+/** `board` is the list the prompt showed, in the same order, so refs like "s3" can be resolved. */
+export function parseDecision(text: string, board: BoardItem[] = []): Decision {
   let json: unknown;
   try {
     json = JSON.parse(text);
@@ -68,7 +99,11 @@ export function parseDecision(text: string): Decision {
   const { action } = r.data;
   if (action === "none") return NONE;
   if (action === "undo") return { action, confidence, items: [] };
+  const ops = (r.data.ops ?? []).slice(0, 10).map((o) => toOp(o, board)).filter((o): o is Op => o !== null).slice(0, DECISION_MAX_OPS);
+  if (action === "command") return ops.length ? { action, confidence, items: [], ops } : NONE;
   const raw = r.data.items ?? (r.data.item === undefined ? [] : [r.data.item]);
   const items = raw.slice(0, DECISION_MAX_ITEMS).map(toItem).filter((i): i is Item => i !== null);
-  return items.length ? { action, confidence, items } : NONE;
+  if (!items.length) return ops.length ? { action: "command", confidence, items: [], ops } : NONE;
+  const replaces = action === "replace_last" ? resolveRef(r.data.target, board) : null;
+  return { action, confidence, items, ...(ops.length ? { ops } : {}), ...(replaces ? { replaces } : {}) };
 }

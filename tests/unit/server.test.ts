@@ -106,6 +106,19 @@ describe("decideWithGemini", () => {
     expect(f).toHaveBeenCalledTimes(3);
   });
 
+  it("a used-up daily quota is 'quota' and not retried; a busy answer in the round still earns a second round", async () => {
+    const day = () => new Response('{"error":{"message":"Generate content requests per day limit exceeded"}}', { status: 429 });
+    const f = vi.fn(async () => day());
+    expect(await decideWithGemini(CTX, { apiKey: "k", fetchFn: f as unknown as typeof fetch })).toEqual({ ok: false, error: "quota" });
+    expect(f).toHaveBeenCalledTimes(2); // one round: quota does not come back in seconds
+    const unreadable = new Response("x", { status: 429 });
+    vi.spyOn(unreadable, "text").mockRejectedValue(new Error("stream"));
+    const seq = [day(), unreadable, day(), day()];
+    const g = vi.fn(async () => seq.shift()!);
+    expect(await decideWithGemini(CTX, { apiKey: "k", fetchFn: g as unknown as typeof fetch })).toEqual({ ok: false, error: "quota" });
+    expect(g).toHaveBeenCalledTimes(4); // the unreadable 429 counted as busy, so a second round ran
+  });
+
   it("parts without text count as an empty answer (busy)", async () => {
     const seq = [new Response(JSON.stringify({ candidates: [{ content: { parts: [{}] } }] })), gemini(DRAW)];
     const f = vi.fn(async () => seq.shift()!);
@@ -197,5 +210,10 @@ describe("handlers", () => {
     const r = await p;
     vi.useRealTimers();
     expect([r.status, await r.json()]).toEqual([503, { error: "busy" }]);
+  });
+
+  it("decide: a used-up daily quota maps to 503 quota", async () => {
+    const r = await decideHandler(req(CTX), deps({ GEMINI_API_KEY: "k" }, vi.fn(async () => new Response("requests per day", { status: 429 }))));
+    expect([r.status, await r.json()]).toEqual([503, { error: "quota" }]);
   });
 });

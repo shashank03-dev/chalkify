@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { catalog, resolveComponent } from "@/board/catalog";
-import { LIMITS, parseDecision } from "@/board/decision";
+import { LIMITS, parseDecision, resolveRef } from "@/board/decision";
 import { systemPrompt, userPrompt } from "@/board/prompt";
-import { itemKey, itemTitle, normText, NONE } from "@/board/types";
+import { itemKey, itemTitle, normText, NONE, type BoardItem } from "@/board/types";
 
 const j = (v: unknown) => JSON.stringify(v);
 
@@ -79,6 +79,39 @@ describe("parseDecision", () => {
   });
 });
 
+describe("orders and refs", () => {
+  const board: BoardItem[] = [
+    { id: "shape:a", kind: "note", title: "Trees" },
+    { id: "shape:b", kind: "diagram", title: "Tree", parts: [{ id: "root", label: "Root" }] },
+  ];
+  it("resolves s<n> and s<n>.<part> refs; unknown drawing is null, unknown part is the whole drawing", () => {
+    expect(resolveRef("s2.root", board)).toEqual({ id: "shape:b", part: "root" });
+    expect(resolveRef(" s1 ", board)).toEqual({ id: "shape:a" });
+    expect(resolveRef("s2.leaf", board)).toEqual({ id: "shape:b" });
+    expect(resolveRef("s1.root", board)).toEqual({ id: "shape:a" }); // s1 has no parts
+    expect(resolveRef("s9", board)).toBeNull();
+    expect(resolveRef("shape:b", board)).toBeNull();
+    expect(resolveRef(3, board)).toBeNull();
+  });
+  it("command: keeps the first 3 valid ops, drops bad ones and ops whose target is unknown", () => {
+    const d = parseDecision(j({ action: "command", confidence: 0.9, ops: [{ op: "highlight", target: "s2.root" }, { op: "dance" }, { op: "remove", target: "s7" }, { op: "zoom_in" }, { op: "clear" }, { op: "back" }] }), board);
+    expect(d).toEqual({ action: "command", confidence: 0.9, items: [], ops: [{ op: "highlight", target: { id: "shape:b", part: "root" } }, { op: "zoom_in" }, { op: "clear" }] });
+    expect(parseDecision(j({ action: "command", confidence: 0.9, ops: [{ op: "remove" }] }), board)).toEqual(NONE);
+    expect(parseDecision(j({ action: "command", confidence: 0.9 }))).toEqual(NONE);
+  });
+  it("draw may carry ops; a draw whose items are all invalid but has ops becomes a command", () => {
+    const n = { kind: "note", text: "Root" };
+    expect(parseDecision(j({ action: "draw", confidence: 0.9, items: [n], ops: [{ op: "zoom_fit" }] }), board)).toEqual({ action: "draw", confidence: 0.9, items: [{ kind: "note", style: "text", text: "Root" }], ops: [{ op: "zoom_fit" }] });
+    expect(parseDecision(j({ action: "draw", confidence: 0.9, items: [{ kind: "bad" }], ops: [{ op: "zoom_fit" }] }), board)).toEqual({ action: "command", confidence: 0.9, items: [], ops: [{ op: "zoom_fit" }] });
+  });
+  it("replace_last carries the resolved target; draw ignores target", () => {
+    const n = { kind: "note", text: "x" };
+    expect(parseDecision(j({ action: "replace_last", confidence: 0.9, items: [n], target: "s1" }), board).replaces).toEqual({ id: "shape:a" });
+    expect(parseDecision(j({ action: "replace_last", confidence: 0.9, items: [n], target: "s9" }), board).replaces).toBeUndefined();
+    expect(parseDecision(j({ action: "draw", confidence: 0.9, items: [n], target: "s1" }), board).replaces).toBeUndefined();
+  });
+});
+
 describe("itemKey", () => {
   it("keys drawings by content, not by the name the model gave them", () => {
     expect(itemKey({ kind: "formula", tex: "F = m a", variables: [], title: "A" })).toBe(itemKey({ kind: "formula", tex: "F=ma", variables: [], title: "B" }));
@@ -99,7 +132,17 @@ describe("prompts", () => {
   });
   it("user prompt lists the board, or says it is empty", () => {
     expect(userPrompt({ recent: "r", fresh: "f", board: [] })).toBe("BOARD:\n(empty)\n\nRECENT:\nr\n\nFRESH:\nf");
-    expect(userPrompt({ recent: "r", fresh: "f", board: [{ id: "1", kind: "formula", title: "F = ma" }] })).toContain("- formula: F = ma");
-    expect(userPrompt({ recent: "r", fresh: "f", board: [{ id: "1", kind: "note", title: "Speed", heading: true }] })).toContain("- topic heading (names the topic only): Speed");
+    expect(userPrompt({ recent: "r", fresh: "f", board: [{ id: "1", kind: "formula", title: "F = ma" }] })).toContain("- s1 formula: F = ma (newest)");
+    expect(userPrompt({ recent: "r", fresh: "f", board: [{ id: "1", kind: "note", title: "Speed", heading: true }] })).toContain("- s1 topic heading (names the topic only): Speed");
+  });
+  it("user prompt gives refs, parts, newest and off-screen marks", () => {
+    const p = userPrompt({ recent: "r", fresh: "f", board: [
+      { id: "1", kind: "diagram", title: "Tree", parts: [{ id: "root", label: "Root" }], inView: false },
+      { id: "2", kind: "note", title: "Stem" },
+      { id: "3", kind: "note", title: "Leaves", inView: true },
+    ] });
+    expect(p).toContain("- s2 note: Stem\n");
+    expect(p).toContain('- s1 diagram: Tree (off screen) | parts: s1.root "Root"');
+    expect(p).toContain("- s3 note: Leaves (newest)");
   });
 });

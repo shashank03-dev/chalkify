@@ -88,7 +88,7 @@ test.describe("with a working mic", () => {
 
     await page.keyboard.press("z");
     await expect.poll(() => aiShapes(page)).toHaveLength(1);
-    await expect(page.getByTestId("mic-status")).toHaveText("Removed the last drawing");
+    await expect(page.getByTestId("mic-status")).toHaveText("Undone");
   });
 
   test("the preview's Add button works without a keyboard", async ({ page }) => {
@@ -115,6 +115,37 @@ test.describe("with a working mic", () => {
     await page.keyboard.press("z");
     expect(await aiShapes(page)).toHaveLength(1);
     await expect(page.locator("#probe")).toHaveValue("z");
+  });
+
+  test("spoken orders: erase the board and undo it without the model; highlight a diagram part the model names", async ({ page }) => {
+    await fakeDeepgram(page);
+    const tree = { action: "draw", confidence: 0.95, items: [{ kind: "diagram", title: "Tree", nodes: [{ id: "root", label: "Root" }, { id: "kid", label: "Child" }], edges: [{ from: "root", to: "kid" }] }] };
+    let calls = 0;
+    await page.route("**/api/asr/token", (r) => r.fulfill({ json: { token: "t", expiresIn: 30 } }));
+    await page.route("**/api/board/decide", (r) => {
+      calls++;
+      const ctx = r.request().postDataJSON() as { board: { id: string; parts?: { id: string }[] }[] };
+      const decision = ctx.board.length
+        ? { action: "command", confidence: 0.95, items: [], ops: [{ op: "highlight", target: { id: ctx.board[0]!.id, part: ctx.board[0]!.parts![0]!.id } }] }
+        : tree;
+      return r.fulfill({ json: { decision, ms: 5 } });
+    });
+    await startListening(page);
+    const say = (t: string) => page.evaluate((x) => (window as unknown as { __dg: { say(t: string): void } }).__dg.say(x), t);
+    const rings = () => page.evaluate(() => (window as unknown as { __chalkEditor: { getCurrentPageShapes(): { meta: Record<string, unknown> }[] } }).__chalkEditor.getCurrentPageShapes().filter((s) => s.meta.origin === "highlight").length);
+
+    await say("A tree has a root and children.");
+    await expect.poll(() => aiShapes(page)).toEqual(["chalk-freeform"]);
+    await say("Erase the board.");
+    await expect.poll(() => aiShapes(page)).toEqual([]);
+    await expect(page.getByTestId("mic-status")).toContainText("Board cleared");
+    await say("Undo.");
+    await expect.poll(() => aiShapes(page)).toEqual(["chalk-freeform"]);
+    expect(calls).toBe(1); // both orders ran in the browser
+
+    await say("Now point out the root in that diagram.");
+    await expect.poll(rings).toBe(1);
+    expect(await aiShapes(page)).toEqual(["chalk-freeform"]); // the ring is not a lesson drawing
   });
 
   test("drawings animate in once, the camera frames them, and a reload keeps the board without replaying", async ({ page }) => {

@@ -63,7 +63,7 @@ describe("parseMessage", () => {
     expect(parseMessage(JSON.stringify(results("Today we learn forces", true)))).toEqual({ type: "final", text: "Today we learn forces", sentenceEnd: false });
     expect(parseMessage(JSON.stringify(results("Force is mass times acceleration.", true)))).toEqual({ type: "final", text: "Force is mass times acceleration.", sentenceEnd: true });
     expect(parseMessage(JSON.stringify(results("so the block", true, true)))).toMatchObject({ sentenceEnd: true });
-    expect(parseMessage(JSON.stringify(results("so the", false)))).toEqual({ type: "speech" });
+    expect(parseMessage(JSON.stringify(results("so the", false)))).toEqual({ type: "speech", text: "so the" });
     expect(parseMessage(JSON.stringify({ type: "UtteranceEnd" }))).toEqual({ type: "utterance_end" });
     expect(parseMessage(JSON.stringify(results("  ", true)))).toBeNull();
     expect(parseMessage(JSON.stringify({ type: "Results", is_final: true }))).toBeNull();

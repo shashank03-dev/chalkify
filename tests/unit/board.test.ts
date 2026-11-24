@@ -4,9 +4,10 @@ import { CAMERA, CameraFollow, easeInOutCubic, type CameraEditor } from "@/board
 import { fetchAsrToken, postDecide } from "@/board/client";
 import { Listener, micErrorState, statusFor, type StartCapture } from "@/board/listener";
 import { nextSlot, PLACE } from "@/board/place";
-import { buildShape, NOTE, TldrawBoardPort } from "@/board/tldrawPort";
+import { buildShape, HIGHLIGHT, NOTE, ringShape, TldrawBoardPort } from "@/board/tldrawPort";
 import type { BrowserAsr } from "@/board/asr";
-import type { Item } from "@/board/types";
+import { PARTS_MAX, type Item } from "@/board/types";
+import { registry } from "@/library/registry";
 
 const size = { w: 300, h: 100 };
 const overlaps = (a: Rect, b: Rect) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
@@ -186,6 +187,7 @@ describe("client", () => {
     expect(await call(res(200, { decision: d }))).toEqual({ ok: true, decision: d, ms: 0 });
     expect(await call(res(429, { error: "rate_limited" }))).toEqual({ ok: false, error: "limited" });
     expect(await call(res(503, { error: "busy" }))).toEqual({ ok: false, error: "busy" });
+    expect(await call(res(503, { error: "quota" }))).toEqual({ ok: false, error: "quota" });
     expect(await call(res(503, { error: "ai_not_configured" }))).toEqual({ ok: false, error: "failed" });
     expect(await call(res(500, "<html>"))).toEqual({ ok: false, error: "failed" });
     expect(await call(new Error("offline"))).toEqual({ ok: false, error: "failed" });
@@ -231,13 +233,31 @@ describe("TldrawBoardPort", () => {
   type S = { id: string; type: string; x: number; y: number; props: Record<string, unknown>; meta: Record<string, unknown> };
   function fakeEditor(initial: S[] = []) {
     const shapes = [...initial];
+    const camera = { x: 0, y: 0, z: 1 };
+    const del = (id: string) => shapes.splice(shapes.findIndex((s) => s.id === id), 1);
     return {
       shapes,
+      camera,
+      viewport: { x: -10_000, y: -10_000, w: 20_000, h: 20_000 },
       getCurrentPageShapes: () => shapes,
-      getShapePageBounds: (s: S) => (s.props.w === undefined ? undefined : { x: s.x, y: s.y, w: Number(s.props.w), h: Number(s.props.h) }),
+      getShapePageBounds: (s: S | string) => {
+        const x = typeof s === "string" ? shapes.find((y) => y.id === s) : s;
+        return !x || x.props.w === undefined ? undefined : { x: x.x, y: x.y, w: Number(x.props.w), h: Number(x.props.h) };
+      },
+      getViewportPageBounds() { return this.viewport; },
       createShape: vi.fn((p: S) => shapes.push(p)),
+      createShapes: vi.fn((ps: S[]) => shapes.push(...ps)),
       getShape: (id: string) => shapes.find((s) => s.id === id),
-      deleteShape: vi.fn((id: string) => shapes.splice(shapes.findIndex((s) => s.id === id), 1)),
+      deleteShape: vi.fn(del),
+      deleteShapes: vi.fn((ids: string[]) => ids.forEach(del)),
+      getCamera: () => ({ ...camera }),
+      setCamera: vi.fn((c: { x: number; y: number; z: number }) => Object.assign(camera, c)),
+      zoomIn: vi.fn(() => (camera.z *= 2)),
+      zoomOut: vi.fn(() => (camera.z /= 2)),
+      zoomToFit: vi.fn(() => (camera.z = 0.5)),
+      screenToPage: (p: { x: number; y: number }) => ({ x: p.x / 2, y: p.y / 2 }),
+      run: vi.fn((fn: () => void) => fn()),
+      resizeShape: vi.fn(),
     };
   }
   const heading: Item = { kind: "note", style: "heading", text: "Forces" };
@@ -248,12 +268,12 @@ describe("TldrawBoardPort", () => {
     const ed = fakeEditor([hand, ghostless]);
     const follow = vi.fn();
     let t = 100;
-    const port = new TldrawBoardPort(ed as never, { follow } as never, () => t++);
+    const port = new TldrawBoardPort(ed as never, { follow } as never, { now: () => t++ });
     const id1 = port.create(heading)!;
     const id2 = port.create({ kind: "formula", tex: "F = m a", variables: [], title: "F = ma" })!;
     const s1 = ed.shapes.find((s) => s.id === id1)!;
     const s2 = ed.shapes.find((s) => s.id === id2)!;
-    expect(s1.meta).toEqual({ origin: "ai", ai_kind: "note", title: "Forces", ai_key: "note:forces", appear_at: 100, heading: true });
+    expect(s1.meta).toEqual({ origin: "ai", ai_kind: "note", title: "Forces", ai_key: "note:forces", appear_at: 100, base_w: s1.props.w, heading: true });
     expect(s1.y).toBeGreaterThanOrEqual(50); // stepped below the hand drawing
     expect(s2.y).toBeGreaterThan(s1.y);
     expect(follow).not.toHaveBeenCalled(); // create draws; the session frames with reveal()
@@ -265,7 +285,7 @@ describe("TldrawBoardPort", () => {
     follow.mockClear();
     port.reveal(["shape:gone"]);
     expect(follow).not.toHaveBeenCalled();
-    expect(port.items()).toEqual([{ id: id1, kind: "note", title: "Forces", heading: true, key: "note:forces" }, { id: id2, kind: "formula", title: "F = ma", key: "formula:F=ma" }]);
+    expect(port.items()).toEqual([{ id: id1, kind: "note", title: "Forces", heading: true, key: "note:forces", inView: true }, { id: id2, kind: "formula", title: "F = ma", key: "formula:F=ma", inView: true }]);
     expect(port.slotFor(heading).y).toBeGreaterThan(s2.y);
     port.focus({ x: 1, y: 2, w: 3, h: 4 });
     expect(follow).toHaveBeenLastCalledWith({ x: 1, y: 2, w: 3, h: 4 });
@@ -288,8 +308,8 @@ describe("TldrawBoardPort", () => {
     expect(port.create(bad)).toBeNull();
     expect(port.slotFor(bad)).toEqual({ x: 0, y: 0, w: 320, h: 220 });
     const id = port.create(heading)!;
-    expect(port.remove(id)).toBe(true);
-    expect(port.remove(id)).toBe(false);
+    expect(port.remove([id])?.ids).toEqual([id]);
+    expect(port.remove([id])).toBeNull();
   });
 
   it("orders AI shapes without appear_at first and tolerates a missing title", () => {
@@ -300,6 +320,160 @@ describe("TldrawBoardPort", () => {
       { id: "d", type: "chalk-hand", x: 0, y: 0, props: { w: 1, h: 1 }, meta: { origin: "ai", ai_kind: "note" } },
     ]);
     expect(new TldrawBoardPort(ed as never, null).items().map((i) => i.id)).toEqual(["a", "d", "b", "c"]);
-    expect(new TldrawBoardPort(ed as never, null).items()[0]).toEqual({ id: "a", kind: "note", title: "" });
+    expect(new TldrawBoardPort(ed as never, null).items()[0]).toEqual({ id: "a", kind: "note", title: "", inView: true });
+  });
+
+  const tree: Item = { kind: "diagram", title: "Tree", nodes: [{ id: "root", label: "Root" }, { id: "kid", label: "Child" }], edges: [{ from: "root", to: "kid" }] };
+
+  it("stores parts: diagram nodes and formula symbols with boxes, component parts by id; sends them trimmed", () => {
+    const ed = fakeEditor();
+    const port = new TldrawBoardPort(ed as never, null);
+    const d = port.create(tree)!;
+    const f = port.create({ kind: "formula", tex: "F = m a", variables: [{ symbol: "F", meaning: "net force" }], title: "F = ma" })!;
+    const c = port.create({ kind: "component", component: "cmp_binary_tree", version: "1.0.0", params: {}, title: "BST" })!;
+    const items = port.items();
+    expect(items.find((i) => i.id === d)!.parts).toEqual([{ id: "root", label: "Root" }, { id: "kid", label: "Child" }]);
+    expect(items.find((i) => i.id === f)!.parts).toEqual([{ id: "v1", label: "F: net force" }]);
+    const cp = items.find((i) => i.id === c)!.parts!;
+    expect(cp.length).toBeGreaterThan(0);
+    expect(cp.length).toBeLessThanOrEqual(PARTS_MAX);
+    expect(cp.every((p) => !p.label.includes("_"))).toBe(true);
+    ed.viewport = { x: 1e6, y: 1e6, w: 10, h: 10 };
+    expect(port.items()[0]!.inView).toBe(false);
+  });
+
+  it("a component whose renderer throws still draws, just without parts", () => {
+    const real = registry.get("cmp_binary_tree", "1.0.0")!;
+    const spy = vi.spyOn(registry, "get").mockReturnValue({ ...real, render: () => { throw new Error("x"); } } as never);
+    try {
+      const b = buildShape({ kind: "component", component: "cmp_binary_tree", version: "1.0.0", params: {}, title: "t" }, "s");
+      expect(b?.type).toBe("chalk-component");
+      expect(b?.parts).toEqual([]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("clear takes everything but the highlight ring, restore puts it back without new ids", () => {
+    const hand: S = { id: "shape:hand", type: "draw", x: 0, y: 0, props: { w: 10, h: 10 }, meta: {} };
+    const ed = fakeEditor([hand]);
+    const port = new TldrawBoardPort(ed as never, null, { setTimeout: () => 1, clearTimeout: () => undefined });
+    const a = port.create(heading)!;
+    expect(port.highlight({ id: a })).toBe(true);
+    const snap = port.clear()!;
+    expect(snap.ids.sort()).toEqual([a, "shape:hand"].sort());
+    expect(ed.shapes).toHaveLength(0); // the ring went too: nothing left to point at
+    expect(port.clear()).toBeNull();
+    ed.shapes.push({ ...hand }); // something with the same id came back meanwhile
+    port.restore(snap);
+    expect(ed.shapes.map((s) => s.id).sort()).toEqual([a, "shape:hand"].sort());
+  });
+
+  it("camera orders: zoom in/out/fit remember the view, back returns to it", () => {
+    const ed = fakeEditor();
+    const port = new TldrawBoardPort(ed as never, null, { reducedMotion: () => true });
+    expect(port.camera("back")).toBe(false);
+    port.camera("zoom_in");
+    port.camera("zoom_out");
+    port.camera("zoom_fit");
+    expect(ed.camera.z).toBe(0.5);
+    expect(port.camera("back")).toBe(true);
+    expect(ed.setCamera).toHaveBeenLastCalledWith({ x: 0, y: 0, z: 1 }, { animation: { duration: 0, easing: expect.any(Function) } });
+    for (let i = 0; i < 25; i++) port.camera("zoom_in"); // the view stack is bounded
+    let backs = 0;
+    while (port.camera("back")) backs++;
+    expect(backs).toBe(20);
+    new TldrawBoardPort(ed as never, null).camera("zoom_in"); // default motion
+    expect(ed.zoomIn).toHaveBeenLastCalledWith(undefined, { animation: { duration: CAMERA.durationMs, easing: expect.any(Function) } });
+  });
+
+  it("zoomTo frames a drawing, a stored part box (scaled), a DOM-measured part, or the drawing when unmeasurable", () => {
+    const ed = fakeEditor();
+    const show = vi.fn();
+    let dom: { x: number; y: number; w: number; h: number } | null = { x: 100, y: 100, w: 40, h: 20 };
+    const port = new TldrawBoardPort(ed as never, { show } as never, { partScreenRect: () => dom });
+    const d = port.create(tree)!;
+    const c = port.create({ kind: "component", component: "cmp_binary_tree", version: "1.0.0", params: {}, title: "BST" })!;
+    const shape = ed.shapes.find((s) => s.id === d)!;
+    const whole = { x: shape.x, y: shape.y, w: Number(shape.props.w), h: Number(shape.props.h) };
+    expect(port.zoomTo({ id: "nope" })).toBe(false);
+    expect(port.zoomTo({ id: d })).toBe(true);
+    expect(show).toHaveBeenLastCalledWith(whole, CAMERA.maxZoom);
+    shape.props.w = Number(shape.props.w) * 2; // the teacher resized it
+    shape.props.h = Number(shape.props.h) * 2;
+    const root = (shape.meta.parts as { id: string; bbox: { x: number; y: number; w: number; h: number } }[])[0]!.bbox;
+    port.zoomTo({ id: d, part: "root" });
+    expect(show).toHaveBeenLastCalledWith({ x: shape.x + root.x * 2, y: shape.y + root.y * 2, w: root.w * 2, h: root.h * 2 }, CAMERA.partMaxZoom);
+    const part = (ed.shapes.find((s) => s.id === c)!.meta.parts as { id: string }[])[0]!.id;
+    port.zoomTo({ id: c, part });
+    expect(show).toHaveBeenLastCalledWith({ x: 50, y: 50, w: 20, h: 10 }, CAMERA.partMaxZoom);
+    dom = null;
+    const cs = ed.shapes.find((s) => s.id === c)!;
+    port.zoomTo({ id: c, part });
+    expect(show).toHaveBeenLastCalledWith({ x: cs.x, y: cs.y, w: Number(cs.props.w), h: Number(cs.props.h) }, CAMERA.partMaxZoom);
+    ed.shapes.push({ id: "shape:nobounds", type: "draw", x: 0, y: 0, props: {}, meta: {} });
+    expect(port.zoomTo({ id: "shape:nobounds" })).toBe(false);
+    shape.meta.base_w = 0; // old shapes without a base width: no scaling
+    show.mockClear();
+    port.zoomTo({ id: d, part: "root" });
+    expect(show.mock.calls[0]![0].w).toBe(root.w);
+  });
+
+  it("highlight draws one red ring at a time outside undo, and removes it after a few seconds", () => {
+    const ed = fakeEditor();
+    const timers: (() => void)[] = [];
+    const cleared: unknown[] = [];
+    const show = vi.fn();
+    const port = new TldrawBoardPort(ed as never, { show } as never, { setTimeout: (fn) => (timers.push(fn), timers.length), clearTimeout: (t) => void cleared.push(t), now: () => 7 });
+    const d = port.create(tree)!;
+    expect(port.highlight({ id: "nope" })).toBe(false);
+    expect(port.highlight({ id: d, part: "root" })).toBe(true);
+    const rings = () => ed.shapes.filter((s) => s.meta.origin === "highlight");
+    expect(rings()).toHaveLength(1);
+    expect(rings()[0]).toMatchObject({ type: "chalk-freeform", isLocked: true, meta: { origin: "highlight", appear_at: 7 } });
+    expect(String(rings()[0]!.props.svg)).toContain(HIGHLIGHT.color);
+    expect(ed.run).toHaveBeenCalledWith(expect.any(Function), { history: "ignore" });
+    expect(show).not.toHaveBeenCalled(); // already in view
+    expect(port.items().map((i) => i.id)).toEqual([d]); // the ring is not a lesson drawing
+    port.highlight({ id: d, part: "kid" });
+    expect(rings()).toHaveLength(1);
+    expect(cleared).toEqual([1]);
+    ed.viewport = { x: 1e6, y: 1e6, w: 10, h: 10 };
+    port.highlight({ id: d });
+    expect(show).toHaveBeenCalledTimes(1); // off screen: brought into view
+    timers.at(-1)!();
+    expect(rings()).toHaveLength(0);
+    ed.shapes.push({ id: "ring-gone-already", type: "x", x: 0, y: 0, props: {}, meta: {} });
+    port.highlight({ id: d });
+    ed.shapes.splice(ed.shapes.findIndex((s) => s.meta.origin === "highlight"), 1); // deleted by hand
+    timers.at(-1)!();
+    vi.useFakeTimers();
+    try {
+      const real = new TldrawBoardPort(ed as never, null); // real timers by default
+      real.highlight({ id: d });
+      real.highlight({ id: d });
+      vi.runAllTimers();
+      expect(rings()).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("ringShape loops around the box with padding", () => {
+    const g = ringShape({ x: 100, y: 50, w: 200, h: 80 });
+    expect(g.x).toBeLessThan(100);
+    expect(g.w).toBeGreaterThan(200);
+    expect(g.svg.startsWith("<svg")).toBe(true);
+    expect(g.svg).not.toContain("NaN");
+  });
+
+  it("scale resizes about the centre", () => {
+    const ed = fakeEditor();
+    const port = new TldrawBoardPort(ed as never, null);
+    const d = port.create(heading)!;
+    const s = ed.shapes.find((x) => x.id === d)!;
+    expect(port.scale({ id: d }, 1.5)).toBe(true);
+    expect(ed.resizeShape).toHaveBeenCalledWith(d, { x: 1.5, y: 1.5 }, { scaleOrigin: { x: s.x + Number(s.props.w) / 2, y: s.y + Number(s.props.h) / 2 } });
+    expect(port.scale({ id: "nope" }, 2)).toBe(false);
   });
 });

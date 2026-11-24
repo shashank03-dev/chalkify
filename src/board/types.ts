@@ -6,16 +6,42 @@ export type Item =
   | { kind: "diagram"; title: string; nodes: { id: string; label: string }[]; edges: { from: string; to: string; label?: string }[] }
   | { kind: "note"; style: "heading" | "text"; text: string };
 
-export type Action = "none" | "draw" | "undo" | "replace_last";
+export type Action = "none" | "draw" | "undo" | "replace_last" | "command";
+
+/** A drawing on the board, or one named part of it (a diagram node, a component part, a formula symbol). */
+export interface Target {
+  id: string;
+  part?: string;
+}
+
+/** An order to the board itself, from the browser grammar (commands.ts) or the model. */
+export type Op =
+  | { op: "clear" | "zoom_in" | "zoom_out" | "zoom_fit" | "back" }
+  | { op: "remove" | "zoom_to" | "highlight" | "enlarge" | "shrink"; target: Target };
+
+export type OpName = Op["op"];
 
 export interface Decision {
   action: Action;
   confidence: number;
   /** In the order the teacher said them; empty for none and undo. At most DECISION_MAX_ITEMS. */
   items: Item[];
+  /** Orders to the board, run before the items are drawn. At most DECISION_MAX_OPS. */
+  ops?: Op[];
+  /** For replace_last: the drawing the items replace (default: the last AI drawing). */
+  replaces?: Target;
 }
 
 export const DECISION_MAX_ITEMS = 3;
+export const DECISION_MAX_OPS = 3;
+/** Parts sent per drawing, so the decide request stays well under its 16 KB cap. */
+export const PARTS_MAX = 12;
+
+/** A named part of a drawing, with its box relative to the shape's top-left when known. */
+export interface Part {
+  id: string;
+  label: string;
+}
 
 /** An AI drawing on the board, as the model sees it. */
 export interface BoardItem {
@@ -26,6 +52,10 @@ export interface BoardItem {
   heading?: boolean;
   /** Content key (see itemKey): the same key twice is a duplicate. */
   key?: string;
+  /** Named parts the teacher can point at ("the root node"). */
+  parts?: Part[];
+  /** On screen right now. */
+  inView?: boolean;
 }
 
 export interface DecideContext {
@@ -37,7 +67,7 @@ export interface DecideContext {
   board: BoardItem[];
 }
 
-export type DecideResult = { ok: true; decision: Decision; ms: number } | { ok: false; error: "busy" | "failed" | "limited" };
+export type DecideResult = { ok: true; decision: Decision; ms: number } | { ok: false; error: "busy" | "failed" | "limited" | "quota" };
 
 export const NONE: Decision = { action: "none", confidence: 0, items: [] };
 

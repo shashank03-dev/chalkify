@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { BoardSession, SESSION, type BoardPort, type Clock, type SessionState } from "@/board/session";
-import { itemKey, type BoardItem, type DecideContext, type DecideResult, type Decision, type Item } from "@/board/types";
+import { BoardSession, SESSION, type BoardPort, type Clock, type Removed, type SessionState } from "@/board/session";
+import { itemKey, type BoardItem, type DecideContext, type DecideResult, type Decision, type Item, type Op, type Target } from "@/board/types";
 
 const note = (text: string, style: "heading" | "text" = "text"): Item => ({ kind: "note", style, text });
 const formula = (title: string): Item => ({ kind: "formula", tex: "F = m a", variables: [], title });
@@ -50,12 +50,27 @@ class FakeBoard implements BoardPort {
     this.list.push({ id, kind: item.kind, title: item.kind === "note" ? item.text : item.title, item });
     return id;
   }
-  remove(id: string) {
-    const i = this.list.findIndex((x) => x.id === id);
-    if (i < 0) return false;
-    this.list.splice(i, 1);
+  ops: string[] = [];
+  views = 0;
+  missing = new Set<string>();
+  private take(rows: (BoardItem & { item: Item })[]): Removed | null {
+    if (!rows.length) return null;
+    this.list = this.list.filter((x) => !rows.includes(x));
+    return { ids: rows.map((x) => x.id), rows } as Removed;
+  }
+  remove(ids: string[]) { return this.take(this.list.filter((x) => ids.includes(x.id))); }
+  clear() { return this.take([...this.list]); }
+  restore(r: Removed) { this.list.push(...(r as unknown as { rows: (BoardItem & { item: Item })[] }).rows); }
+  camera(op: "zoom_in" | "zoom_out" | "zoom_fit" | "back") {
+    if (op === "back") { if (!this.views) return false; this.views--; }
+    else this.views++;
+    this.ops.push(op);
     return true;
   }
+  private found(t: Target) { return this.list.some((x) => x.id === t.id) && !this.missing.has(t.id); }
+  zoomTo(t: Target) { this.ops.push(`zoom_to ${t.id}${t.part ? "." + t.part : ""}`); return this.found(t); }
+  highlight(t: Target) { this.ops.push(`highlight ${t.id}${t.part ? "." + t.part : ""}`); return this.found(t); }
+  scale(t: Target, f: number) { this.ops.push(`scale ${t.id} ${f.toFixed(2)}`); return this.found(t); }
   titles() { return this.list.map((x) => x.title); }
 }
 
@@ -82,8 +97,8 @@ describe("BoardSession: deciding", () => {
     await settle();
     expect(r.calls[0]).toEqual({ recent: "Today we will learn Newton's second law.", fresh: "Today we will learn Newton's second law.", board: [] });
     expect(r.board.titles()).toEqual(["Newton's Second Law"]);
-    expect(r.states.some((x) => x.thinking)).toBe(true);
-    expect(r.s.state.thinking).toBe(false);
+    expect(r.states.find((x) => x.thinking)?.thinkingAt).toEqual({ x: 0, y: 0 }); // pen mark where it will go
+    expect(r.s.state).toMatchObject({ thinking: false, thinkingAt: null });
   });
 
   it("ignores empty finals, low confidence and none", async () => {
@@ -225,6 +240,7 @@ describe("BoardSession: deciding", () => {
     r.board.slotFor = () => { throw new Error("layout"); };
     r.s.onFinal("a.", true);
     await settle();
+    expect(r.states.find((x) => x.thinking)?.thinkingAt).toBeNull();
     expect(r.s.state.notice).toBe("draw_failed");
     expect(r.s.state.preview).toBeNull();
     r.s.onFinal("b.", true);
@@ -301,6 +317,18 @@ describe("BoardSession: AI busy or failing", () => {
     expect(r.calls.at(-1)!.fresh).toBe("B.");
   });
 
+  it("daily quota: says so once and drops the line, no retries", async () => {
+    const r = rig([{ ok: false, error: "quota" }]);
+    r.s.onFinal("A.", true);
+    await settle();
+    expect(r.s.state.notice).toBe("ai_quota");
+    await r.advance(SESSION.retryMs * 3);
+    expect(r.decide).toHaveBeenCalledTimes(1);
+    r.s.onFinal("B.", true);
+    await settle();
+    expect(r.calls.at(-1)!.fresh).toBe("B.");
+  });
+
   it("failed and thrown calls show 'ai_failed'; a success resets the carry budget", async () => {
     const r = rig([{ ok: false, error: "failed" }, () => { throw new Error("network"); }, ok({ action: "none", confidence: 0, items: [] })]);
     r.s.onFinal("A.", true);
@@ -352,7 +380,7 @@ describe("BoardSession: preview, undo, corrections", () => {
     const r = rig([ok(draw(0.9, note("A"), note("B")))]);
     r.s.onFinal("a b.", true);
     await settle();
-    r.board.remove("s2"); // teacher erased B by hand
+    r.board.remove(["s2"]); // teacher erased B by hand
     expect(r.s.undo()).toBe(true);
     expect(r.board.list).toHaveLength(0);
     expect(r.s.state.notice).toBe("undone");
@@ -362,7 +390,7 @@ describe("BoardSession: preview, undo, corrections", () => {
 
   it("voice undo needs commit confidence", async () => {
     const r = rig([ok(draw(0.9, note("A"))), ok({ action: "undo", confidence: 0.6, items: [] }), ok({ action: "undo", confidence: 0.9, items: [] })]);
-    for (const t of ["a.", "scratch that?", "scratch that."]) { r.s.onFinal(t, true); await settle(); }
+    for (const t of ["a.", "hmm maybe take away what you just drew?", "yes, take away what you just drew."]) { r.s.onFinal(t, true); await settle(); }
     expect(r.board.list).toHaveLength(0);
     expect(r.decide).toHaveBeenCalledTimes(3);
   });
@@ -403,5 +431,173 @@ describe("BoardSession: preview, undo, corrections", () => {
     expect(seen).toHaveLength(0);
     r.s.dispose();
     expect(r.pending()).toBe(0);
+  });
+});
+
+const cmd = (confidence: number, ...ops: Op[]): Decision => ({ action: "command", confidence, items: [], ops });
+
+describe("BoardSession: orders to the board", () => {
+  it("a short order runs from the final without calling the model", async () => {
+    const r = rig([ok(draw(0.9, note("A")))]);
+    r.s.onFinal("a.", true);
+    await settle();
+    r.s.onFinal("Okay, zoom in please.", true);
+    r.s.onFinal("Zoom out.", true);
+    r.s.onFinal("Show everything.", true);
+    expect(r.board.ops).toEqual(["zoom_in", "zoom_out", "zoom_fit"]);
+    expect(r.decide).toHaveBeenCalledTimes(1);
+  });
+
+  it("erase the board clears everything as one undoable step; undo brings it back", async () => {
+    const r = rig([ok(draw(0.9, note("A"), note("B")))]);
+    r.s.onFinal("a b.", true);
+    await settle();
+    r.s.onFinal("Erase the board.", true);
+    expect(r.board.list).toHaveLength(0);
+    expect(r.s.state.notice).toBe("cleared");
+    r.s.onFinal("Undo.", true);
+    expect(r.board.titles()).toEqual(["A", "B"]);
+    expect(r.s.state.notice).toBe("undone");
+    r.s.onFinal("Undo.", true);
+    expect(r.board.list).toHaveLength(0); // then the drawing step itself
+    r.s.onFinal("Clear the board.", true);
+    expect(r.s.state.notice).toBe("nothing_to_undo"); // already empty: nothing to clear
+    expect(r.decide).toHaveBeenCalledTimes(1);
+  });
+
+  it("teaching speech with order words goes to the model, not the grammar", async () => {
+    const r = rig();
+    r.s.onFinal("Now we erase the error term from both sides.", true);
+    await settle();
+    expect(r.decide).toHaveBeenCalledTimes(1);
+    expect(r.board.ops).toEqual([]);
+  });
+
+  it("a camera order seen in two interims runs at once, and its final does not run it again", () => {
+    const r = rig();
+    r.s.onSpeech("zoom");
+    r.s.onSpeech("zoom in");
+    expect(r.board.ops).toEqual([]); // one sighting is not enough: interim text can still change
+    r.s.onSpeech("zoom in");
+    r.s.onSpeech("zoom in");
+    expect(r.board.ops).toEqual(["zoom_in"]);
+    r.s.onFinal("Zoom in.", true);
+    expect(r.board.ops).toEqual(["zoom_in"]);
+    r.s.onFinal("Zoom in.", true); // a new utterance runs again
+    expect(r.board.ops).toEqual(["zoom_in", "zoom_in"]);
+  });
+
+  it("destructive orders never run from interims", () => {
+    const r = rig();
+    r.s.onSpeech("erase the board");
+    r.s.onSpeech("erase the board");
+    expect(r.board.ops).toEqual([]);
+  });
+
+  it("go back after a camera order returns to the previous view; otherwise it undoes", async () => {
+    const r = rig([ok(draw(0.9, note("A")))]);
+    r.s.onFinal("a.", true);
+    await settle();
+    r.s.onFinal("Zoom in.", true);
+    r.s.onFinal("Go back.", true);
+    expect(r.board.ops).toEqual(["zoom_in", "back"]);
+    expect(r.board.list).toHaveLength(1);
+    r.s.onFinal("Go back.", true); // no camera order since: take back the drawing
+    expect(r.board.list).toHaveLength(0);
+  });
+
+  it("go back with no saved view undoes", async () => {
+    const r = rig([ok(draw(0.9, note("A")))]);
+    r.s.onFinal("a.", true);
+    await settle();
+    r.board.camera = () => false;
+    r.s.onFinal("Zoom in.", true);
+    r.s.onFinal("Go back.", true);
+    expect(r.board.list).toHaveLength(0);
+  });
+
+  it("model orders: highlight a part, zoom to a drawing, enlarge and shrink, remove (undoable)", async () => {
+    const t: Target = { id: "s1", part: "root" };
+    const r = rig([
+      ok(draw(0.9, note("Tree"))),
+      ok(cmd(0.9, { op: "highlight", target: t }, { op: "zoom_to", target: { id: "s1" } })),
+      ok(cmd(0.9, { op: "enlarge", target: { id: "s1" } }, { op: "shrink", target: { id: "s1" } })),
+      ok(cmd(0.9, { op: "remove", target: { id: "s1" } })),
+    ]);
+    for (const x of ["tree.", "point out the root.", "bigger then smaller.", "remove the tree."]) { r.s.onFinal(x, true); await settle(); }
+    expect(r.board.ops).toEqual(["highlight s1.root", "zoom_to s1", "scale s1 1.50", "scale s1 0.67"]);
+    expect(r.board.list).toHaveLength(0);
+    expect(r.s.state.notice).toBe("removed");
+    r.s.undo();
+    expect(r.board.titles()).toEqual(["Tree"]);
+  });
+
+  it("orders that miss their target say so", async () => {
+    const r = rig([
+      ok(cmd(0.9, { op: "highlight", target: { id: "gone" } })),
+      ok(cmd(0.9, { op: "enlarge", target: { id: "gone" } })),
+      ok(cmd(0.9, { op: "remove", target: { id: "gone" } })),
+    ]);
+    for (const x of ["a.", "b.", "c."]) { r.s.onFinal(x, true); await settle(); expect(r.s.state.notice).toBe("not_found"); }
+  });
+
+  it("a guessed clear or remove (below commit confidence) does not run; harmless ops do", async () => {
+    const r = rig([ok(draw(0.9, note("A"))), ok(cmd(0.7, { op: "clear" }, { op: "zoom_fit" }))]);
+    r.s.onFinal("a.", true);
+    await settle();
+    r.s.onFinal("hmm, clear.", true);
+    await settle();
+    expect(r.board.list).toHaveLength(1);
+    expect(r.board.ops).toEqual(["zoom_fit"]);
+  });
+
+  it("a draw can carry ops, and replace_last can name the drawing it replaces", async () => {
+    const r = rig([
+      ok(draw(0.9, note("A"), note("B"))),
+      ok({ action: "replace_last", confidence: 0.9, items: [note("A as diagram")], replaces: { id: "s1" }, ops: [{ op: "zoom_fit" }] }),
+    ]);
+    r.s.onFinal("a b.", true);
+    await settle();
+    r.s.onFinal("show A as a diagram.", true);
+    await settle();
+    expect(r.board.titles()).toEqual(["B", "A as diagram"]);
+    expect(r.board.ops).toEqual(["zoom_fit"]);
+    r.s.undo(); // undoing the replacement puts A back and removes the new one
+    expect(r.board.titles().sort()).toEqual(["A", "B"]);
+  });
+
+  it("undo skips steps whose drawings were all erased by hand; replace_last skips them too", async () => {
+    const r = rig([ok(draw(0.9, note("A"))), ok(draw(0.9, note("B"))), ok({ action: "replace_last", confidence: 0.9, items: [note("C")] })]);
+    for (const t of ["a.", "b."]) { r.s.onFinal(t, true); await settle(); }
+    r.board.remove(["s2"]);
+    r.s.onFinal("no, C.", true);
+    await settle();
+    expect(r.board.titles()).toEqual(["C"]); // replaced A, the newest still there
+    r.board.remove(["s3"]);
+    expect(r.s.undo()).toBe(true); // the C step: C is gone by hand, but A comes back
+    expect(r.board.titles()).toEqual(["A"]);
+    expect(r.s.undo()).toBe(true); // B's step is skipped (nothing left of it), A's own step removes A
+    expect(r.board.titles()).toEqual([]);
+  });
+
+  it("replace_last without a target replaces the newest drawing still on the board", async () => {
+    const r = rig([ok(draw(0.9, note("A"), note("B"))), ok({ action: "replace_last", confidence: 0.9, items: [note("C")] })]);
+    r.s.onFinal("a b.", true);
+    await settle();
+    r.board.remove(["s2"]);
+    r.s.onFinal("no, C.", true);
+    await settle();
+    expect(r.board.titles()).toEqual(["C"]);
+  });
+
+  it("a replacement preview keeps its target until accepted", async () => {
+    const r = rig([ok(draw(0.9, note("A"), note("B"))), ok({ action: "replace_last", confidence: 0.7, items: [note("C")], replaces: { id: "s1" } })]);
+    r.s.onFinal("a b.", true);
+    await settle();
+    r.s.onFinal("redo A.", true);
+    await settle();
+    expect(r.s.state.preview?.replaces).toEqual({ id: "s1" });
+    r.s.accept();
+    expect(r.board.titles()).toEqual(["B", "C"]);
   });
 });

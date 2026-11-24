@@ -2,7 +2,7 @@
 // (wheel, pinch, hand pan, keyboard zoom) holds auto-zoom off for CAMERA.holdMs.
 import type { Rect } from "@contracts/types";
 
-export const CAMERA = { holdMs: 5000, durationMs: 600, paddingPx: 112, maxZoom: 1 } as const; // padding clears the mic pill
+export const CAMERA = { holdMs: 5000, durationMs: 600, paddingPx: 112, maxZoom: 1, partMaxZoom: 2 } as const; // padding clears the mic pill
 
 /** The slice of tldraw's Editor this needs (kept small so it can be faked in tests). */
 export interface CameraEditor {
@@ -36,12 +36,17 @@ export class CameraFollow {
 
   /** True when it moved the camera. */
   follow(bounds: Rect): boolean {
+    if (this.now() - this.lastManual < CAMERA.holdMs) return false;
+    this.show(bounds);
+    return true;
+  }
+
+  /** Frames `bounds` even if the teacher just moved the board: they asked for it ("zoom in on the formula"). */
+  show(bounds: Rect, maxZoom: number = CAMERA.maxZoom) {
     const t = this.now();
-    if (t - this.lastManual < CAMERA.holdMs) return false;
     const duration = this.reducedMotion() ? 0 : CAMERA.durationMs; // reduced motion: jump, no glide
     this.oursUntil = t + duration + 100;
-    this.editor.zoomToBounds(bounds, { inset: CAMERA.paddingPx * 2, targetZoom: CAMERA.maxZoom, animation: { duration, easing: easeInOutCubic } });
-    return true;
+    this.editor.zoomToBounds(bounds, { inset: CAMERA.paddingPx * 2, targetZoom: maxZoom, animation: { duration, easing: easeInOutCubic } });
   }
 
   dispose() {

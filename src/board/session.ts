@@ -1,6 +1,7 @@
 // BoardSession: finished sentences in, drawings out. One decision call at a time; speech that arrives
 // meanwhile is merged into the next call, so every utterance is decided exactly once.
-import type { BoardItem, DecideContext, DecideResult, Decision, Item } from "./types";
+import { INTERIM_SAFE, matchCommand, type FastCommand } from "./commands";
+import type { BoardItem, DecideContext, DecideResult, Decision, Item, Op, Target } from "./types";
 import { itemKey, itemTitle, normText } from "./types";
 
 export const SESSION = {
@@ -16,7 +17,12 @@ export const SESSION = {
   retryMs: 2500,
   /** A line the AI could not answer is tried at most this many more times. */
   maxCarries: 2,
+  /** "make it bigger / smaller" scale factor. */
+  scaleBy: 1.5,
 } as const;
+
+/** What the board hands back when drawings are removed, so undo can put them back. Opaque to the session. */
+export type Removed = { readonly ids: string[] };
 
 /** The board as the session needs it. The tldraw implementation lives in tldrawPort.ts. */
 export interface BoardPort {
@@ -28,10 +34,22 @@ export interface BoardPort {
   create(item: Item): string | null;
   /** Frames these drawings together with the camera (one move for everything a decision drew). */
   reveal(ids: string[]): void;
-  /** Removes an AI drawing. False if it no longer exists. */
-  remove(id: string): boolean;
+  /** Removes drawings; null when none of them exist any more. */
+  remove(ids: string[]): Removed | null;
+  /** Removes everything on the board (hand drawings too); null when it was already empty. */
+  clear(): Removed | null;
+  /** Puts removed drawings back exactly as they were, without replaying their draw-in. */
+  restore(r: Removed): void;
   /** Brings a spot into view (same rules as following a new drawing), e.g. for a preview. */
   focus(at: { x: number; y: number; w: number; h: number }): void;
+  /** Camera orders. "back" returns to the view before the last camera order; false when there is none. */
+  camera(op: "zoom_in" | "zoom_out" | "zoom_fit" | "back"): boolean;
+  /** Frames a drawing or one of its parts, even if the teacher just moved the board (they asked). */
+  zoomTo(t: Target): boolean;
+  /** Draws a hand-drawn ring around a drawing or part for a few seconds and brings it into view. */
+  highlight(t: Target): boolean;
+  /** Scales a drawing about its centre. */
+  scale(t: Target, factor: number): boolean;
 }
 
 export interface Clock {
@@ -44,14 +62,17 @@ export interface Preview {
   items: Item[];
   title: string;
   replace: boolean;
+  replaces?: Target;
   at: { x: number; y: number; w: number; h: number };
   expiresAt: number;
 }
 
-export type Notice = "ai_busy" | "ai_failed" | "undone" | "nothing_to_undo" | "draw_failed" | null;
+export type Notice = "ai_busy" | "ai_failed" | "ai_quota" | "undone" | "nothing_to_undo" | "draw_failed" | "cleared" | "removed" | "not_found" | null;
 
 export interface SessionState {
   thinking: boolean;
+  /** Where the next drawing would start, shown as a pen mark while the model thinks (null: don't show one). */
+  thinkingAt: { x: number; y: number } | null;
   preview: Preview | null;
   notice: Notice;
   /** Bumps on every notice, so the UI can show the same notice twice in a row. */
@@ -67,6 +88,15 @@ export interface SessionDeps {
 /** Compare names loosely: case, punctuation and apostrophes ("Newton's" = "Newtons") do not matter. */
 const norm = normText;
 
+/** One undoable step: drawings it added and drawings it took away. */
+interface Step {
+  created: string[];
+  removed: Removed | null;
+}
+
+/** Ops that can lose work: only on a confident, direct order. */
+const DESTRUCTIVE = new Set<Op["op"]>(["clear", "remove"]);
+
 export class BoardSession {
   private finals: { text: string; at: number }[] = [];
   private pending: string[] = [];
@@ -79,13 +109,18 @@ export class BoardSession {
   private flushTimer: unknown = null;
   private retryTimer: unknown = null;
   private previewTimer: unknown = null;
-  private aiIds: string[] = [];
+  private history: Step[] = [];
+  /** The last thing the teacher did was a camera order, so "go back" means the previous view, not undo. */
+  private lastWasCamera = false;
+  /** Interim command seen once (it must repeat in the next interim before it runs) and the one already run. */
+  private interimCmd: FastCommand | null = null;
+  private firedCmd: FastCommand | null = null;
   private listeners = new Set<(s: SessionState) => void>();
-  private s: SessionState = { thinking: false, preview: null, notice: null, noticeId: 0 };
+  private s: SessionState = { thinking: false, thinkingAt: null, preview: null, notice: null, noticeId: 0 };
 
   constructor(private readonly d: SessionDeps) {
     // Drawings already on the board (reload) can be undone too.
-    this.aiIds = d.board.items().map((i) => i.id);
+    this.history = d.board.items().map((i) => ({ created: [i.id], removed: null }));
   }
 
   get state(): SessionState {
@@ -101,6 +136,14 @@ export class BoardSession {
   onFinal(text: string, sentenceEnd: boolean) {
     const t = text.trim();
     if (!t) return;
+    // A short order to the board runs here, without the model. Already run from the interim? Then just drop it.
+    const cmd = matchCommand(t);
+    const fired = this.firedCmd;
+    this.interimCmd = this.firedCmd = null;
+    if (cmd) {
+      if (cmd !== fired) this.runCommand(cmd);
+      return;
+    }
     this.finals.push({ text: t, at: this.d.clock.now() });
     this.pending.push(t);
     this.clearTimer("flushTimer");
@@ -111,8 +154,19 @@ export class BoardSession {
     }
   }
 
-  /** Interim words: still mid-sentence, so push the quiet-flush back. */
-  onSpeech() {
+  /**
+   * Interim words: still mid-sentence, so push the quiet-flush back. A harmless camera order seen in two
+   * interims in a row runs at once, without waiting for the final (interim text can still change).
+   */
+  onSpeech(text = "") {
+    const cmd = matchCommand(text);
+    if (cmd && INTERIM_SAFE.has(cmd)) {
+      if (cmd === this.interimCmd && cmd !== this.firedCmd) {
+        this.firedCmd = cmd;
+        this.runCommand(cmd);
+      }
+      this.interimCmd = cmd;
+    } else this.interimCmd = null;
     if (!this.flushTimer) return;
     this.d.clock.clearTimeout(this.flushTimer);
     this.flushTimer = this.d.clock.setTimeout(() => void this.trigger(), SESSION.flushMs);
@@ -128,7 +182,7 @@ export class BoardSession {
     const p = this.s.preview;
     if (!p) return false;
     this.clearPreview();
-    this.commit(p.items, p.replace);
+    this.commit(p.items, p.replace, p.replaces);
     return true;
   }
 
@@ -139,17 +193,60 @@ export class BoardSession {
     return true;
   }
 
-  /** Z or "scratch that": remove the last AI drawing that still exists. */
+  /** Z or "scratch that": take back the last step (a drawing, a removal or a cleared board) that still applies. */
   undo(): boolean {
-    while (this.aiIds.length) {
-      const id = this.aiIds.pop()!;
-      if (this.d.board.remove(id)) {
+    this.lastWasCamera = false;
+    while (this.history.length) {
+      const step = this.history.pop()!;
+      const took = step.created.length ? this.d.board.remove(step.created) : null;
+      if (step.removed) this.d.board.restore(step.removed);
+      if (took || step.removed) {
         this.set({ notice: "undone" });
         return true;
       }
     }
     this.set({ notice: "nothing_to_undo" });
     return false;
+  }
+
+  /** A short order matched by the browser grammar (commands.ts). */
+  runCommand(cmd: FastCommand) {
+    if (cmd === "undo") this.undo();
+    else this.run({ op: cmd });
+  }
+
+  private run(op: Op) {
+    switch (op.op) {
+      case "clear":
+      case "remove": {
+        const r = "target" in op ? this.d.board.remove([op.target.id]) : this.d.board.clear();
+        this.lastWasCamera = false;
+        if (!r) return this.set({ notice: op.op === "clear" ? "nothing_to_undo" : "not_found" });
+        this.history.push({ created: [], removed: r });
+        return this.set({ notice: op.op === "clear" ? "cleared" : "removed" });
+      }
+      case "back":
+        // "Go back" after a camera order = the previous view; otherwise it takes back the last drawing.
+        if (this.lastWasCamera && this.d.board.camera("back")) return;
+        this.undo();
+        return;
+      case "zoom_in":
+      case "zoom_out":
+      case "zoom_fit":
+        this.lastWasCamera = this.d.board.camera(op.op) || this.lastWasCamera;
+        return;
+      case "zoom_to":
+      case "highlight": {
+        const ok = op.op === "zoom_to" ? this.d.board.zoomTo(op.target) : this.d.board.highlight(op.target);
+        if (ok) this.lastWasCamera = true;
+        else this.set({ notice: "not_found" });
+        return;
+      }
+      case "enlarge":
+      case "shrink":
+        if (!this.d.board.scale(op.target, op.op === "enlarge" ? SESSION.scaleBy : 1 / SESSION.scaleBy)) this.set({ notice: "not_found" });
+        return;
+    }
   }
 
   dispose() {
@@ -169,13 +266,13 @@ export class BoardSession {
     this.ready = true;
     if (this.inFlight) return; // the running loop picks up what is ready when its call ends
     this.inFlight = true;
-    this.set({ thinking: true });
+    this.set({ thinking: true, thinkingAt: this.nextSpot() });
     try {
       await this.loop();
     } finally {
       // Whatever happens, the session must keep listening: never leave it stuck on "Drawing…".
       this.inFlight = false;
-      this.set({ thinking: false });
+      this.set({ thinking: false, thinkingAt: null });
     }
   }
 
@@ -195,7 +292,8 @@ export class BoardSession {
         }
         continue;
       }
-      this.set({ notice: r.error === "failed" ? "ai_failed" : "ai_busy" });
+      this.set({ notice: r.error === "failed" ? "ai_failed" : r.error === "quota" ? "ai_quota" : "ai_busy" });
+      if (r.error === "quota") break; // hours, not seconds: drop the line, don't queue retries
       if (this.carries < SESSION.maxCarries) {
         this.carries++;
         this.carry = fresh;
@@ -226,6 +324,9 @@ export class BoardSession {
       if (d.confidence >= SESSION.commitAt) this.undo();
       return;
     }
+    // Orders run first ("draw X and point out Y" needs X before Y only when Y is X: the model orders ops after).
+    for (const op of d.ops ?? []) if (!DESTRUCTIVE.has(op.op) || d.confidence >= SESSION.commitAt) this.run(op);
+    if (d.action === "command") return;
     const replace = d.action === "replace_last";
     // The model was told not to redraw; this catches it when it does.
     // Same kind and same name only: a heading and a formula may share a title and are not duplicates.
@@ -236,15 +337,36 @@ export class BoardSession {
     if (items.length === 0) return;
     if (d.confidence >= SESSION.commitAt) {
       this.clearPreview();
-      this.commit(items, replace);
-    } else this.showPreview(items, replace);
+      this.commit(items, replace, d.replaces);
+    } else this.showPreview(items, replace, d.replaces);
   }
 
-  /** Draws items in the order they were said; a correction replaces the last AI drawing with the first. */
-  private commit(items: Item[], replace: boolean) {
+  /** Top-left of where a drawing would go next; null if the board can't say. */
+  private nextSpot(): { x: number; y: number } | null {
+    try {
+      const r = this.d.board.slotFor({ kind: "note", style: "text", text: "…" });
+      return { x: r.x, y: r.y };
+    } catch {
+      return null;
+    }
+  }
+
+  /** The newest AI drawing still on the board. */
+  private lastCreated(): string | undefined {
+    const live = new Set(this.d.board.items().map((i) => i.id));
+    for (let i = this.history.length - 1; i >= 0; i--) {
+      const id = this.history[i]!.created.findLast((c) => live.has(c));
+      if (id) return id;
+    }
+  }
+
+  /** Draws items in the order they were said; a correction replaces the target (default: the last AI drawing). */
+  private commit(items: Item[], replace: boolean, replaces?: Target) {
+    this.lastWasCamera = false;
+    let removed: Removed | null = null;
     if (replace) {
-      const last = this.aiIds.pop();
-      if (last) this.d.board.remove(last);
+      const id = replaces?.id ?? this.lastCreated();
+      if (id) removed = this.d.board.remove([id]);
     }
     const created: string[] = [];
     for (const item of items) {
@@ -257,17 +379,17 @@ export class BoardSession {
       if (id) created.push(id);
       else this.set({ notice: "draw_failed" });
     }
-    this.aiIds.push(...created);
+    if (created.length || removed) this.history.push({ created, removed });
     if (created.length) this.d.board.reveal(created);
   }
 
-  private showPreview(items: Item[], replace: boolean) {
+  private showPreview(items: Item[], replace: boolean, replaces?: Target) {
     this.clearPreview();
     const expiresAt = this.d.clock.now() + SESSION.previewMs;
     this.previewTimer = this.d.clock.setTimeout(() => this.clearPreview(), SESSION.previewMs);
     const at = this.d.board.slotFor(items[0]!);
     this.d.board.focus(at); // a preview off screen is a preview nobody can accept
-    this.set({ preview: { items, title: items.map(itemTitle).join(" + "), replace, at, expiresAt } });
+    this.set({ preview: { items, title: items.map(itemTitle).join(" + "), replace, ...(replaces ? { replaces } : {}), at, expiresAt } });
   }
 
   private clearPreview() {

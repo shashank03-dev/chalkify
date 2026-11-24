@@ -19,7 +19,7 @@ export interface GeminiOptions {
   now?: () => number;
 }
 
-type Attempt = { kind: "ok"; text: string } | { kind: "busy" } | { kind: "fail" };
+type Attempt = { kind: "ok"; text: string } | { kind: "busy" } | { kind: "fail" } | { kind: "quota" };
 
 async function attempt(ctx: DecideContext, model: string, o: { apiKey: string; fetchFn: typeof fetch }, signal: AbortSignal): Promise<Attempt> {
   try {
@@ -33,7 +33,9 @@ async function attempt(ctx: DecideContext, model: string, o: { apiKey: string; f
         generationConfig: { responseMimeType: "application/json", temperature: 0, maxOutputTokens: 600, thinkingConfig: { thinkingLevel: "minimal" } },
       }),
     });
-    if (res.status === 429 || res.status >= 500) return { kind: "busy" };
+    // A used-up daily quota does not come back in seconds: say so instead of retrying as if busy.
+    if (res.status === 429) return /per ?day/i.test(await res.text().catch(() => "")) ? { kind: "quota" } : { kind: "busy" };
+    if (res.status >= 500) return { kind: "busy" };
     if (!res.ok) return { kind: "fail" };
     const body = (await res.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
     const text = body.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("") ?? "";
@@ -48,7 +50,7 @@ function round(ctx: DecideContext, models: string[], o: { apiKey: string; fetchF
   return new Promise((resolve) => {
     const ctrls: AbortController[] = [];
     const timers: ReturnType<typeof setTimeout>[] = [];
-    let next = 0, pending = 0, settled = false, sawBusy = false;
+    let next = 0, pending = 0, settled = false, sawBusy = false, sawQuota = false;
     const finish = (a: Attempt) => {
       settled = true;
       for (const t of timers) clearTimeout(t);
@@ -67,8 +69,9 @@ function round(ctx: DecideContext, models: string[], o: { apiKey: string; fetchF
         if (settled) return;
         if (a.kind === "ok") return finish(a);
         if (a.kind === "busy") sawBusy = true;
+        if (a.kind === "quota") sawQuota = true;
         if (next < models.length) launch(); // failed fast: hedge right away
-        else if (pending === 0) finish(sawBusy ? { kind: "busy" } : { kind: "fail" });
+        else if (pending === 0) finish(sawBusy ? { kind: "busy" } : sawQuota ? { kind: "quota" } : { kind: "fail" });
       });
     };
     launch();
@@ -83,6 +86,6 @@ export async function decideWithGemini(ctx: DecideContext, o: GeminiOptions): Pr
   const t0 = now();
   let a: Attempt = { kind: "busy" };
   for (let r = 0; r < GEMINI.rounds && a.kind === "busy"; r++) a = await round(ctx, models, opts);
-  if (a.kind === "ok") return { ok: true, decision: parseDecision(a.text), ms: now() - t0 };
-  return { ok: false, error: a.kind === "busy" ? "busy" : "failed" };
+  if (a.kind === "ok") return { ok: true, decision: parseDecision(a.text, ctx.board), ms: now() - t0 };
+  return { ok: false, error: a.kind === "busy" ? "busy" : a.kind === "quota" ? "quota" : "failed" };
 }

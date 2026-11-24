@@ -16,8 +16,8 @@ export interface WsLike {
 export type AsrStatus = "off" | "connecting" | "open" | "sleeping" | "down";
 export type AsrEvent =
   | { type: "final"; text: string; sentenceEnd: boolean }
-  /** Interim words: the teacher is mid-sentence. */
-  | { type: "speech" }
+  /** Interim words: the teacher is mid-sentence. `text` may still change. */
+  | { type: "speech"; text: string }
   | { type: "utterance_end" }
   | { type: "status"; status: AsrStatus };
 
@@ -36,12 +36,18 @@ export const ASR = {
   bufferFrames: 100,
 } as const;
 
+/** Board orders, boosted with nova-3 keyterm prompting so "zoom in" isn't heard as "zoomin" or "zoo min". */
+export const KEYTERMS = ["zoom in", "zoom out", "erase the board", "clear the board", "scratch that", "highlight", "go back"];
+
 export const DEEPGRAM_URL =
   "wss://api.deepgram.com/v1/listen?" +
-  new URLSearchParams({
-    model: "nova-3", language: "en", interim_results: "true", smart_format: "true", endpointing: "300",
-    utterance_end_ms: "1000", vad_events: "true", encoding: "linear16", sample_rate: "16000", channels: "1",
-  }).toString();
+  new URLSearchParams([
+    ...Object.entries({
+      model: "nova-3", language: "en", interim_results: "true", smart_format: "true", endpointing: "300",
+      utterance_end_ms: "1000", vad_events: "true", encoding: "linear16", sample_rate: "16000", channels: "1",
+    }),
+    ...KEYTERMS.map((k) => ["keyterm", k]),
+  ]).toString();
 
 /** Parses one Deepgram message: finals with text, interim speech, and UtteranceEnd matter to the board. */
 export function parseMessage(raw: unknown): AsrEvent | null {
@@ -56,7 +62,7 @@ export function parseMessage(raw: unknown): AsrEvent | null {
   if (m.type !== "Results") return null;
   const text = m.channel?.alternatives?.[0]?.transcript?.trim() ?? "";
   if (!text) return null;
-  if (!m.is_final) return { type: "speech" };
+  if (!m.is_final) return { type: "speech", text };
   return { type: "final", text, sentenceEnd: !!m.speech_final || /[.?!]$/.test(text) };
 }
 

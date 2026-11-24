@@ -15,7 +15,7 @@ export async function postDecide(ctx: DecideContext, f: typeof fetch = fetch): P
     const body = (await res.json().catch(() => ({}))) as { decision?: Decision; ms?: number; error?: string };
     if (res.ok && body.decision) return { ok: true, decision: body.decision, ms: body.ms ?? 0 };
     if (res.status === 429) return { ok: false, error: "limited" };
-    return { ok: false, error: body.error === "busy" ? "busy" : "failed" };
+    return { ok: false, error: body.error === "busy" || body.error === "quota" ? body.error : "failed" };
   } catch {
     return { ok: false, error: "failed" };
   }

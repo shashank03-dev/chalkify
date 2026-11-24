@@ -7,19 +7,62 @@ import { layoutHandwriting } from "@/canvas/handwriting/handwriting";
 import { SHAPE_TYPES, shapeForAction } from "@/canvas/shapes/mapping";
 import { placeFormula, toFormulaShape } from "@/layout/formula";
 import { texHasError } from "@/layout/mathjax";
-import type { CameraFollow } from "./camera";
+import { sketchPath } from "@/library/design";
+import { layoutFreeform } from "@/library/miss";
+import { registry } from "@/library/registry";
+import { CAMERA, easeInOutCubic, type CameraFollow } from "./camera";
 import { nextSlot } from "./place";
-import type { BoardPort } from "./session";
-import { itemKey, itemTitle, type BoardItem, type Item } from "./types";
+import type { BoardPort, Removed } from "./session";
+import { itemKey, itemTitle, PARTS_MAX, type BoardItem, type Item, type Target } from "./types";
 
 export const NOTE = { headingPx: 64, textPx: 36, maxWidth: 900 } as const;
 const FORMULA_FRAME = { x: 0, y: 0, w: 4000, h: 4000, minFontPx: 24 };
+
+/** A named part with its box relative to the shape's top-left at creation size (when known without the DOM). */
+export interface BuiltPart {
+  id: string;
+  label: string;
+  bbox?: Rect;
+}
 
 interface Built {
   type: string;
   props: Record<string, unknown>;
   w: number;
   h: number;
+  parts?: BuiltPart[];
+}
+
+export const HIGHLIGHT = { ms: 6000, padPx: 18, color: "#E5484D", stroke: 5 } as const;
+
+const humanize = (id: string) => id.replace(/[_-]+/g, " ").trim();
+
+/** Parts of a component: the ids its renderer gives each piece ("root", "node_3", "force_gravity"). */
+function componentParts(component: string, version: string, params: Record<string, unknown>): BuiltPart[] {
+  let ids: string[] = [];
+  try {
+    ids = registry.get(component, version)!.render(params).map((p) => p.id); // validated before this runs
+  } catch {
+    ids = [];
+  }
+  return [...new Set(ids)].map((id) => ({ id, label: humanize(id) }));
+}
+
+/**
+ * A hand-drawn ring around `r`, like a teacher circling something: a loop that overshoots its start.
+ * Returns a full <svg> for the freeform shape and its page position.
+ */
+export function ringShape(r: Rect): { x: number; y: number; w: number; h: number; svg: string } {
+  const pad = HIGHLIGHT.padPx, w = r.w + pad * 4, h = r.h + pad * 4;
+  const cx = w / 2, cy = h / 2, rx = r.w / 2 + pad * 1.4, ry = r.h / 2 + pad * 1.4;
+  const pts: string[] = [];
+  for (let i = 0; i <= 26; i++) {
+    const a = -Math.PI * 0.6 + (i / 24) * Math.PI * 2; // a little more than one turn
+    const k = 1 + 0.06 * Math.sin(i * 1.3); // uneven, as by hand
+    pts.push(`${(cx + Math.cos(a) * rx * k).toFixed(1)} ${(cy + Math.sin(a) * ry * k).toFixed(1)}`);
+  }
+  const ring = sketchPath(`M${pts.join(" L")}`, HIGHLIGHT.stroke, { stroke: HIGHLIGHT.color });
+  return { x: r.x - pad * 2, y: r.y - pad * 2, w, h, svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">${ring}</svg>` };
 }
 
 /** Shape type + props + size for an item, or null when it cannot be drawn. Pure: no editor needed. */
@@ -31,14 +74,20 @@ export function buildShape(item: Item, seed: string): Built | null {
         ? { type: "create" as const, shape_id: seed, ref: { component: item.component, version: item.version, params: item.params }, segment_id: "voice" }
         : { type: "create" as const, shape_id: seed, ref: null, freeform: { nodes: item.nodes, edges: item.edges }, segment_id: "voice" };
       const spec = shapeForAction(action, "ai");
-      return spec ? { type: spec.type, props: spec.props, w: spec.props.w, h: spec.props.h } : null;
+      if (!spec) return null;
+      const parts = item.kind === "component"
+        ? componentParts(item.component, item.version, item.params)
+        : layoutFreeform({ nodes: item.nodes, edges: item.edges }).nodes.map((n) => ({ id: n.id, label: n.label, bbox: { x: n.x, y: n.y, w: n.w, h: n.h } }));
+      return { type: spec.type, props: spec.props, w: spec.props.w, h: spec.props.h, parts };
     }
     case "formula": {
       const p = placeFormula({ tex: item.tex, variables: item.variables }, { bounds: [], lastStroke: { x: 0, y: 0 }, safeFrame: FORMULA_FRAME });
       // Broken TeX would show MathJax's red error box on the board: write the formula's name instead.
       if (texHasError(p.formula.svg)) return buildShape({ kind: "note", style: "text", text: item.title }, seed);
       const s = toFormulaShape(p);
-      return { type: SHAPE_TYPES.formula, props: { payload: s.payload, w: s.w, h: s.h, ai: true }, w: s.w, h: s.h };
+      const cards = (JSON.parse(s.payload) as { cards: { symbol: string; meaning: string; x: number; y: number; w: number; h: number }[] }).cards;
+      const parts = cards.map((c, i) => ({ id: `v${i + 1}`, label: `${c.symbol}: ${c.meaning}`, bbox: { x: c.x, y: c.y, w: c.w, h: c.h } }));
+      return { type: SHAPE_TYPES.formula, props: { payload: s.payload, w: s.w, h: s.h, ai: true }, w: s.w, h: s.h, parts };
     }
     case "note": {
       const fontPx = item.style === "heading" ? NOTE.headingPx : NOTE.textPx;
@@ -51,9 +100,39 @@ export function buildShape(item: Item, seed: string): Built | null {
 }
 
 const isAi = (s: TLShape) => (s.meta as Record<string, unknown>)?.origin === "ai";
+const isHighlight = (s: TLShape) => (s.meta as Record<string, unknown>)?.origin === "highlight";
+
+interface Snapshot extends Removed {
+  records: TLShape[];
+}
+
+const overlaps = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+
+export interface PortDeps {
+  now?: () => number;
+  reducedMotion?: () => boolean;
+  setTimeout?: (fn: () => void, ms: number) => unknown;
+  clearTimeout?: (t: unknown) => void;
+  /** Screen box of a part's DOM node (components know their parts only by id, not by position). */
+  partScreenRect?: (shapeId: string, part: string) => Rect | null;
+}
+
+/** Looks a part up in the rendered shape: `[data-part]` groups inside the shape's DOM node. */
+export function domPartRect(shapeId: string, part: string): Rect | null {
+  const root = document.querySelector(`[data-shape-id="${CSS.escape(shapeId)}"]`);
+  const el = root?.querySelector(`[data-part="${CSS.escape(part)}"]`);
+  const r = el?.getBoundingClientRect();
+  return r && r.width > 0 && r.height > 0 ? { x: r.left, y: r.top, w: r.width, h: r.height } : null;
+}
 
 export class TldrawBoardPort implements BoardPort {
-  constructor(private readonly editor: Editor, private readonly camera: CameraFollow | null, private readonly now: () => number = Date.now) {}
+  private readonly now: () => number;
+  private readonly views: { x: number; y: number; z: number }[] = [];
+  private ring: { id: TLShapeId; timer: unknown } | null = null;
+
+  constructor(private readonly editor: Editor, private readonly follow: CameraFollow | null, private readonly d: PortDeps = {}) {
+    this.now = d.now ?? Date.now;
+  }
 
   private aiShapes(): TLShape[] {
     return this.editor
@@ -68,7 +147,16 @@ export class TldrawBoardPort implements BoardPort {
   }
 
   items(): BoardItem[] {
-    return this.aiShapes().map((s) => ({ id: s.id, kind: s.meta.ai_kind as BoardItem["kind"], title: String(s.meta.title ?? ""), ...(s.meta.heading ? { heading: true } : {}), ...(s.meta.ai_key ? { key: String(s.meta.ai_key) } : {}) }));
+    const view = this.editor.getViewportPageBounds();
+    return this.aiShapes().map((s) => {
+      const parts = (s.meta.parts as BuiltPart[] | undefined)?.slice(0, PARTS_MAX).map(({ id, label }) => ({ id, label }));
+      const r = this.rect(s);
+      return {
+        id: s.id, kind: s.meta.ai_kind as BoardItem["kind"], title: String(s.meta.title ?? ""),
+        ...(s.meta.heading ? { heading: true } : {}), ...(s.meta.ai_key ? { key: String(s.meta.ai_key) } : {}),
+        ...(parts?.length ? { parts } : {}), inView: !!r && overlaps(r, { x: view.x, y: view.y, w: view.w, h: view.h }),
+      };
+    });
   }
 
   private slot(w: number, h: number): Rect {
@@ -87,12 +175,16 @@ export class TldrawBoardPort implements BoardPort {
     if (!b) return null;
     const at = this.slot(b.w, b.h);
     const kind = item.kind === "formula" && b.type === SHAPE_TYPES.hand ? "note" : item.kind;
-    this.editor.createShape({ id, type: b.type, x: at.x, y: at.y, props: b.props, meta: { origin: "ai", ai_kind: kind, title: itemTitle(item), ai_key: itemKey(item), appear_at: this.now(), ...(item.kind === "note" && item.style === "heading" ? { heading: true } : {}) } } as TLShapePartial);
+    const meta = {
+      origin: "ai", ai_kind: kind, title: itemTitle(item), ai_key: itemKey(item), appear_at: this.now(), base_w: b.w,
+      ...(item.kind === "note" && item.style === "heading" ? { heading: true } : {}), ...(b.parts?.length ? { parts: b.parts } : {}),
+    };
+    this.editor.createShape({ id, type: b.type, x: at.x, y: at.y, props: b.props, meta } as unknown as TLShapePartial);
     return id;
   }
 
   focus(at: Rect) {
-    this.camera?.follow(at);
+    this.follow?.follow(at);
   }
 
   /** One camera move that frames all of them, so a formula drawn with a diagram is not left off screen. */
@@ -103,10 +195,101 @@ export class TldrawBoardPort implements BoardPort {
     this.focus({ x, y, w: Math.max(...rects.map((r) => r.x + r.w)) - x, h: Math.max(...rects.map((r) => r.y + r.h)) - y });
   }
 
-  remove(id: string): boolean {
-    const shape = this.editor.getShape(id as TLShapeId);
-    if (!shape) return false;
-    this.editor.deleteShape(shape.id);
+  private take(shapes: TLShape[]): Snapshot | null {
+    if (!shapes.length) return null;
+    this.editor.deleteShapes(shapes.map((s) => s.id));
+    return { ids: shapes.map((s) => s.id), records: shapes };
+  }
+
+  remove(ids: string[]): Removed | null {
+    return this.take(ids.map((id) => this.editor.getShape(id as TLShapeId)).filter((s): s is TLShape => !!s));
+  }
+
+  clear(): Removed | null {
+    this.unring();
+    return this.take(this.editor.getCurrentPageShapes().filter((s) => !isHighlight(s)));
+  }
+
+  /** Recreated with their old `appear_at`, so they come back drawn, without replaying the draw-in. */
+  restore(r: Removed) {
+    this.editor.createShapes((r as Snapshot).records.filter((s) => !this.editor.getShape(s.id)) as TLShapePartial[]);
+  }
+
+  private anim() {
+    return { animation: { duration: this.d.reducedMotion?.() ? 0 : CAMERA.durationMs, easing: easeInOutCubic } };
+  }
+
+  private remember() {
+    const c = this.editor.getCamera();
+    this.views.push({ x: c.x, y: c.y, z: c.z });
+    if (this.views.length > 20) this.views.shift();
+  }
+
+  camera(op: "zoom_in" | "zoom_out" | "zoom_fit" | "back"): boolean {
+    if (op === "back") {
+      const v = this.views.pop();
+      if (!v) return false;
+      this.editor.setCamera(v, this.anim());
+      return true;
+    }
+    this.remember();
+    if (op === "zoom_in") this.editor.zoomIn(undefined, this.anim());
+    else if (op === "zoom_out") this.editor.zoomOut(undefined, this.anim());
+    else this.editor.zoomToFit(this.anim());
+    return true;
+  }
+
+  /** Page box of a drawing, or of one of its parts: stored box (diagrams, formulas), else measured in the DOM. */
+  targetRect(t: Target): Rect | null {
+    const shape = this.editor.getShape(t.id as TLShapeId);
+    const b = shape && this.rect(shape);
+    if (!shape || !b) return null;
+    if (!t.part) return b;
+    const part = (shape.meta.parts as BuiltPart[] | undefined)?.find((p) => p.id === t.part);
+    if (part?.bbox) {
+      const k = b.w / (Number(shape.meta.base_w) || b.w);
+      return { x: b.x + part.bbox.x * k, y: b.y + part.bbox.y * k, w: part.bbox.w * k, h: part.bbox.h * k };
+    }
+    const sr = (this.d.partScreenRect ?? domPartRect)(t.id, t.part);
+    if (!sr) return b; // off screen or not rendered: the whole drawing is the best we can show
+    const a = this.editor.screenToPage({ x: sr.x, y: sr.y }), z = this.editor.screenToPage({ x: sr.x + sr.w, y: sr.y + sr.h });
+    return { x: a.x, y: a.y, w: z.x - a.x, h: z.y - a.y };
+  }
+
+  zoomTo(t: Target): boolean {
+    const r = this.targetRect(t);
+    if (!r) return false;
+    this.remember();
+    this.follow?.show(r, t.part ? CAMERA.partMaxZoom : CAMERA.maxZoom);
+    return true;
+  }
+
+  private unring() {
+    if (!this.ring) return;
+    (this.d.clearTimeout ?? clearTimeout)(this.ring.timer as ReturnType<typeof setTimeout>);
+    if (this.editor.getShape(this.ring.id)) this.editor.run(() => this.editor.deleteShape(this.ring!.id), { history: "ignore" });
+    this.ring = null;
+  }
+
+  highlight(t: Target): boolean {
+    const r = this.targetRect(t);
+    if (!r) return false;
+    this.unring();
+    const g = ringShape(r);
+    const id = createShapeId();
+    // Not part of the lesson: kept out of undo, out of the AI items, and gone after a few seconds.
+    this.editor.run(() => this.editor.createShape({ id, type: SHAPE_TYPES.freeform, x: g.x, y: g.y, isLocked: true, props: { svg: g.svg, w: g.w, h: g.h, ai: true }, meta: { origin: "highlight", appear_at: this.now() } } as TLShapePartial), { history: "ignore" });
+    this.ring = { id, timer: (this.d.setTimeout ?? setTimeout)(() => this.unring(), HIGHLIGHT.ms) };
+    const view = this.editor.getViewportPageBounds();
+    if (!overlaps(r, { x: view.x, y: view.y, w: view.w, h: view.h })) this.zoomTo(t);
+    return true;
+  }
+
+  scale(t: Target, factor: number): boolean {
+    const shape = this.editor.getShape(t.id as TLShapeId);
+    const b = shape && this.rect(shape);
+    if (!shape || !b) return false;
+    this.editor.resizeShape(shape.id, { x: factor, y: factor }, { scaleOrigin: { x: b.x + b.w / 2, y: b.y + b.h / 2 } });
     return true;
   }
 }

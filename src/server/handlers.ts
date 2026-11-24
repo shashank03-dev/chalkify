@@ -1,5 +1,6 @@
 // Logic behind /api/asr/token and /api/board/decide, with injectable deps so it is testable outside Next.
 import { z } from "zod";
+import { PARTS_MAX } from "@/board/types";
 import { decideWithGemini } from "./gemini";
 import { guard, RateLimiter, readJson, GUARD } from "./guard";
 
@@ -43,7 +44,8 @@ export async function tokenHandler(req: Request, d: Deps): Promise<Response> {
 const Ctx = z.object({
   recent: z.string().max(4000),
   fresh: z.string().trim().min(1).max(2000),
-  board: z.array(z.object({ id: z.string().max(80), kind: z.enum(["component", "formula", "diagram", "note"]), title: z.string().max(200), heading: z.boolean().optional(), key: z.string().max(400).optional() })).max(20),
+  board: z.array(z.object({ id: z.string().max(80), kind: z.enum(["component", "formula", "diagram", "note"]), title: z.string().max(200), heading: z.boolean().optional(), key: z.string().max(400).optional(), inView: z.boolean().optional(),
+    parts: z.array(z.object({ id: z.string().max(40), label: z.string().max(60) })).max(PARTS_MAX).optional() })).max(20),
 });
 
 export async function decideHandler(req: Request, d: Deps): Promise<Response> {
@@ -55,7 +57,7 @@ export async function decideHandler(req: Request, d: Deps): Promise<Response> {
   if (!ctx.success) return json(400, { error: "bad_request" });
   if (!d.env.GEMINI_API_KEY) return json(503, { error: "ai_not_configured" });
   const r = await decideWithGemini(ctx.data, { apiKey: d.env.GEMINI_API_KEY, model: d.env.GEMINI_MODEL || undefined, fetchFn: d.fetchFn });
-  if (!r.ok) return json(r.error === "busy" ? 503 : 502, { error: r.error });
+  if (!r.ok) return json(r.error === "busy" || r.error === "quota" ? 503 : 502, { error: r.error });
   return json(200, { decision: r.decision, ms: r.ms });
 }
 

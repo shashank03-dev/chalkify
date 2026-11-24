@@ -2,12 +2,12 @@
 // Custom tldraw shapes for library components, stickers, formulas (with meaning cards),
 // handwriting and library-miss diagrams (spec 4.6, 4.7, 4.9, 4.12).
 import { useEffect, useMemo, useState } from "react";
-import { HTMLContainer, Rectangle2d, ShapeUtil, resizeBox, type RecordProps, type TLResizeInfo, type TLShape, type TLShapePartial } from "tldraw";
+import { HTMLContainer, Rectangle2d, ShapeUtil, resizeBox, useEditor, useValue, type RecordProps, type TLResizeInfo, type TLShape, type TLShapePartial } from "tldraw";
 import { boiled, grainFilter, withoutGrain } from "../../library/design";
 import { registry } from "../../library/registry";
 import { getSticker } from "../../library/stickers";
 import { restyle } from "../../library/svg";
-import { boilCss, staticMarkup } from "../animation/boil";
+import { BOIL_FAR, BOIL_MIN_ZOOM, boilCss, staticMarkup } from "../animation/boil";
 import { drawInMode, useDrawIn } from "../animation/drawIn";
 import { HandwritingText } from "../handwriting/HandwritingText";
 import { aiInkTint, revealDelays } from "../handwriting/handwriting";
@@ -60,6 +60,9 @@ function ComponentBody({ shape }: { shape: ComponentShape }) {
 
 /** Page-wide, once: the crayon grain filter and the line-boil stylesheet (tldraw renders these in its canvas defs). */
 function MotionDefs() {
+  const editor = useEditor();
+  const far = useValue("boil far", () => editor.getZoomLevel() < BOIL_MIN_ZOOM, [editor]);
+  useEffect(() => { editor.getContainer().classList.toggle(BOIL_FAR, far); }, [editor, far]);
   return (
     <>
       <g dangerouslySetInnerHTML={{ __html: grainFilter() }} />

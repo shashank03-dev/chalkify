@@ -165,7 +165,7 @@ test.describe("with a working mic", () => {
     }
     // The pen moves forward: more ink pieces are on screen later; only variant 0 shows while drawing.
     const shown = () => svg.evaluate((el) => [...el.querySelectorAll('[data-boil-variant="0"] [data-stroke] > path')].filter((p) => getComputedStyle(p).opacity === "1").length);
-    const visibleVariants = () => svg.evaluate((el) => [...el.querySelectorAll("[data-boil-variant]")].filter((g) => getComputedStyle(g).visibility === "visible").map((g) => g.getAttribute("data-boil-variant")).join(""));
+    const visibleVariants = () => svg.evaluate((el) => [...el.querySelectorAll("[data-boil-variant]")].filter((g) => getComputedStyle(g).display !== "none").map((g) => g.getAttribute("data-boil-variant")).join(""));
     const early = await shown();
     expect(await visibleVariants()).toBe("0");
     await page.waitForTimeout(500);
@@ -196,6 +196,17 @@ test.describe("with a working mic", () => {
     expect(await svg.getAttribute("data-drawing")).toBeNull();
     expect(await svg.evaluate((el) => el.getAnimations({ subtree: true }).filter((a) => !(a as CSSAnimation).animationName).length)).toBe(0);
     expect(await shown()).toBe(await svg.evaluate((el) => el.querySelectorAll('[data-boil-variant="0"] [data-stroke] > path').length));
+    // Zoomed far out (drawings too small to see the wobble): no boil.
+    const zoom = (z: number) => page.evaluate((z) => {
+      const ed = (window as unknown as { __chalkEditor: { setCamera(c: object): void; getCamera(): object } }).__chalkEditor;
+      ed.setCamera({ ...ed.getCamera(), z });
+    }, z);
+    await zoom(0.1);
+    for (let i = 0; i < 4; i++) { expect(await visibleVariants()).toBe("0"); await page.waitForTimeout(70); }
+    await zoom(1);
+    const back = new Set<string>();
+    for (let i = 0; i < 8; i++) { back.add(await visibleVariants()); await page.waitForTimeout(70); }
+    expect(back.size).toBeGreaterThan(1); // boils again once close enough
     // Off switch and reduced motion: variant 0 only, steady.
     await page.evaluate(() => document.documentElement.classList.add("chalk-boil-off"));
     for (let i = 0; i < 4; i++) { expect(await visibleVariants()).toBe("0"); await page.waitForTimeout(70); }

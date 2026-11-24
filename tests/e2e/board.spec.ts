@@ -91,6 +91,22 @@ test.describe("with a working mic", () => {
     await expect(page.getByTestId("mic-status")).toHaveText("Undone");
   });
 
+  test("while the AI thinks, a pen mark shows where the drawing will go, then it gives way to the drawing", async ({ page }) => {
+    await fakeDeepgram(page);
+    let release: () => void = () => undefined;
+    await page.route("**/api/asr/token", (r) => r.fulfill({ json: { token: "t", expiresIn: 30 } }));
+    await page.route("**/api/board/decide", async (r) => {
+      await new Promise<void>((res) => (release = res));
+      await r.fulfill({ json: { decision: heading("Forces"), ms: 5 } });
+    });
+    await startListening(page);
+    await page.evaluate(() => (window as unknown as { __dg: { say(t: string): void } }).__dg.say("Today, forces."));
+    await expect(page.getByTestId("thinking-mark")).toBeVisible();
+    release();
+    await expect(page.getByTestId("thinking-mark")).toHaveCount(0);
+    await expect.poll(() => aiShapes(page)).toEqual(["chalk-hand"]);
+  });
+
   test("the preview's Add button works without a keyboard", async ({ page }) => {
     await fakeDeepgram(page);
     await mockRoutes(page, [heading("Inertia", 0.7)]);

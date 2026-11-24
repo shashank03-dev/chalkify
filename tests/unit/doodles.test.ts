@@ -84,7 +84,7 @@ describe("renderDoodle", () => {
           expect(inside(p.bbox, r.w, r.h), `${d.id}.${p.id} labels=${labels}`).toBe(true);
           expect(p.anchor.x >= 0 && p.anchor.x <= r.w && p.anchor.y >= 0 && p.anchor.y <= r.h).toBe(true);
         }
-        if (labels) for (const p of d.parts) expect(group(r.svg, "data-label", p.id)).toContain(">" + p.label.replace(/&/g, "&amp;") + "<");
+        if (labels) for (const p of d.parts) expect(group(r.svg, "data-label", p.id)).toContain(`data-label="${p.label.replace(/&/g, "&amp;")}"`); // handwritten label keeps its text
       }
       // Geometry is stable across the boil so nothing jumps; only the wobble changes.
       expect(new Set(renders.map((r) => JSON.stringify([r.w, r.h, r.parts]))).size).toBe(1);
@@ -120,8 +120,8 @@ describe("renderDoodle", () => {
     const r = renderDoodle("eye", { seed: "s", labels: true, highlight: ["lens", "nope"] })!;
     expect(group(r.svg, "data-highlight", "lens")).toContain(`stroke="${ACCENT.red}"`);
     expect(r.svg).not.toContain('data-highlight="nope"');
-    expect(group(r.svg, "data-label", "lens")).toContain(`fill="${ACCENT.red}"`);
-    expect(group(r.svg, "data-label", "iris")).toContain('fill="currentColor"');
+    expect(group(r.svg, "data-label", "lens")).toContain(`stroke="${ACCENT.red}"`);
+    expect(group(r.svg, "data-label", "iris")).not.toContain(ACCENT.red);
   });
 
   it("keeps every highlight ring inside the doodle and the size unchanged", () => {

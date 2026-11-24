@@ -36,3 +36,12 @@ export const BOIL = { group: "data-boil", variant: "data-boil-variant" } as cons
 export function boilMarkup(variants: string[]): string {
   return `<g ${BOIL.group}="${variants.length}">${variants.map((v, i) => `<g ${BOIL.variant}="${i}">${v}</g>`).join("")}</g>`;
 }
+
+/**
+ * Draw-on markers, for drawings whose strokes are not plain `stroke, fill="none"` paths:
+ * - `[data-stroke]`: one stroke drawn as filled outline pieces (variable width ink); its children are the pieces in
+ *   pen order and appear one per step.
+ * - `[data-fill]`: a fill or texture painted under the stroke that follows it; fades in when that stroke completes.
+ * - `[data-fade]`: anything else (text, cards, arrow heads); fades in when the stroke before it completes.
+ */
+export const DRAW = { stroke: "data-stroke", fill: "data-fill", fade: "data-fade" } as const;

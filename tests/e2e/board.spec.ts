@@ -123,7 +123,7 @@ test.describe("with a working mic", () => {
       w.__drawIns = 0;
       const orig = Element.prototype.animate;
       Element.prototype.animate = function (k, o) {
-        if (Array.isArray(k) && k.some((f) => f && "strokeDashoffset" in f)) w.__drawIns++;
+        if (o && typeof o === "object" && String(o.easing).startsWith("steps(")) w.__drawIns++; // the stop-motion draw-on
         return orig.call(this, k, o);
       };
     });
@@ -145,6 +145,63 @@ test.describe("with a working mic", () => {
     await page.waitForTimeout(500);
     expect(await page.evaluate(() => (window as unknown as { __drawIns: number }).__drawIns)).toBe(0); // no replay
     await expect(page.getByTestId("mic-status")).toHaveAttribute("data-status", "off"); // mic never auto-starts
+  });
+
+  test("a new drawing draws on in 10 fps steps, then boils; reduced motion and the off switch stop the boil", async ({ page }) => {
+    await fakeDeepgram(page);
+    await mockRoutes(page, [block]);
+    await startListening(page);
+    const svg = page.locator('[data-shape-type="chalk-component"] svg[role=img]');
+    await page.evaluate(() => (window as unknown as { __dg: { say(t: string): void } }).__dg.say("Picture a block on an incline."));
+    await expect(svg).toHaveAttribute("data-drawing", "");
+    // Stepped: every draw-on animation starts and lasts whole 100 ms frames with steps() timing, 2.5 s at most.
+    const timing = await svg.evaluate((el) => el.getAnimations({ subtree: true }).map((a) => (a.effect as KeyframeEffect).getTiming()));
+    expect(timing.length).toBeGreaterThan(10);
+    for (const t of timing) {
+      expect(Number(t.delay) % 100).toBe(0);
+      expect(Number(t.duration) % 100).toBe(0);
+      expect(String(t.easing)).toMatch(/^steps\(/);
+      expect(Number(t.delay) + Number(t.duration)).toBeLessThanOrEqual(2500);
+    }
+    // The pen moves forward: more ink pieces are on screen later; only variant 0 shows while drawing.
+    const shown = () => svg.evaluate((el) => [...el.querySelectorAll('[data-boil-variant="0"] [data-stroke] > path')].filter((p) => getComputedStyle(p).opacity === "1").length);
+    const visibleVariants = () => svg.evaluate((el) => [...el.querySelectorAll("[data-boil-variant]")].filter((g) => getComputedStyle(g).visibility === "visible").map((g) => g.getAttribute("data-boil-variant")).join(""));
+    const early = await shown();
+    expect(await visibleVariants()).toBe("0");
+    await page.waitForTimeout(500);
+    expect(await shown()).toBeGreaterThan(early);
+    // Then the boil: exactly one variant visible at a time, changing between frames.
+    await expect(svg).not.toHaveAttribute("data-drawing", "", { timeout: 4000 });
+    const seen = new Set<string>();
+    for (let i = 0; i < 20; i++) {
+      const v = await visibleVariants();
+      expect(v).toMatch(/^[012]$/);
+      seen.add(v);
+      await page.waitForTimeout(i % 2 ? 50 : 100); // lands on frame boundaries too
+    }
+    expect(seen.size).toBeGreaterThan(1);
+    // Culled off screen and back: nothing replays or stays hidden.
+    await page.evaluate(() => {
+      const ed = (window as unknown as { __chalkEditor: { setCamera(c: object): void; getCamera(): { x: number; y: number; z: number } } }).__chalkEditor;
+      const c = ed.getCamera();
+      ed.setCamera({ ...c, x: c.x + 20000 });
+    });
+    await expect(page.locator('[data-shape-type="chalk-component"]')).toBeHidden();
+    await page.evaluate(() => {
+      const ed = (window as unknown as { __chalkEditor: { setCamera(c: object): void; getCamera(): { x: number; y: number; z: number } } }).__chalkEditor;
+      const c = ed.getCamera();
+      ed.setCamera({ ...c, x: c.x - 20000 });
+    });
+    await expect(svg).toBeVisible();
+    expect(await svg.getAttribute("data-drawing")).toBeNull();
+    expect(await svg.evaluate((el) => el.getAnimations({ subtree: true }).filter((a) => !(a as CSSAnimation).animationName).length)).toBe(0);
+    expect(await shown()).toBe(await svg.evaluate((el) => el.querySelectorAll('[data-boil-variant="0"] [data-stroke] > path').length));
+    // Off switch and reduced motion: variant 0 only, steady.
+    await page.evaluate(() => document.documentElement.classList.add("chalk-boil-off"));
+    for (let i = 0; i < 4; i++) { expect(await visibleVariants()).toBe("0"); await page.waitForTimeout(70); }
+    await page.evaluate(() => document.documentElement.classList.remove("chalk-boil-off"));
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    for (let i = 0; i < 4; i++) { expect(await visibleVariants()).toBe("0"); await page.waitForTimeout(70); }
   });
 
   test("one sentence with a law and a setup: both drawn, and the camera frames both", async ({ page }) => {

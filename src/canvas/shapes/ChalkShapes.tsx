@@ -3,17 +3,17 @@
 // handwriting and library-miss diagrams (spec 4.6, 4.7, 4.9, 4.12).
 import { useEffect, useMemo, useState } from "react";
 import { HTMLContainer, Rectangle2d, ShapeUtil, resizeBox, type RecordProps, type TLResizeInfo, type TLShape, type TLShapePartial } from "tldraw";
-import type { DiagramMode } from "@contracts/types";
+import { boiled, grainFilter, withoutGrain } from "../../library/design";
 import { registry } from "../../library/registry";
 import { getSticker } from "../../library/stickers";
-import { framesForStep, frameAt, DEFAULT_FPS } from "../animation/stopMotion";
+import { restyle } from "../../library/svg";
+import { boilCss, staticMarkup } from "../animation/boil";
 import { drawInMode, useDrawIn } from "../animation/drawIn";
 import { HandwritingText } from "../handwriting/HandwritingText";
 import { aiInkTint, revealDelays } from "../handwriting/handwriting";
 import { exportInk, formulaExportSvg, freeformExportSvg, handExportSvg } from "../../export/shapeSvg";
 import { SHAPE_TYPES } from "./mapping";
 import { CHALK_SHAPE_PROPS } from "./schema";
-import { usePrefersReducedMotion } from "../usePrefersReducedMotion";
 
 declare module "tldraw" {
   interface TLGlobalShapePropsMap {
@@ -38,52 +38,33 @@ function parseParams(s: string): Record<string, unknown> {
   try { const v = JSON.parse(s); return v && typeof v === "object" ? v : {}; } catch { return {}; }
 }
 
-/** Inner SVG markup for a component: parts split into already-shown and the step being drawn now. */
-function componentMarkup(p: ComponentShape["props"]) {
+/** A component's parts as SVG markup, `draw` wrapping the renderer (boiled() on screen). Null if unknown or broken. */
+function componentSvg(p: ComponentShape["props"], draw: (render: () => string) => string = (render) => render()) {
   const c = registry.get(p.component, p.version);
   if (!c) return null;
-  let parts;
-  try { parts = c.render(parseParams(p.params)); } catch { return null; }
-  const steps = c.definition.steps;
-  const mode = p.mode as DiagramMode;
-  const step = Math.min(Math.max(p.step, 0), Math.max(steps.length - 1, 0));
-  const baseIds = new Set(mode === "static" ? steps.flatMap((s) => s.reveal) : steps.slice(0, step).flatMap((s) => s.reveal));
-  const newIds = new Set(mode === "static" ? [] : steps[step]?.reveal ?? []);
-  const html = (ids: Set<string>) => parts.filter((x) => ids.has(x.id)).map((x) => `<g data-part="${x.id}">${x.svg}</g>`).join("");
-  return { def: c.definition, base: html(baseIds), fresh: html(newIds), all: parts.map((x) => x.svg).join(""), frames: steps[step]?.frames, step };
+  const params = parseParams(p.params);
+  try {
+    return { def: c.definition, svg: draw(() => c.render(params).map((x) => `<g data-part="${x.id}">${x.svg}</g>`).join("")) };
+  } catch { return null; }
 }
 
 function ComponentBody({ shape }: { shape: ComponentShape }) {
   const p = shape.props;
-  const m = useMemo(() => componentMarkup(p), [p]);
-  const reduced = usePrefersReducedMotion();
-  const frames = useMemo(() => (m ? framesForStep(`${shape.id}:${m.step}`, m.frames) : []), [m, shape.id]);
-  // The frame counter is keyed by the frame set, so a new step starts at frame 0 without a reset effect.
-  const [tick, setTick] = useState<{ frames: unknown; frame: number }>({ frames, frame: 0 });
-  const frame = tick.frames === frames ? tick.frame : 0;
+  const m = useMemo(() => componentSvg(p, boiled), [p]);
   const drawRef = useDrawIn<SVGSVGElement>(shape.meta?.appear_at);
-  useEffect(() => {
-    if (p.mode !== "stop-motion" || reduced || !frames.length) return;
-    // Plays one step's frames once and holds on the last: never loops, never runs ahead of speech.
-    const start = performance.now();
-    const id = setInterval(() => {
-      const f = frameAt(performance.now() - start, DEFAULT_FPS, frames.length);
-      setTick({ frames, frame: f });
-      if (f >= frames.length - 1) clearInterval(id);
-    }, 1000 / DEFAULT_FPS);
-    return () => clearInterval(id);
-  }, [p.mode, p.step, frames, reduced]);
   if (!m) return <div role="img" aria-label={p.component} style={{ width: p.w, height: p.h, border: "2px dashed var(--color-muted, #6B6F7B)" }} />;
-  const f = p.mode === "stop-motion" && !reduced ? frames[frame] : null;
-  const freshStyle = f
-    ? { opacity: f.reveal, transform: `translate(${f.jitter.dx}px, ${f.jitter.dy}px) rotate(${f.jitter.rot}deg)`, transformOrigin: "center", transformBox: "fill-box" as const }
-    : p.mode === "smooth" && !reduced ? { animation: "chalk-fade-in 450ms ease-in-out both" } : undefined;
   return (
-    <svg ref={drawRef} width={p.w} height={p.h} viewBox={`0 0 ${m.def.bbox.w} ${m.def.bbox.h}`} role="img" aria-label={m.def.title} style={{ color: inkVar(p.ai), overflow: "visible" }}>
-      <style>{"@keyframes chalk-fade-in{from{opacity:0}to{opacity:1}}"}</style>
-      <g dangerouslySetInnerHTML={{ __html: m.base }} />
-      <g key={`${p.step}-${p.mode}`} style={freshStyle} dangerouslySetInnerHTML={{ __html: m.fresh }} />
-    </svg>
+    <svg ref={drawRef} width={p.w} height={p.h} viewBox={`0 0 ${m.def.bbox.w} ${m.def.bbox.h}`} role="img" aria-label={m.def.title} style={{ color: inkVar(p.ai), overflow: "visible" }} dangerouslySetInnerHTML={{ __html: m.svg }} />
+  );
+}
+
+/** Page-wide, once: the crayon grain filter and the line-boil stylesheet (tldraw renders these in its canvas defs). */
+function MotionDefs() {
+  return (
+    <>
+      <g dangerouslySetInnerHTML={{ __html: grainFilter() }} />
+      <style>{boilCss()}</style>
+    </>
   );
 }
 
@@ -101,30 +82,56 @@ export class ComponentShapeUtil extends BoxUtil<ComponentShape> {
   static override props: RecordProps<ComponentShape> = CHALK_SHAPE_PROPS[SHAPE_TYPES.component];
   getDefaultProps(): ComponentShape["props"] { return { component: "", version: "1.0.0", params: "{}", mode: "static", step: 0, w: 320, h: 240, ai: false }; }
   component(shape: ComponentShape) { return <HTMLContainer><ComponentBody shape={shape} /></HTMLContainer>; }
-  /** Export = final static state: every step shown, no jitter (A7). */
+  override getCanvasSvgDefs() { return [{ key: "chalk-motion", component: MotionDefs }]; }
+  /** Export = the final static drawing: every part, boil variant 0, no grain filter (A7). */
   override toSvg(shape: ComponentShape) {
-    const m = componentMarkup({ ...shape.props, mode: "static" });
+    const m = componentSvg(shape.props);
     if (!m) return null;
-    return <g transform={`scale(${shape.props.w / m.def.bbox.w} ${shape.props.h / m.def.bbox.h})`} color={exportInk(shape.props.ai)} dangerouslySetInnerHTML={{ __html: m.all }} />;
+    return <g transform={`scale(${shape.props.w / m.def.bbox.w} ${shape.props.h / m.def.bbox.h})`} color={exportInk(shape.props.ai)} dangerouslySetInnerHTML={{ __html: withoutGrain(m.svg) }} />;
   }
+}
+
+/** Sticker files, fetched once per page. */
+const stickerFiles = new Map<string, Promise<string>>();
+const stickerText = (file: string) => {
+  if (!stickerFiles.has(file)) stickerFiles.set(file, fetch(file).then((r) => (r.ok ? r.text() : Promise.reject(new Error(String(r.status))))));
+  return stickerFiles.get(file)!;
+};
+
+/** The sticker redrawn in the house style (100x100 art), boiling. Mounts once the file is in, so the draw-on sees it. */
+function StickerArt({ raw, label, w, h, appearAt }: { raw: string; label: string; w: number; h: number; appearAt: unknown }) {
+  const svg = useMemo(() => boiled(() => restyle(raw)), [raw]);
+  const drawRef = useDrawIn<SVGSVGElement>(appearAt);
+  return <svg ref={drawRef} width={w} height={h} viewBox="0 0 100 100" role="img" aria-label={label} style={{ overflow: "visible" }} dangerouslySetInnerHTML={{ __html: svg }} />;
+}
+
+function StickerBody({ shape }: { shape: StickerShape }) {
+  const s = getSticker(shape.props.sticker);
+  const [raw, setRaw] = useState<{ file: string; text: string } | null>(null);
+  useEffect(() => {
+    if (!s) return;
+    let live = true;
+    stickerText(s.file).then((text) => live && setRaw({ file: s.file, text }), () => live && setRaw({ file: s.file, text: "" }));
+    return () => { live = false; };
+  }, [s]);
+  if (!s || raw?.file !== s.file) return null;
+  // A file that failed to load falls back to the plain image.
+  if (!raw.text) return <img src={s.file} alt={s.label} width={shape.props.w} height={shape.props.h} draggable={false} />;
+  return <StickerArt raw={raw.text} label={s.label} w={shape.props.w} h={shape.props.h} appearAt={shape.meta?.appear_at} />;
 }
 
 export class StickerShapeUtil extends BoxUtil<StickerShape> {
   static override type = SHAPE_TYPES.sticker;
   static override props: RecordProps<StickerShape> = CHALK_SHAPE_PROPS[SHAPE_TYPES.sticker];
   getDefaultProps(): StickerShape["props"] { return { sticker: "cat", w: 120, h: 120 }; }
-  component(shape: StickerShape) {
-    const s = getSticker(shape.props.sticker);
-    return <HTMLContainer>{s ? <img src={s.file} alt={s.label} width={shape.props.w} height={shape.props.h} draggable={false} /> : null}</HTMLContainer>;
-  }
-  /** Inlines the sticker SVG so the PDF stays vector. */
+  component(shape: StickerShape) { return <HTMLContainer><StickerBody shape={shape} /></HTMLContainer>; }
+  /** Inlines the sticker as drawn on the board (variant 0, no grain) so the PDF stays vector. */
   override async toSvg(shape: StickerShape) {
     const s = getSticker(shape.props.sticker);
     if (!s) return null;
     try {
-      const raw = await (await fetch(s.file)).text();
-      const inner = raw.replace(/^[\s\S]*?<svg[^>]*>/, "").replace(/<\/svg>\s*$/, "");
-      return <g transform={`scale(${shape.props.w / 100} ${shape.props.h / 100})`} dangerouslySetInnerHTML={{ __html: inner }} />;
+      const raw = await stickerText(s.file);
+      return <g transform={`scale(${shape.props.w / 100} ${shape.props.h / 100})`} dangerouslySetInnerHTML={{ __html: withoutGrain(restyle(raw)) }} />;
     } catch {
       return <image href={s.file} width={shape.props.w} height={shape.props.h} />;
     }
@@ -219,7 +226,7 @@ export class FreeformShapeUtil extends BoxUtil<FreeformShape> {
     return <HTMLContainer><FreeformBody shape={shape} /></HTMLContainer>;
   }
   override toSvg(shape: FreeformShape) {
-    return <g dangerouslySetInnerHTML={{ __html: freeformExportSvg(shape.props.svg, shape.props.w, shape.props.h, shape.props.ai) }} />;
+    return <g dangerouslySetInnerHTML={{ __html: freeformExportSvg(withoutGrain(staticMarkup(shape.props.svg)), shape.props.w, shape.props.h, shape.props.ai) }} />;
   }
 }
 

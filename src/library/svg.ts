@@ -34,7 +34,7 @@ export function hatch(x: number, y: number, w: number, h: number, gap = 12, sw =
     const x2 = x + Math.min(d, w), y2 = y + Math.max(0, d - w);
     out.push(sketchLine(x1, y1, x2, y2, sw, { stroke }));
   }
-  return `<g opacity="0.55">${out.join("")}</g>`;
+  return `<g data-fade="" opacity="0.55">${out.join("")}</g>`;
 }
 
 /** Short arc marking an angle — kept crisp (roughening a tiny arc reads as noise). */
@@ -49,6 +49,25 @@ export function angleArc(cx: number, cy: number, r: number, a0: number, a1: numb
 /** Straight arrow with a solid head — delegates to the design-system vector. */
 export const arrow = (x1: number, y1: number, x2: number, y2: number, w = DIAGRAM.stroke.vector, head = 18, stroke = "currentColor"): string =>
   vector(x1, y1, x2, y2, w, { stroke, head, seed: seedFrom(x1, y1, x2, y2) });
+
+/** Sticker art is 100x100; it is redrawn at 3x so the wobble, crayon bands and grain sit at doodle scale. */
+const UP = 3;
+const up = (s: string) => s.replace(/-?\d*\.?\d+/g, (v) => n(Number(v) * UP));
+
+/**
+ * Redraws a plain doodle (the sticker files: `<path d fill stroke stroke-width>` and `<circle>` dots, absolute
+ * coordinates) in the house style: each path becomes ink strokes with a crayon fill, its ink colour and weight kept;
+ * dots stay as they are.
+ */
+export function restyle(svg: string): string {
+  const attr = (el: string, name: string) => new RegExp(`\\s${name}="([^"]*)"`).exec(el)?.[1];
+  const body = (svg.match(/<(path|circle)\b[^>]*>/g) ?? []).map((el) => {
+    const d = attr(el, "d");
+    if (!el.startsWith("<path") || !d) return el.replace(/\s(cx|cy|r)="([^"]*)"/g, (_, k: string, v: string) => ` ${k}="${up(v)}"`);
+    return sketchPath(up(d), Number(attr(el, "stroke-width") ?? DIAGRAM.stroke.normal) * UP, { stroke: attr(el, "stroke") ?? "currentColor", fill: attr(el, "fill") });
+  }).join("");
+  return `<g transform="scale(${1 / UP})">${body}</g>`;
+}
 
 export const group = (id: string, inner: string) => `<g data-part="${esc(id)}">${inner}</g>`;
 

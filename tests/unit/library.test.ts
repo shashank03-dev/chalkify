@@ -133,6 +133,10 @@ describe("library miss fallback", () => {
     const svg = renderFreeformSvg(l);
     expect(svg).toContain("Photosynthesis");
     expect(svg).toContain("makes");
+    // Boil variants inside the standalone svg (export keeps the <svg root and variant 0); edges are ink, not raw paths.
+    expect(svg).toMatch(/^<svg[^>]*><g data-boil="3"><g data-boil-variant="0">/);
+    expect(svg).not.toContain('stroke-width="2"/>');
+    expect(svg).toBe(renderFreeformSvg(l));
   });
   it("handles an empty diagram", () => {
     expect(layoutFreeform({ nodes: [], edges: [] }).nodes).toEqual([]);

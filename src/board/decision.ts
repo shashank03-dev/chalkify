@@ -1,7 +1,7 @@
 // Parses and validates the model's JSON into a Decision. Anything off-spec becomes "none":
 // a wrong drawing on a live board is worse than no drawing.
 import { z } from "zod";
-import { findDoodle } from "@/library/doodles";
+import { doodleCatalog } from "@/library/doodles";
 import { resolveComponent } from "./catalog";
 import { DECISION_MAX_ITEMS, DECISION_MAX_OPS, NONE, type BoardItem, type Decision, type Item, type Op, type Target } from "./types";
 
@@ -63,6 +63,8 @@ const Note = z.object({ kind: z.literal("note"), style: z.enum(["heading", "text
 const Doodle = z.object({ kind: z.literal("doodle"), doodle: str(60), title: str(LIMITS.title).optional() });
 const AnyItem = z.discriminatedUnion("kind", [Component, Formula, Diagram, Note, Doodle]);
 
+const DOODLE_IDS = new Map(doodleCatalog().map((d) => [d.id, d]));
+
 function toItem(raw: unknown): Item | null {
   const p = AnyItem.safeParse(raw);
   if (!p.success) return null;
@@ -85,8 +87,10 @@ function toItem(raw: unknown): Item | null {
     case "note":
       return { kind: "note", style: i.style, text: i.text };
     case "doodle": {
-      // Model ids are sometimes slightly off ("plant cell" for "plant-cell"): match loosely, never invent one.
-      const d = findDoodle(i.doodle);
+      // Exact id, ignoring case and spaces vs dashes ("Plant cell" = "plant-cell"). Never a loose word match:
+      // "binary tree" must not become the botanical tree.
+      const id = i.doodle.trim().toLowerCase().replace(/[\s_]+/g, "-");
+      const d = DOODLE_IDS.get(id);
       return d ? { kind: "doodle", doodle: d.id, title: i.title ?? d.title } : null;
     }
   }

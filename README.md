@@ -43,7 +43,7 @@ pnpm test:coverage                        # unit tests; src/board, src/server an
 pnpm exec playwright install chromium     # first time only
 pnpm test:e2e                             # mocked end to end on port 3000 (reuses a running `pnpm dev`)
 LIVE=1 pnpm test:e2e tests/e2e/live.spec.ts tests/e2e/live-idle.spec.ts   # real Deepgram + Gemini, spoken by macOS `say`
-pnpm eval:decide                          # decision quality on 23 labelled sentences (teaching + orders), real Gemini (~4 min)
+pnpm eval:decide                          # decision quality on 27 labelled sentences (teaching, doodles, orders), real Gemini (~5 min)
 ```
 
 ## Known limits

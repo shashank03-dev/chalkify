@@ -1,4 +1,4 @@
-// Decision quality eval: real Gemini, labelled sentences (teaching and orders), paced for the free tier (15 requests/min).
+// Decision quality eval: real Gemini, labelled sentences (teaching, doodles and orders), paced for the free tier (15 requests/min).
 // Run: pnpm eval:decide   (needs GEMINI_API_KEY in .env.local; ~2 min; report in test-results/eval-decide.txt)
 import { it } from "vitest";
 import fs from "node:fs";
@@ -21,7 +21,10 @@ const CASES: [string, Row[], string][] = [
   ["Speed is distance divided by time.", [], "formula"],
   ["A binary tree has a root, and every node has at most two children.", [], "component"],
   ["Photosynthesis takes in carbon dioxide and water, uses sunlight, and gives out glucose and oxygen.", [], "diagram|formula|component"],
-  ["The mitochondria is the powerhouse of the cell, it makes energy.", [], "note|component"],
+  ["The mitochondria is the powerhouse of the cell, it makes energy.", [], "note|component|doodle"],
+  ["A plant cell has a cell wall, a membrane, a nucleus and chloroplasts.", [], "doodle"],
+  ["The heart has four chambers: two atria and two ventricles.", [], "doodle"],
+  ["A volcano erupts when magma rises from the magma chamber through the vent.", [], "doodle|diagram"],
   ["Alright, open your notebooks to page forty.", [], "none"],
   ["So, um, yeah, okay.", [], "none"],
   ["Scratch that, remove the last drawing.", [["formula", "Speed"]], "undo"],
@@ -34,6 +37,7 @@ const CASES: [string, Row[], string][] = [
   ["Make the tree a bit bigger so the back row can see it.", LESSON, "command:enlarge:s2"],
   ["Write the definition of inertia on the board.", LESSON, "note"],
   ["Show that formula as a diagram instead.", LESSON, "replace:s3:diagram"],
+  ["Point out the aorta on the heart.", [["doodle", "Heart", [["aorta", "aorta"], ["septum", "septum"]]]], "command:highlight:s1.aorta"],
   ["Now we erase the error term from both sides of the equation.", LESSON, "none|note|formula"],
   ["If you zoom in on a leaf you would see tiny cells called stomata.", LESSON, "none|note|diagram|component"],
 ];

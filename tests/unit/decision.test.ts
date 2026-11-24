@@ -73,10 +73,11 @@ describe("parseDecision", () => {
     const noEdges = parseDecision(j({ action: "draw", confidence: 0.9, items: [{ kind: "diagram", title: "x", nodes: [{ id: "a", label: "A" }, { id: "b", label: "B" }] }] }));
     expect(noEdges.items[0]).toMatchObject({ edges: [] });
   });
-  it("doodle: matches the library loosely, title falls back to the doodle's; unknown doodles are dropped", () => {
+  it("doodle: matches ids ignoring case and spaces, title falls back to the doodle's; unknown doodles are dropped", () => {
     expect(parseDecision(j({ action: "draw", confidence: 0.9, items: [{ kind: "doodle", doodle: "plant cell" }] })).items[0]).toEqual({ kind: "doodle", doodle: "plant-cell", title: "Plant cell" });
     expect(parseDecision(j({ action: "draw", confidence: 0.9, items: [{ kind: "doodle", doodle: "heart", title: "The heart" }] })).items[0]).toMatchObject({ doodle: "heart", title: "The heart" });
     expect(parseDecision(j({ action: "draw", confidence: 0.9, items: [{ kind: "doodle", doodle: "qwzx" }] }))).toEqual(NONE);
+    expect(parseDecision(j({ action: "draw", confidence: 0.9, items: [{ kind: "doodle", doodle: "binary tree" }] }))).toEqual(NONE); // not the botanical tree
     expect(itemKey({ kind: "doodle", doodle: "heart", title: "x" })).toBe("doodle:heart");
   });
   it("note: unknown style becomes text; over-long text is rejected", () => {

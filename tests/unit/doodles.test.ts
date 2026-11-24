@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DOODLES, doodleCatalog, findDoodle, renderDoodle } from "@/library/doodles";
-import { ACCENT, layoutLabels, partGeometry, renderDoodleData, type Box, type Doodle } from "@/library/doodles/engine";
+import { ACCENT, highlightRing, layoutLabels, partGeometry, renderDoodleData, type Box, type Doodle } from "@/library/doodles/engine";
 import { MOTION } from "@/canvas/animation/motion";
 
 const VARIANTS = Array.from({ length: MOTION.boilVariants }, (_, i) => i);
@@ -122,6 +122,19 @@ describe("renderDoodle", () => {
     expect(r.svg).not.toContain('data-highlight="nope"');
     expect(group(r.svg, "data-label", "lens")).toContain(`fill="${ACCENT.red}"`);
     expect(group(r.svg, "data-label", "iris")).toContain('fill="currentColor"');
+  });
+
+  it("keeps every highlight ring inside the doodle and the size unchanged", () => {
+    for (const d of DOODLES) {
+      const all = d.parts.map((p) => p.id);
+      const r = renderDoodle(d.id, { seed: "s", highlight: all })!;
+      expect([r.w, r.h]).toEqual([d.w, d.h]);
+      for (const p of r.parts) {
+        const q = highlightRing(p.bbox, d.w, d.h);
+        expect(q.rx > 0 && q.ry > 0 && q.cx - q.rx >= 0 && q.cx + q.rx <= d.w && q.cy - q.ry >= 0 && q.cy + q.ry <= d.h, `${d.id}.${p.id}`).toBe(true);
+        expect(r.svg).toContain(`data-highlight="${p.id}"`);
+      }
+    }
   });
 
   it("returns null for an unknown doodle", () => {

@@ -142,6 +142,12 @@ export function layoutLabels(parts: { id: string; label: string; anchor: Pt }[],
 
 const STROKE = { thin: DIAGRAM.stroke.thin, bold: DIAGRAM.stroke.bold };
 
+/** Loose ellipse around a part, kept inside the drawing so highlighting never changes the doodle's size. */
+export function highlightRing(b: Box, w: number, h: number) {
+  const cx = b.x + b.w / 2, cy = b.y + b.h / 2, m = DIAGRAM.stroke.bold;
+  return { cx, cy, rx: Math.min(b.w / 2 + 16, cx - m, w - cx - m), ry: Math.min(b.h / 2 + 16, cy - m, h - cy - m) };
+}
+
 export function renderDoodleData(d: Doodle, opts: RenderOpts): RenderedDoodle {
   const vs = variantSeed(opts.seed, opts.variant ?? 0);
   let n = 0;
@@ -171,8 +177,8 @@ export function renderDoodleData(d: Doodle, opts: RenderOpts): RenderedDoodle {
 
   const lit = new Set(opts.highlight ?? []);
   const rings = geo.filter((g) => lit.has(g.id)).map((g) => {
-    const b = g.bbox;
-    return `<g data-highlight="${g.id}">${sketchEllipse(b.x + b.w / 2, b.y + b.h / 2, b.w / 2 + 16, b.h / 2 + 16, DIAGRAM.stroke.bold, { stroke: HIGHLIGHT, seed: seed() })}</g>`;
+    const r = highlightRing(g.bbox, d.w, d.h);
+    return `<g data-highlight="${g.id}">${sketchEllipse(r.cx, r.cy, r.rx, r.ry, DIAGRAM.stroke.bold, { stroke: HIGHLIGHT, seed: seed() })}</g>`;
   });
 
   let body = groups.join("") + rings.join("");

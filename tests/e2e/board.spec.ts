@@ -1,0 +1,213 @@
+// Deterministic end-to-end: real page, real tldraw, real shapes. Deepgram is a fake socket we script,
+// and the two API routes are answered by the test. No network, no keys.
+import { expect, test, type Page } from "@playwright/test";
+
+type Decision = { action: string; confidence: number; items: unknown[] };
+const heading = (text: string, confidence = 0.95): Decision => ({ action: "draw", confidence, items: [{ kind: "note", style: "heading", text }] });
+const block: Decision = { action: "draw", confidence: 0.95, items: [{ kind: "component", component: "cmp_free_body_block", version: "1.0.0", params: { angle_deg: 30 }, title: "Block on incline" }] };
+
+/** Fake Deepgram: opens when asked, and lets the test "say" finished sentences. */
+async function fakeDeepgram(page: Page) {
+  await page.addInitScript(() => {
+    const w = window as unknown as { __dg: { say(t: string): void; sockets: number }; WebSocket: unknown };
+    const sockets: { onmessage: ((e: { data: string }) => void) | null }[] = [];
+    w.__dg = {
+      sockets: 0,
+      say(text: string) {
+        const ws = sockets.at(-1);
+        ws?.onmessage?.({ data: JSON.stringify({ type: "Results", is_final: true, speech_final: true, channel: { alternatives: [{ transcript: text }] } }) });
+      },
+    };
+    class FakeWs {
+      readyState = 0;
+      binaryType = "blob";
+      onopen: (() => void) | null = null;
+      onmessage: ((e: { data: string }) => void) | null = null;
+      onclose: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor() {
+        sockets.push(this);
+        w.__dg.sockets++;
+        setTimeout(() => { this.readyState = 1; this.onopen?.(); }, 10);
+      }
+      send() {}
+      close() { this.readyState = 3; }
+    }
+    // Only Deepgram is faked; Next's own dev socket keeps the real WebSocket.
+    const Real = window.WebSocket;
+    w.WebSocket = function (url: string, protocols?: string | string[]) {
+      return String(url).startsWith("wss://api.deepgram.com") ? new FakeWs() : new Real(url, protocols);
+    };
+  });
+}
+
+async function mockRoutes(page: Page, answers: Decision[]) {
+  await page.route("**/api/asr/token", (r) => r.fulfill({ json: { token: "t", expiresIn: 30 } }));
+  await page.route("**/api/board/decide", (r) => r.fulfill({ json: { decision: answers.shift() ?? { action: "none", confidence: 0, items: [] }, ms: 5 } }));
+}
+
+// A fake mic device for every test (the blocked-mic test overrides getUserMedia itself).
+test.use({ launchOptions: { args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream"] } });
+
+const aiShapes = (page: Page) =>
+  page.evaluate(() => {
+    const ed = (window as unknown as { __chalkEditor: { getCurrentPageShapes(): { type: string; meta: Record<string, unknown> }[] } }).__chalkEditor;
+    return ed.getCurrentPageShapes().filter((s) => s.meta.origin === "ai").sort((a, b) => Number(a.meta.appear_at) - Number(b.meta.appear_at)).map((s) => s.type);
+  });
+
+async function startListening(page: Page) {
+  await page.goto("/");
+  await page.waitForFunction(() => !!(window as unknown as { __chalkEditor?: unknown }).__chalkEditor);
+  await expect(page.getByTestId("mic-status")).toHaveAttribute("data-status", "off");
+  await page.getByTestId("mic-toggle").click();
+  await expect(page.getByTestId("mic-status")).toHaveAttribute("data-status", "listening");
+}
+
+test.describe("with a working mic", () => {
+  test.use({ permissions: ["microphone"] });
+
+  test("a clear sentence draws at once; an unsure one waits as a preview for Tab, Esc skips, Z undoes", async ({ page }) => {
+    await fakeDeepgram(page);
+    await mockRoutes(page, [heading("Forces"), heading("Inertia", 0.7), heading("Momentum", 0.7)]);
+    await startListening(page);
+
+    await page.evaluate(() => (window as unknown as { __dg: { say(t: string): void } }).__dg.say("Today we will learn forces."));
+    await expect.poll(() => aiShapes(page)).toEqual(["chalk-hand"]);
+
+    await page.evaluate(() => (window as unknown as { __dg: { say(t: string): void } }).__dg.say("Maybe inertia."));
+    await expect(page.getByTestId("preview-title")).toHaveText("Inertia");
+    await page.keyboard.press("Tab");
+    await expect(page.getByTestId("preview")).toHaveCount(0);
+    await expect.poll(() => aiShapes(page)).toHaveLength(2);
+
+    await page.evaluate(() => (window as unknown as { __dg: { say(t: string): void } }).__dg.say("Or momentum."));
+    await expect(page.getByTestId("preview-title")).toHaveText("Momentum");
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("preview")).toHaveCount(0);
+    expect(await aiShapes(page)).toHaveLength(2);
+
+    await page.keyboard.press("z");
+    await expect.poll(() => aiShapes(page)).toHaveLength(1);
+    await expect(page.getByTestId("mic-status")).toHaveText("Removed the last drawing");
+  });
+
+  test("the preview's Add button works without a keyboard", async ({ page }) => {
+    await fakeDeepgram(page);
+    await mockRoutes(page, [heading("Inertia", 0.7)]);
+    await startListening(page);
+    await page.evaluate(() => (window as unknown as { __dg: { say(t: string): void } }).__dg.say("Maybe inertia."));
+    await page.getByRole("button", { name: "Add this drawing (Tab)" }).click();
+    await expect.poll(() => aiShapes(page)).toEqual(["chalk-hand"]);
+  });
+
+  test("Z typed into a text box does not undo", async ({ page }) => {
+    await fakeDeepgram(page);
+    await mockRoutes(page, [heading("Forces")]);
+    await startListening(page);
+    await page.evaluate(() => (window as unknown as { __dg: { say(t: string): void } }).__dg.say("Today, forces."));
+    await expect.poll(() => aiShapes(page)).toHaveLength(1);
+    await page.evaluate(() => {
+      const i = document.createElement("input");
+      i.id = "probe";
+      document.body.appendChild(i);
+      i.focus();
+    });
+    await page.keyboard.press("z");
+    expect(await aiShapes(page)).toHaveLength(1);
+    await expect(page.locator("#probe")).toHaveValue("z");
+  });
+
+  test("drawings animate in once, the camera frames them, and a reload keeps the board without replaying", async ({ page }) => {
+    await page.addInitScript(() => {
+      const w = window as unknown as { __drawIns: number };
+      w.__drawIns = 0;
+      const orig = Element.prototype.animate;
+      Element.prototype.animate = function (k, o) {
+        if (Array.isArray(k) && k.some((f) => f && "strokeDashoffset" in f)) w.__drawIns++;
+        return orig.call(this, k, o);
+      };
+    });
+    await fakeDeepgram(page);
+    await mockRoutes(page, [heading("Forces"), block]);
+    await startListening(page);
+    const cam0 = await page.evaluate(() => (window as unknown as { __chalkEditor: { getCamera(): unknown } }).__chalkEditor.getCamera());
+    await page.evaluate(() => (window as unknown as { __dg: { say(t: string): void } }).__dg.say("Today, forces."));
+    await page.waitForTimeout(1200); // past the camera's 1 s mount settle window
+    await page.evaluate(() => (window as unknown as { __dg: { say(t: string): void } }).__dg.say("Picture a block on an incline."));
+    await expect.poll(() => aiShapes(page)).toEqual(["chalk-hand", "chalk-component"]);
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __drawIns: number }).__drawIns)).toBeGreaterThan(0);
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __chalkEditor: { getCamera(): unknown } }).__chalkEditor.getCamera())).not.toEqual(cam0);
+
+    await page.waitForTimeout(2000); // the board persists, and these drawings are now older than the draw-in window
+    await page.reload();
+    await page.waitForFunction(() => !!(window as unknown as { __chalkEditor?: unknown }).__chalkEditor);
+    await expect.poll(() => aiShapes(page)).toEqual(["chalk-hand", "chalk-component"]);
+    await page.waitForTimeout(500);
+    expect(await page.evaluate(() => (window as unknown as { __drawIns: number }).__drawIns)).toBe(0); // no replay
+    await expect(page.getByTestId("mic-status")).toHaveAttribute("data-status", "off"); // mic never auto-starts
+  });
+
+  test("one sentence with a law and a setup: both drawn, and the camera frames both", async ({ page }) => {
+    const two: Decision = { action: "draw", confidence: 0.95, items: [{ kind: "formula", tex: "F = m a", variables: [{ symbol: "F", meaning: "net force" }, { symbol: "m", meaning: "mass" }, { symbol: "a", meaning: "acceleration" }], title: "F = ma" }, (block.items[0] as object)] };
+    await fakeDeepgram(page);
+    await mockRoutes(page, [two]);
+    await startListening(page);
+    await page.waitForTimeout(1200); // past the camera's mount settle window
+    await page.evaluate(() => (window as unknown as { __dg: { say(t: string): void } }).__dg.say("F equals m a. Picture a block on an incline."));
+    await expect.poll(() => aiShapes(page)).toEqual(["chalk-formula", "chalk-component"]);
+    await page.waitForTimeout(900); // camera glide is 600 ms
+    const inView = await page.evaluate(() => {
+      type S = { meta: Record<string, unknown> };
+      const ed = (window as unknown as { __chalkEditor: { getCurrentPageShapes(): S[]; getViewportPageBounds(): { x: number; y: number; w: number; h: number }; getShapePageBounds(s: S): { x: number; y: number; w: number; h: number } } }).__chalkEditor;
+      const v = ed.getViewportPageBounds();
+      return ed.getCurrentPageShapes().filter((s) => s.meta.origin === "ai").map((s) => {
+        const b = ed.getShapePageBounds(s);
+        return b.x >= v.x - 1 && b.y >= v.y - 1 && b.x + b.w <= v.x + v.w + 1 && b.y + b.h <= v.y + v.h + 1;
+      });
+    });
+    expect(inView).toEqual([true, true]);
+  });
+
+  test("AI busy shows a notice and keeps listening; stop turns everything off", async ({ page }) => {
+    await fakeDeepgram(page);
+    await page.route("**/api/asr/token", (r) => r.fulfill({ json: { token: "t" } }));
+    await page.route("**/api/board/decide", (r) => r.fulfill({ status: 503, json: { error: "busy" } }));
+    await startListening(page);
+    await page.evaluate(() => (window as unknown as { __dg: { say(t: string): void } }).__dg.say("Today, forces."));
+    await expect(page.getByTestId("mic-status")).toContainText("AI busy");
+    await page.getByTestId("mic-toggle").click();
+    await expect(page.getByTestId("mic-status")).toHaveAttribute("data-status", "off");
+  });
+
+  test("speech service unavailable: clear message and a retry button", async ({ page }) => {
+    await fakeDeepgram(page);
+    await page.route("**/api/asr/token", (r) => r.fulfill({ status: 502, json: { error: "asr_unavailable" } }));
+    await page.goto("/");
+    await page.getByTestId("mic-toggle").click();
+    await expect(page.getByTestId("mic-status")).toHaveAttribute("data-status", "asrDown", { timeout: 15_000 });
+    await expect(page.getByTestId("mic-toggle")).toHaveText("Try again");
+  });
+});
+
+test.describe("with the mic blocked", () => {
+  test.use({ permissions: [] });
+  test("says how to fix it and offers a retry", async ({ page }) => {
+    await page.addInitScript(() => {
+      navigator.mediaDevices.getUserMedia = () => Promise.reject(new DOMException("denied", "NotAllowedError"));
+    });
+    await page.goto("/");
+    await page.getByTestId("mic-toggle").click();
+    await expect(page.getByTestId("mic-status")).toHaveAttribute("data-status", "micBlocked");
+    await expect(page.getByTestId("mic-status")).toContainText("Allow the microphone");
+    await expect(page.getByTestId("mic-toggle")).toHaveText("Try again");
+  });
+});
+
+test("phone width: the pill fits with no horizontal scroll", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 740 });
+  await page.goto("/");
+  const box = await page.getByTestId("mic-pill").boundingBox();
+  expect(box!.x).toBeGreaterThanOrEqual(0);
+  expect(box!.x + box!.width).toBeLessThanOrEqual(375);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+});

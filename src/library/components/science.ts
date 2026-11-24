@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { defineComponent } from "../schema";
-import { arrow, circle, ellipse, line, path, rect, text } from "../svg";
+import { angleArc, arrow, circle, ellipse, line, path, rect, text } from "../svg";
+import { FORCE } from "../design";
 
 const rad = (d: number) => (d * Math.PI) / 180;
 
@@ -25,14 +26,31 @@ export const freeBodyBlock = defineComponent({
     const top = [x0 + L * Math.cos(a), y0 - L * Math.sin(a)];
     const t = 0.5, bx = x0 + L * t * Math.cos(a), by = y0 - L * t * Math.sin(a);
     const ux = Math.cos(a), uy = -Math.sin(a), nx = -Math.sin(a), ny = -Math.cos(a); // along slope, normal
-    const s = 70, c = [bx + (nx * s) / 2, by + (ny * s) / 2];
+    const s = 72, c = [bx + (nx * s) / 2, by + (ny * s) / 2];
     const corner = (i: number, j: number) => `${(bx + ux * (i * s - s / 2) + nx * j * s).toFixed(1)} ${(by + uy * (i * s - s / 2) + ny * j * s).toFixed(1)}`;
+    // A near-zero angle is a block on a flat table: draw just the hatched floor, no ramp wedge or angle arc.
+    const flat = angle_deg < 1;
+    const groundRight = (flat ? x0 + 420 : top[0]) + 14;
+    const ground: string[] = [line(x0 - 36, y0, groundRight, y0, 4)];
+    for (let gx = x0 - 30; gx < groundRight - 10; gx += 20) ground.push(line(gx, y0, gx - 14, y0 + 16, 2));
     return [
-      { id: "incline", svg: path(`M${x0} ${y0} L${top[0].toFixed(1)} ${y0} L${top[0].toFixed(1)} ${top[1].toFixed(1)} Z`) },
-      { id: "block", svg: path(`M${corner(0, 0)} L${corner(1, 0)} L${corner(1, 1)} L${corner(0, 1)} Z`) },
-      { id: "arrow_gravity", svg: arrow(c[0], c[1], c[0], c[1] + 130, 4) + text(c[0] + 26, c[1] + 130, labels.gravity) },
-      { id: "arrow_normal", svg: arrow(c[0], c[1], c[0] + nx * 120, c[1] + ny * 120, 4) + text(c[0] + nx * 140, c[1] + ny * 140, labels.normal) },
-      { id: "arrow_friction", svg: show_friction ? arrow(c[0], c[1], c[0] + ux * 110, c[1] + uy * 110, 4) + text(c[0] + ux * 130, c[1] + uy * 130 - 8, labels.friction) : "" },
+      {
+        id: "incline",
+        svg:
+          (flat ? "" : path(`M${x0} ${y0} L${top[0].toFixed(1)} ${y0} L${top[0].toFixed(1)} ${top[1].toFixed(1)} Z`, "rgba(127,127,140,0.09)", 5)) +
+          ground.join("") +
+          (flat ? "" : angleArc(x0, y0, 66, 0, -a, `${Math.round(angle_deg)}°`)),
+      },
+      {
+        id: "block",
+        svg:
+          path(`M${corner(0, 0)} L${corner(1, 0)} L${corner(1, 1)} L${corner(0, 1)} Z`, "rgba(127,127,140,0.18)", 5) +
+          text(c[0], c[1] + 8, "m", 26),
+        // The block's centre dot anchors the force vectors.
+      },
+      { id: "arrow_gravity", svg: arrow(c[0], c[1], c[0], c[1] + 132, 6, 20, FORCE.gravity) + text(c[0] + 30, c[1] + 132, labels.gravity, 24, "start", FORCE.gravity) },
+      { id: "arrow_normal", svg: arrow(c[0], c[1], c[0] + nx * 124, c[1] + ny * 124, 6, 20, FORCE.normal) + text(c[0] + nx * 150, c[1] + ny * 150, labels.normal, 24, "middle", FORCE.normal) },
+      { id: "arrow_friction", svg: show_friction ? arrow(c[0], c[1], c[0] + ux * 116, c[1] + uy * 116, 6, 20, FORCE.friction) + text(c[0] + ux * 140, c[1] + uy * 140 - 6, labels.friction, 24, "middle", FORCE.friction) : "" },
     ];
   },
 });

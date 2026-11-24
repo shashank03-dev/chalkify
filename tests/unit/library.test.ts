@@ -6,8 +6,7 @@ import { ComponentRegistry, getComponent, isLibraryMiss, LIBRARY_MISS_THRESHOLD,
 import { compareSemver, defineComponent, parseSemver } from "@/library/schema";
 import { SEED_COMPONENTS } from "@/library/components";
 import { STICKERS, getSticker, searchStickers } from "@/library/stickers";
-import { layoutFreeform, libraryMissGhost, renderFreeformSvg } from "@/library/miss";
-import type { AiActionLog } from "@/ai/log";
+import { layoutFreeform, renderFreeformSvg } from "@/library/miss";
 
 describe("component library", () => {
   it("seeds at least 15 distinct STEM components covering all four subjects", () => {
@@ -137,14 +136,6 @@ describe("library miss fallback", () => {
   });
   it("handles an empty diagram", () => {
     expect(layoutFreeform({ nodes: [], edges: [] }).nodes).toEqual([]);
-  });
-  it("is always a ghost and logs the miss", () => {
-    const logs: AiActionLog[] = [];
-    const g = libraryMissGhost({ query: "x", freeform: fd, segment_id: "seg1", confidence: 0.7, node_id: "n1", log: (r) => logs.push(r), now: 5 });
-    expect(g.kind).toBe("library_miss");
-    expect(g.action.type).toBe("create");
-    if (g.action.type === "create") expect(g.action.ref).toBeNull();
-    expect(logs).toEqual([{ action: "library_miss", node_id: "n1", confidence: 0.7, accepted: false, dismissed: false, meta: { miss: true, stage: "planner" } }]);
   });
 });
 

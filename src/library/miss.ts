@@ -1,8 +1,7 @@
 // Library miss (spec 4.6, A6): no component scores above threshold -> boxes, arrows and labels
-// laid out with dagre, always shown as a ghost, and the miss is logged.
+// laid out with dagre, drawn through the house svg primitives.
 import { graphlib, layout } from "@dagrejs/dagre";
-import type { FreeformDiagram, Ghost, Rect } from "@contracts/types";
-import { newId, type AiActionLogger } from "../ai/log";
+import type { FreeformDiagram, Rect } from "@contracts/types";
 import { arrow, esc, rect, text } from "./svg";
 
 export interface FreeformLayout {
@@ -50,17 +49,4 @@ export function renderFreeformSvg(l: FreeformLayout): string {
     return `<path d="${poly} L${a.x.toFixed(1)} ${a.y.toFixed(1)}" fill="none" stroke="currentColor" stroke-width="2"/>` + arrow(a.x, a.y, b.x, b.y, 2) + (e.label ? text(mid.x + 8, mid.y, e.label, 16, "start") : "");
   }).join("");
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${l.bbox.w}" height="${l.bbox.h}" viewBox="0 0 ${l.bbox.w} ${l.bbox.h}" aria-label="${esc(l.nodes.map((n) => n.label).join(", "))}">${edges}${boxes}</svg>`;
-}
-
-/** Builds the library-miss ghost and logs the miss. Never commits on its own. */
-export function libraryMissGhost(args: { query: string; freeform: FreeformDiagram; segment_id: string; confidence: number; node_id: string | null; log: AiActionLogger; now?: number }): Ghost {
-  args.log({ action: "library_miss", node_id: args.node_id, confidence: args.confidence, accepted: false, dismissed: false, meta: { miss: true, stage: "planner" } });
-  return {
-    id: newId("ghost"),
-    action: { type: "create", shape_id: newId("shape"), ref: null, freeform: args.freeform, segment_id: args.segment_id },
-    confidence: args.confidence,
-    candidates: [],
-    created_at: args.now ?? Date.now(),
-    kind: "library_miss",
-  };
 }

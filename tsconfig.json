@@ -44,7 +44,6 @@
     "tests/**/*.tsx"
   ],
   "exclude": [
-    "node_modules",
-    "workers"
+    "node_modules"
   ]
 }

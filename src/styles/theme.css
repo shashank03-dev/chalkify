@@ -1,56 +1,119 @@
 @import "tailwindcss";
 
-/* Brand tokens (spec 2). Light is default; dark follows the OS unless data-theme is set. */
+/* Brand tokens (spec 2). Light is default; dark follows the OS unless data-theme is set.
+   primary is for links and indigo text; primary-solid is the filled-button surface, tuned per theme
+   so white text keeps AA contrast. accent-ink is amber that is readable as text. */
 :root {
   --c-primary: #3b3fd8;
   --c-primary-dark: #2a2da8;
+  --c-primary-solid: #3b3fd8;
+  --c-primary-solid-hover: #3236c4;
+  --c-primary-soft: color-mix(in srgb, #3b3fd8 9%, transparent);
+  --c-on-primary: #ffffff;
   --c-accent: #ffb020;
-  --c-success: #1fa971;
-  --c-danger: #e5484d;
+  --c-accent-soft: color-mix(in srgb, #ffb020 16%, transparent);
+  --c-accent-ink: #8a5300;
+  --c-success: #1a8f5f;
+  --c-success-soft: color-mix(in srgb, #1fa971 14%, transparent);
+  --c-danger: #d93d42;
+  --c-danger-soft: color-mix(in srgb, #e5484d 12%, transparent);
   --c-paper: #fcfbf7;
   --c-ink: #1c1d22;
+  --c-ink-2: #3d3f48;
   --c-muted: #6b6f7b;
   --c-surface: #ffffff;
+  --c-surface-2: #f5f3ec;
   --c-border: #e6e4dc;
+  --c-border-strong: #d6d3c8;
+  --c-dot: #dcd8cc;
   /* AI ink: teacher ink at 85% blended toward Chalk Indigo */
   --c-ai-ink: color-mix(in srgb, var(--c-ink) 85%, var(--c-primary));
-  --focus-ring: 0 0 0 3px color-mix(in srgb, var(--c-primary) 45%, transparent);
+  --shadow-sm: 0 1px 2px rgb(28 29 34 / 0.06), 0 0 0 1px rgb(28 29 34 / 0.04);
+  --shadow-md: 0 1px 2px rgb(28 29 34 / 0.05), 0 6px 16px -4px rgb(28 29 34 / 0.1);
+  --shadow-lg: 0 2px 4px rgb(28 29 34 / 0.04), 0 20px 48px -12px rgb(28 29 34 / 0.18);
+  --focus-ring: 0 0 0 2px var(--c-paper), 0 0 0 4px color-mix(in srgb, var(--c-primary) 60%, transparent);
   color-scheme: light;
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --c-paper: #14151a;
+    --c-primary: #9a9dff;
+    --c-primary-dark: #7d80f0;
+    --c-primary-solid: #5558e6;
+    --c-primary-solid-hover: #6467f0;
+    --c-primary-soft: color-mix(in srgb, #8b8eff 14%, transparent);
+    --c-accent-ink: #ffc75c;
+    --c-accent-soft: color-mix(in srgb, #ffb020 14%, transparent);
+    --c-success: #3ccf8e;
+    --c-danger: #ff6b6f;
+    --c-danger-soft: color-mix(in srgb, #ff6b6f 14%, transparent);
+    --c-paper: #131418;
     --c-ink: #ecedee;
-    --c-surface: #1c1e25;
+    --c-ink-2: #c4c6cc;
+    --c-surface: #1b1d23;
+    --c-surface-2: #22252c;
     --c-border: #2c2f38;
+    --c-border-strong: #3a3e49;
     --c-muted: #9a9eaa;
-    --c-primary: #6e72ff;
+    --c-dot: #2a2d35;
+    --shadow-sm: 0 0 0 1px rgb(255 255 255 / 0.06);
+    --shadow-md: 0 0 0 1px rgb(255 255 255 / 0.06), 0 8px 24px -6px rgb(0 0 0 / 0.5);
+    --shadow-lg: 0 0 0 1px rgb(255 255 255 / 0.07), 0 24px 56px -12px rgb(0 0 0 / 0.6);
     color-scheme: dark;
   }
 }
 :root[data-theme="dark"] {
-  --c-paper: #14151a;
+  --c-primary: #9a9dff;
+  --c-primary-dark: #7d80f0;
+  --c-primary-solid: #5558e6;
+  --c-primary-solid-hover: #6467f0;
+  --c-primary-soft: color-mix(in srgb, #8b8eff 14%, transparent);
+  --c-accent-ink: #ffc75c;
+  --c-accent-soft: color-mix(in srgb, #ffb020 14%, transparent);
+  --c-success: #3ccf8e;
+  --c-danger: #ff6b6f;
+  --c-danger-soft: color-mix(in srgb, #ff6b6f 14%, transparent);
+  --c-paper: #131418;
   --c-ink: #ecedee;
-  --c-surface: #1c1e25;
+  --c-ink-2: #c4c6cc;
+  --c-surface: #1b1d23;
+  --c-surface-2: #22252c;
   --c-border: #2c2f38;
+  --c-border-strong: #3a3e49;
   --c-muted: #9a9eaa;
-  --c-primary: #6e72ff;
+  --c-dot: #2a2d35;
+  --shadow-sm: 0 0 0 1px rgb(255 255 255 / 0.06);
+  --shadow-md: 0 0 0 1px rgb(255 255 255 / 0.06), 0 8px 24px -6px rgb(0 0 0 / 0.5);
+  --shadow-lg: 0 0 0 1px rgb(255 255 255 / 0.07), 0 24px 56px -12px rgb(0 0 0 / 0.6);
   color-scheme: dark;
 }
 
 @theme inline {
   --color-primary: var(--c-primary);
   --color-primary-dark: var(--c-primary-dark);
+  --color-primary-solid: var(--c-primary-solid);
+  --color-primary-solid-hover: var(--c-primary-solid-hover);
+  --color-primary-soft: var(--c-primary-soft);
+  --color-on-primary: var(--c-on-primary);
   --color-accent: var(--c-accent);
+  --color-accent-soft: var(--c-accent-soft);
+  --color-accent-ink: var(--c-accent-ink);
   --color-success: var(--c-success);
+  --color-success-soft: var(--c-success-soft);
   --color-danger: var(--c-danger);
+  --color-danger-soft: var(--c-danger-soft);
   --color-paper: var(--c-paper);
   --color-ink: var(--c-ink);
+  --color-ink-2: var(--c-ink-2);
   --color-muted: var(--c-muted);
   --color-surface: var(--c-surface);
+  --color-surface-2: var(--c-surface-2);
   --color-border: var(--c-border);
+  --color-border-strong: var(--c-border-strong);
   --color-ai-ink: var(--c-ai-ink);
+  --shadow-sm: var(--shadow-sm);
+  --shadow-md: var(--shadow-md);
+  --shadow-lg: var(--shadow-lg);
   --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
   --font-display: var(--font-space-grotesk), var(--font-inter), ui-sans-serif, sans-serif;
   --font-hand: var(--font-teacher, var(--font-kalam)), "Comic Sans MS", cursive;
@@ -58,14 +121,28 @@
 }
 
 html, body { background: var(--c-paper); color: var(--c-ink); }
-body { font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
-h1, h2, h3 { font-family: var(--font-display); }
+body { font-family: var(--font-sans); -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
+h1, h2, h3 { font-family: var(--font-display); letter-spacing: -0.015em; text-wrap: balance; }
+p { text-wrap: pretty; }
 :focus-visible { outline: none; box-shadow: var(--focus-ring); border-radius: 6px; }
+::selection { background: var(--c-accent-soft); }
+
+/* The board's dot paper, for page grounds that echo the canvas. */
+.dot-paper {
+  background-color: var(--c-paper);
+  background-image: radial-gradient(circle, var(--c-dot) 1px, transparent 1.2px);
+  background-size: 22px 22px;
+}
 
 @keyframes chalk-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.35; transform: scale(0.7); } }
 .chalk-pulse { animation: chalk-pulse 1.4s ease-in-out infinite; transform-origin: center; }
 @keyframes ghost-in { from { opacity: 0; } to { opacity: 1; } }
 .ghost-in { animation: ghost-in 120ms ease-out; }
+@keyframes chalk-spin { to { transform: rotate(360deg); } }
+.chalk-spin { animation: chalk-spin 0.8s linear infinite; }
+@keyframes toast-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.toast-in { animation: toast-in 180ms cubic-bezier(0.25, 0.8, 0.25, 1); }
 @media (prefers-reduced-motion: reduce) {
-  .chalk-pulse, .ghost-in { animation: none; }
+  .chalk-pulse, .ghost-in, .toast-in { animation: none; }
+  .chalk-spin { animation-duration: 2.4s; }
 }

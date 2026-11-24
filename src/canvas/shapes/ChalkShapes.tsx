@@ -7,8 +7,9 @@ import type { DiagramMode } from "@contracts/types";
 import { registry } from "../../library/registry";
 import { getSticker } from "../../library/stickers";
 import { framesForStep, frameAt, DEFAULT_FPS } from "../animation/stopMotion";
+import { drawInMode, useDrawIn } from "../animation/drawIn";
 import { HandwritingText } from "../handwriting/HandwritingText";
-import { aiInkTint } from "../handwriting/handwriting";
+import { aiInkTint, revealDelays } from "../handwriting/handwriting";
 import { exportInk, formulaExportSvg, freeformExportSvg, handExportSvg } from "../../export/shapeSvg";
 import { SHAPE_TYPES } from "./mapping";
 import { CHALK_SHAPE_PROPS } from "./schema";
@@ -60,6 +61,7 @@ function ComponentBody({ shape }: { shape: ComponentShape }) {
   // The frame counter is keyed by the frame set, so a new step starts at frame 0 without a reset effect.
   const [tick, setTick] = useState<{ frames: unknown; frame: number }>({ frames, frame: 0 });
   const frame = tick.frames === frames ? tick.frame : 0;
+  const drawRef = useDrawIn<SVGSVGElement>(shape.meta?.appear_at);
   useEffect(() => {
     if (p.mode !== "stop-motion" || reduced || !frames.length) return;
     // Plays one step's frames once and holds on the last: never loops, never runs ahead of speech.
@@ -77,7 +79,7 @@ function ComponentBody({ shape }: { shape: ComponentShape }) {
     ? { opacity: f.reveal, transform: `translate(${f.jitter.dx}px, ${f.jitter.dy}px) rotate(${f.jitter.rot}deg)`, transformOrigin: "center", transformBox: "fill-box" as const }
     : p.mode === "smooth" && !reduced ? { animation: "chalk-fade-in 450ms ease-in-out both" } : undefined;
   return (
-    <svg width={p.w} height={p.h} viewBox={`0 0 ${m.def.bbox.w} ${m.def.bbox.h}`} role="img" aria-label={m.def.title} style={{ color: inkVar(p.ai), overflow: "visible" }}>
+    <svg ref={drawRef} width={p.w} height={p.h} viewBox={`0 0 ${m.def.bbox.w} ${m.def.bbox.h}`} role="img" aria-label={m.def.title} style={{ color: inkVar(p.ai), overflow: "visible" }}>
       <style>{"@keyframes chalk-fade-in{from{opacity:0}to{opacity:1}}"}</style>
       <g dangerouslySetInnerHTML={{ __html: m.base }} />
       <g key={`${p.step}-${p.mode}`} style={freshStyle} dangerouslySetInnerHTML={{ __html: m.fresh }} />
@@ -138,10 +140,11 @@ export interface FormulaPayload {
 
 function FormulaBody({ shape }: { shape: FormulaShape }) {
   const data = useMemo<FormulaPayload | null>(() => { try { return JSON.parse(shape.props.payload); } catch { return null; } }, [shape.props.payload]);
+  const drawRef = useDrawIn<HTMLDivElement>(shape.meta?.appear_at);
   if (!data) return null;
   const color = inkVar(shape.props.ai);
   return (
-    <div style={{ position: "relative", width: shape.props.w, height: shape.props.h, color }}>
+    <div ref={drawRef} style={{ position: "relative", width: shape.props.w, height: shape.props.h, color }}>
       <div style={{ position: "absolute", left: data.formula.x, top: data.formula.y, width: data.formula.w, height: data.formula.h }} dangerouslySetInnerHTML={{ __html: data.formula.svg }} />
       <svg width={shape.props.w} height={shape.props.h} style={{ position: "absolute", inset: 0, overflow: "visible" }} aria-hidden>
         {data.arrows.map((a, i) => (
@@ -154,7 +157,7 @@ function FormulaBody({ shape }: { shape: FormulaShape }) {
       {data.cards.map((c) => {
         const s = c.sticker ? getSticker(c.sticker) : null;
         return (
-          <div key={c.symbol} style={{ position: "absolute", left: c.x, top: c.y, width: c.w, height: c.h, border: "2px solid currentColor", borderRadius: 12, background: "var(--color-paper, #FCFBF7)", display: "flex", alignItems: "center", gap: 8, padding: 8, boxSizing: "border-box", fontFamily: "var(--font-hand, Kalam), cursive" }}>
+          <div key={c.symbol} data-fade="" style={{ position: "absolute", left: c.x, top: c.y, width: c.w, height: c.h, border: "2px solid currentColor", borderRadius: 12, background: "var(--color-paper, #FCFBF7)", display: "flex", alignItems: "center", gap: 8, padding: 8, boxSizing: "border-box", fontFamily: "var(--font-hand, Kalam), cursive" }}>
             {s && <img src={s.file} alt="" width={Math.min(72, c.h - 16)} height={Math.min(72, c.h - 16)} draggable={false} />}
             <span style={{ fontSize: c.fontPx, lineHeight: 1.1 }}><b>{c.symbol.replace(/^\\/, "")}</b>: {c.meaning}</span>
           </div>
@@ -179,8 +182,7 @@ export class HandShapeUtil extends BoxUtil<HandShape> {
   static override props: RecordProps<HandShape> = CHALK_SHAPE_PROPS[SHAPE_TYPES.hand];
   getDefaultProps(): HandShape["props"] { return { text: "", w: 400, h: 60, fontPx: 32, fontUrl: "", ai: true, seed: "" }; }
   component(shape: HandShape) {
-    const p = shape.props;
-    return <HTMLContainer><HandwritingText text={p.text} fontPx={p.fontPx} maxWidth={p.w} fontUrl={p.fontUrl || null} ink="#1C1D22" ai={p.ai} seed={p.seed || shape.id} /></HTMLContainer>;
+    return <HTMLContainer><HandBody shape={shape} /></HTMLContainer>;
   }
   override toSvg(shape: HandShape) {
     const p = shape.props;
@@ -188,12 +190,33 @@ export class HandShapeUtil extends BoxUtil<HandShape> {
   }
 }
 
+/** How long HandwritingText's write-on takes: the last glyph's delay plus its draw and fill (380 + 200 ms). */
+export const handWriteMs = (glyphs: number) => (revealDelays(glyphs).at(-1) ?? 0) + 600;
+
+/** Writes itself in only when it just appeared; a reloaded board shows the text at once. */
+function HandBody({ shape }: { shape: HandShape }) {
+  const p = shape.props;
+  const [animate, setAnimate] = useState(() => drawInMode(shape.meta?.appear_at, Date.now(), false) !== "none");
+  // The write-on is CSS, and CSS animations replay when tldraw re-shows a culled shape; switch it off once played.
+  useEffect(() => {
+    if (!animate) return;
+    const t = setTimeout(() => setAnimate(false), handWriteMs(p.text.length));
+    return () => clearTimeout(t);
+  }, [animate, p.text.length]);
+  return <HandwritingText text={p.text} fontPx={p.fontPx} maxWidth={p.w} fontUrl={p.fontUrl || null} ink="#1C1D22" ai={p.ai} seed={p.seed || shape.id} animate={animate} />;
+}
+
+function FreeformBody({ shape }: { shape: FreeformShape }) {
+  const drawRef = useDrawIn<HTMLDivElement>(shape.meta?.appear_at);
+  return <div ref={drawRef} style={{ width: shape.props.w, height: shape.props.h, color: inkVar(shape.props.ai) }} dangerouslySetInnerHTML={{ __html: shape.props.svg }} />;
+}
+
 export class FreeformShapeUtil extends BoxUtil<FreeformShape> {
   static override type = SHAPE_TYPES.freeform;
   static override props: RecordProps<FreeformShape> = CHALK_SHAPE_PROPS[SHAPE_TYPES.freeform];
   getDefaultProps(): FreeformShape["props"] { return { svg: "", w: 200, h: 100, ai: true }; }
   component(shape: FreeformShape) {
-    return <HTMLContainer><div style={{ width: shape.props.w, height: shape.props.h, color: inkVar(shape.props.ai) }} dangerouslySetInnerHTML={{ __html: shape.props.svg }} /></HTMLContainer>;
+    return <HTMLContainer><FreeformBody shape={shape} /></HTMLContainer>;
   }
   override toSvg(shape: FreeformShape) {
     return <g dangerouslySetInnerHTML={{ __html: freeformExportSvg(shape.props.svg, shape.props.w, shape.props.h, shape.props.ai) }} />;

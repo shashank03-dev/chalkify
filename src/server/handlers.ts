@@ -1,0 +1,62 @@
+// Logic behind /api/asr/token and /api/board/decide, with injectable deps so it is testable outside Next.
+import { z } from "zod";
+import { decideWithGemini } from "./gemini";
+import { guard, RateLimiter, readJson, GUARD } from "./guard";
+
+export interface Env {
+  DEEPGRAM_API_KEY?: string;
+  GEMINI_API_KEY?: string;
+  GEMINI_MODEL?: string;
+}
+
+export interface Deps {
+  env: Env;
+  fetchFn: typeof fetch;
+  limiter: RateLimiter;
+}
+
+export const TOKEN_TTL_S = 30;
+
+const json = (status: number, body: unknown) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
+
+/** Mints a 30 s Deepgram token for the browser socket (needs a key with the Member role). */
+export async function tokenHandler(req: Request, d: Deps): Promise<Response> {
+  const blocked = guard(req, d.limiter);
+  if (blocked) return blocked;
+  if (!d.env.DEEPGRAM_API_KEY) return json(503, { error: "asr_not_configured" });
+  try {
+    const res = await d.fetchFn("https://api.deepgram.com/v1/auth/grant", {
+      method: "POST",
+      headers: { authorization: `Token ${d.env.DEEPGRAM_API_KEY}`, "content-type": "application/json" },
+      body: JSON.stringify({ ttl_seconds: TOKEN_TTL_S }),
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) return json(502, { error: "asr_unavailable" });
+    const body = (await res.json()) as { access_token?: string; expires_in?: number };
+    if (!body.access_token) return json(502, { error: "asr_unavailable" });
+    return json(200, { token: body.access_token, expiresIn: body.expires_in ?? TOKEN_TTL_S });
+  } catch {
+    return json(502, { error: "asr_unavailable" });
+  }
+}
+
+const Ctx = z.object({
+  recent: z.string().max(4000),
+  fresh: z.string().trim().min(1).max(2000),
+  board: z.array(z.object({ id: z.string().max(80), kind: z.enum(["component", "formula", "diagram", "note"]), title: z.string().max(200), heading: z.boolean().optional(), key: z.string().max(400).optional() })).max(20),
+});
+
+export async function decideHandler(req: Request, d: Deps): Promise<Response> {
+  const blocked = guard(req, d.limiter);
+  if (blocked) return blocked;
+  const body = await readJson(req);
+  if (!body.ok) return body.res;
+  const ctx = Ctx.safeParse(body.value);
+  if (!ctx.success) return json(400, { error: "bad_request" });
+  if (!d.env.GEMINI_API_KEY) return json(503, { error: "ai_not_configured" });
+  const r = await decideWithGemini(ctx.data, { apiKey: d.env.GEMINI_API_KEY, model: d.env.GEMINI_MODEL || undefined, fetchFn: d.fetchFn });
+  if (!r.ok) return json(r.error === "busy" ? 503 : 502, { error: r.error });
+  return json(200, { decision: r.decision, ms: r.ms });
+}
+
+export { GUARD };

@@ -51,6 +51,11 @@ export function wrapVariables(tex: string, symbols: string[]): string {
 const TRANSLATE = /translate\(\s*(-?[\d.]+)(?:[ ,]+(-?[\d.]+))?\s*\)/;
 const SCALE = /scale\(\s*(-?[\d.]+)(?:[ ,]+(-?[\d.]+))?\s*\)/;
 
+/** MathJax never throws on bad TeX: it renders an error box (merror) or unknown macros in red. */
+export function texHasError(svg: string): boolean {
+  return /data-mml-node="merror"|fill="red"/.test(svg);
+}
+
 export function renderTex(tex: string, symbols: string[] = [], fontPx = 48): RenderedTex {
   const { adaptor, doc } = getEngine();
   const node = doc.convert(wrapVariables(tex, symbols), { display: true }) as LiteElement;

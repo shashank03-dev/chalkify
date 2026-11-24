@@ -1,6 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
 
-const PORT = Number(process.env.E2E_PORT ?? 3100);
+// Next 16 allows one dev server per project folder, so e2e uses the normal dev port and reuses it when running.
+const PORT = Number(process.env.E2E_PORT ?? 3000);
 
 export default defineConfig({
   testDir: "tests/e2e",
@@ -13,6 +14,6 @@ export default defineConfig({
     url: `http://localhost:${PORT}`,
     reuseExistingServer: !process.env.CI,
     timeout: 180_000,
-    env: { AUTH_DEV_SEED: "1", NEXT_PUBLIC_APP_URL: `http://localhost:${PORT}` },
+    env: { NEXT_PUBLIC_APP_URL: `http://localhost:${PORT}` },
   },
 });

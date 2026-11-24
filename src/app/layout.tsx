@@ -19,14 +19,14 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   themeColor: [
     { media: "(prefers-color-scheme: light)", color: "#FCFBF7" },
-    { media: "(prefers-color-scheme: dark)", color: "#14151A" },
+    { media: "(prefers-color-scheme: dark)", color: "#131418" },
   ],
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" className={`${inter.variable} ${space.variable} ${kalam.variable} ${mono.variable}`}>
-      <body className="min-h-dvh bg-paper text-ink">
+      <body className="min-h-dvh overflow-hidden bg-paper text-ink">
         <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-surface focus:px-3 focus:py-2">
           {en.nav.skip}
         </a>

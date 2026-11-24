@@ -4,7 +4,7 @@ import typescript from "eslint-config-next/typescript";
 const config = [
   ...webVitals,
   ...typescript,
-  { ignores: [".next/**", "node_modules/**", "coverage/**", "playwright-report/**", "test-results/**", "next-env.d.ts"] },
+  { ignores: [".next/**", "node_modules/**", "coverage/**", "playwright-report/**", "test-results/**", "next-env.d.ts", ".agents/**", ".claude/**"] },
   {
     rules: {
       "no-console": ["error", { allow: ["warn", "error"] }],
@@ -12,8 +12,8 @@ const config = [
     },
   },
   {
-    // Stickers are tiny static SVGs drawn inside tldraw shapes and the library panel; next/image adds nothing there.
-    files: ["src/canvas/shapes/**", "src/components/library/**"],
+    // Stickers are tiny static SVGs drawn inside tldraw shapes; next/image adds nothing there.
+    files: ["src/canvas/shapes/**"],
     rules: { "@next/next/no-img-element": "off" },
   },
 ];

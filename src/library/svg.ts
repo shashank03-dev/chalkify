@@ -1,38 +1,54 @@
-// Tiny SVG string builders shared by component renderers, stickers-in-cards and PDF export.
-// Strokes use currentColor so the canvas can apply ink or the AI ink tint.
+// Component drawing primitives. These keep their old signatures so every component renderer is unchanged,
+// but they now delegate to the diagram design system (design.ts), which draws the hand-drawn (rough.js)
+// strokes. One place owns the house style; nothing here invents its own.
+import { DIAGRAM, esc, label, seedFrom, sketchCircle, sketchEllipse, sketchLine, sketchPath, sketchRect, vector } from "./design";
+
 export interface Part { id: string; svg: string }
 
 const n = (v: number) => (Math.round(v * 10) / 10).toString();
+export { esc };
 
-export function esc(s: string): string {
-  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+export const line = (x1: number, y1: number, x2: number, y2: number, w = DIAGRAM.stroke.normal, stroke = "currentColor") =>
+  sketchLine(x1, y1, x2, y2, w, { stroke });
+
+export const rect = (x: number, y: number, w: number, h: number, fill = "none", sw = DIAGRAM.stroke.normal, stroke = "currentColor") =>
+  sketchRect(x, y, w, h, sw, { stroke, fill });
+
+export const circle = (cx: number, cy: number, r: number, fill = "none", sw = DIAGRAM.stroke.normal, stroke = "currentColor") =>
+  sketchCircle(cx, cy, r, sw, { stroke, fill });
+
+export const ellipse = (cx: number, cy: number, rx: number, ry: number, fill = "none", sw = DIAGRAM.stroke.normal, stroke = "currentColor") =>
+  sketchEllipse(cx, cy, rx, ry, sw, { stroke, fill });
+
+export const path = (d: string, fill = "none", sw = DIAGRAM.stroke.normal, stroke = "currentColor") =>
+  sketchPath(d, sw, { stroke, fill });
+
+export const text = (x: number, y: number, s: string, size = DIAGRAM.labelSize, anchor: "start" | "middle" | "end" = "middle", fill = "currentColor", weight = 700) =>
+  label(x, y, s, size, anchor, fill, weight);
+
+/** Diagonal hatching inside a rect — ground fill, shaded regions. */
+export function hatch(x: number, y: number, w: number, h: number, gap = 12, sw = 2, stroke = "currentColor"): string {
+  const out: string[] = [];
+  for (let d = gap; d < w + h; d += gap) {
+    const x1 = x + Math.max(0, d - h), y1 = y + Math.min(d, h);
+    const x2 = x + Math.min(d, w), y2 = y + Math.max(0, d - w);
+    out.push(sketchLine(x1, y1, x2, y2, sw, { stroke }));
+  }
+  return `<g opacity="0.55">${out.join("")}</g>`;
 }
 
-export const line = (x1: number, y1: number, x2: number, y2: number, w = 3) =>
-  `<line x1="${n(x1)}" y1="${n(y1)}" x2="${n(x2)}" y2="${n(y2)}" stroke="currentColor" stroke-width="${w}" stroke-linecap="round"/>`;
-
-export const rect = (x: number, y: number, w: number, h: number, fill = "none", sw = 3) =>
-  `<rect x="${n(x)}" y="${n(y)}" width="${n(w)}" height="${n(h)}" rx="4" fill="${fill}" stroke="currentColor" stroke-width="${sw}"/>`;
-
-export const circle = (cx: number, cy: number, r: number, fill = "none", sw = 3) =>
-  `<circle cx="${n(cx)}" cy="${n(cy)}" r="${n(r)}" fill="${fill}" stroke="currentColor" stroke-width="${sw}"/>`;
-
-export const ellipse = (cx: number, cy: number, rx: number, ry: number, fill = "none", sw = 3) =>
-  `<ellipse cx="${n(cx)}" cy="${n(cy)}" rx="${n(rx)}" ry="${n(ry)}" fill="${fill}" stroke="currentColor" stroke-width="${sw}"/>`;
-
-export const path = (d: string, fill = "none", sw = 3) =>
-  `<path d="${d}" fill="${fill}" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round"/>`;
-
-export const text = (x: number, y: number, s: string, size = 22, anchor: "start" | "middle" | "end" = "middle") =>
-  `<text x="${n(x)}" y="${n(y)}" font-size="${size}" text-anchor="${anchor}" fill="currentColor" font-family="var(--font-hand, Kalam), cursive">${esc(s)}</text>`;
-
-/** Straight arrow with an open head. */
-export function arrow(x1: number, y1: number, x2: number, y2: number, w = 3, head = 12): string {
-  const a = Math.atan2(y2 - y1, x2 - x1);
-  const h1 = [x2 - head * Math.cos(a - 0.45), y2 - head * Math.sin(a - 0.45)];
-  const h2 = [x2 - head * Math.cos(a + 0.45), y2 - head * Math.sin(a + 0.45)];
-  return line(x1, y1, x2, y2, w) + path(`M${n(h1[0])} ${n(h1[1])} L${n(x2)} ${n(y2)} L${n(h2[0])} ${n(h2[1])}`, "none", w);
+/** Short arc marking an angle — kept crisp (roughening a tiny arc reads as noise). */
+export function angleArc(cx: number, cy: number, r: number, a0: number, a1: number, lbl?: string, stroke = "currentColor"): string {
+  const p0 = [cx + r * Math.cos(a0), cy + r * Math.sin(a0)], p1 = [cx + r * Math.cos(a1), cy + r * Math.sin(a1)];
+  const large = Math.abs(a1 - a0) > Math.PI ? 1 : 0, sweep = a1 > a0 ? 1 : 0;
+  const arc = `<path d="M${n(p0[0])} ${n(p0[1])} A${r} ${r} 0 ${large} ${sweep} ${n(p1[0])} ${n(p1[1])}" fill="none" stroke="${stroke}" stroke-width="3" stroke-linecap="round"/>`;
+  const lm = (a0 + a1) / 2, lr = r + 20;
+  return arc + (lbl ? text(cx + lr * Math.cos(lm), cy + lr * Math.sin(lm) + 6, lbl, 20, "middle", stroke) : "");
 }
+
+/** Straight arrow with a solid head — delegates to the design-system vector. */
+export const arrow = (x1: number, y1: number, x2: number, y2: number, w = DIAGRAM.stroke.vector, head = 18, stroke = "currentColor"): string =>
+  vector(x1, y1, x2, y2, w, { stroke, head, seed: seedFrom(x1, y1, x2, y2) });
 
 export const group = (id: string, inner: string) => `<g data-part="${esc(id)}">${inner}</g>`;
 

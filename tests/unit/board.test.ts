@@ -237,6 +237,17 @@ describe("buildShape", () => {
     expect(t.w).toBeLessThanOrEqual(NOTE.maxWidth + NOTE.textPx + 1);
     expect(t.h).toBeGreaterThan(NOTE.textPx * 1.5); // wrapped to more than one line
   });
+  it("colour: notes, formulas and diagrams carry their tone; diagram boxes get their own hex; none by default", () => {
+    expect(buildShape({ kind: "note", style: "text", text: "Blood", color: "red" }, "c1")!.tone).toBe("red");
+    expect(buildShape({ kind: "note", style: "text", text: "Plain" }, "c2")!.tone).toBeUndefined();
+    expect(buildShape({ kind: "formula", tex: "E = m c^2", variables: [], title: "E", color: "orange" }, "c3")!.tone).toBe("orange");
+    expect(buildShape({ kind: "formula", tex: "\\frac{", variables: [], title: "Broken", color: "blue" }, "c4")!.tone).toBe("blue"); // kept on the fallback note
+    expect(buildShape({ kind: "formula", tex: "x", variables: [], title: "x" }, "c5")!.tone).toBeUndefined();
+    const d = buildShape({ kind: "diagram", title: "Water", color: "blue", nodes: [{ id: "a", label: "Sun", color: "orange" }, { id: "b", label: "Sea" }], edges: [{ from: "a", to: "b" }] }, "c6")!;
+    expect(d.tone).toBe("blue");
+    expect(String(d.props.svg)).toContain("#E07010"); // the Sun box in orange
+    expect(buildShape({ kind: "diagram", title: "Plain", nodes: [{ id: "a", label: "A" }, { id: "b", label: "B" }], edges: [] }, "c7")!.tone).toBeUndefined();
+  });
 });
 
 describe("TldrawBoardPort", () => {
@@ -302,6 +313,13 @@ describe("TldrawBoardPort", () => {
     expect(follow).toHaveBeenLastCalledWith({ x: 1, y: 2, w: 3, h: 4 });
     port.reveal([ed.shapes.find((x) => x.id === "shape:nobounds")!.id]); // no bounds: nothing to frame
     new TldrawBoardPort(ed as never, null).focus({ x: 0, y: 0, w: 1, h: 1 }); // no camera: no-op
+  });
+
+  it("stores a drawing's colour in meta.tone (the shapes read their ink from it)", () => {
+    const ed = fakeEditor();
+    const port = new TldrawBoardPort(ed as never, null);
+    const id = port.create({ kind: "note", style: "text", text: "Blood is red", color: "red" });
+    expect(ed.shapes.find((s) => s.id === id)!.meta.tone).toBe("red");
   });
 
   it("records a formula that fell back to a note as a note", () => {

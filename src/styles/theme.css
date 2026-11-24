@@ -145,3 +145,13 @@ p { text-wrap: pretty; }
   .chalk-pulse, .ghost-in, .toast-in { animation: none; }
   .chalk-spin { animation-duration: 2.4s; }
 }
+
+/* The board is always a light whiteboard (tldraw stays in light mode), so the drawings keep the light-theme ink
+   and paper even when the app chrome is dark. Without this, dark mode wrote pale ink on the white board. */
+.tl-canvas {
+  --color-ink: #1c1d22;
+  --color-ink-2: #3d3f48;
+  --color-ai-ink: color-mix(in srgb, #1c1d22 85%, #3b3fd8);
+  --color-paper: #fcfbf7;
+  --color-muted: #6b6f7b;
+}

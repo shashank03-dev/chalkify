@@ -8,7 +8,7 @@ import { SHAPE_TYPES, shapeForAction } from "@/canvas/shapes/mapping";
 import { placeFormula, toFormulaShape } from "@/layout/formula";
 import { texHasError } from "@/layout/mathjax";
 import { boilMarkup, MOTION } from "@/canvas/animation/motion";
-import { sketchPath } from "@/library/design";
+import { sketchPath, toneHex, type Tone } from "@/library/design";
 import { renderDoodle } from "@/library/doodles";
 import { layoutFreeform } from "@/library/miss";
 import { registry } from "@/library/registry";
@@ -33,6 +33,8 @@ interface Built {
   w: number;
   h: number;
   parts?: BuiltPart[];
+  /** Meaning colour of the whole drawing, kept in shape meta (the shapes read it for their ink). */
+  tone?: Tone;
 }
 
 export const HIGHLIGHT = { ms: 6000, padPx: 18, color: "#E5484D", stroke: 5 } as const;
@@ -74,29 +76,29 @@ export function buildShape(item: Item, seed: string): Built | null {
     case "diagram": {
       const action = item.kind === "component"
         ? { type: "create" as const, shape_id: seed, ref: { component: item.component, version: item.version, params: item.params }, segment_id: "voice" }
-        : { type: "create" as const, shape_id: seed, ref: null, freeform: { nodes: item.nodes, edges: item.edges }, segment_id: "voice" };
+        : { type: "create" as const, shape_id: seed, ref: null, freeform: { nodes: item.nodes.map(({ id, label, color }) => ({ id, label, ...(toneHex(color) ? { color: toneHex(color)! } : {}) })), edges: item.edges }, segment_id: "voice" };
       const spec = shapeForAction(action, "ai");
       if (!spec) return null;
       const parts = item.kind === "component"
         ? componentParts(item.component, item.version, item.params)
         : layoutFreeform({ nodes: item.nodes, edges: item.edges }).nodes.map((n) => ({ id: n.id, label: n.label, bbox: { x: n.x, y: n.y, w: n.w, h: n.h } }));
-      return { type: spec.type, props: spec.props, w: spec.props.w, h: spec.props.h, parts };
+      return { type: spec.type, props: spec.props, w: spec.props.w, h: spec.props.h, parts, ...(item.kind === "diagram" && item.color ? { tone: item.color } : {}) };
     }
     case "formula": {
       const p = placeFormula({ tex: item.tex, variables: item.variables }, { bounds: [], lastStroke: { x: 0, y: 0 }, safeFrame: FORMULA_FRAME });
       // Broken TeX would show MathJax's red error box on the board: write the formula's name instead.
-      if (texHasError(p.formula.svg)) return buildShape({ kind: "note", style: "text", text: item.title }, seed);
+      if (texHasError(p.formula.svg)) return buildShape({ kind: "note", style: "text", text: item.title, ...(item.color ? { color: item.color } : {}) }, seed);
       const s = toFormulaShape(p);
       const cards = (JSON.parse(s.payload) as { cards: { symbol: string; meaning: string; x: number; y: number; w: number; h: number }[] }).cards;
       const parts = cards.map((c, i) => ({ id: `v${i + 1}`, label: `${c.symbol}: ${c.meaning}`, bbox: { x: c.x, y: c.y, w: c.w, h: c.h } }));
-      return { type: SHAPE_TYPES.formula, props: { payload: s.payload, w: s.w, h: s.h, ai: true }, w: s.w, h: s.h, parts };
+      return { type: SHAPE_TYPES.formula, props: { payload: s.payload, w: s.w, h: s.h, ai: true }, w: s.w, h: s.h, parts, ...(item.color ? { tone: item.color } : {}) };
     }
     case "note": {
       const fontPx = item.style === "heading" ? NOTE.headingPx : NOTE.textPx;
       const l = layoutHandwriting(item.text, { fontPx, maxWidth: NOTE.maxWidth, seed });
       // Same box HandwritingText draws into (it pads by one font size wide, 0.3 tall).
       const w = Math.ceil(l.width + fontPx), h = Math.ceil(l.height + fontPx * 0.3);
-      return { type: SHAPE_TYPES.hand, props: { text: item.text, w, h, fontPx, fontUrl: "", ai: true, seed }, w, h };
+      return { type: SHAPE_TYPES.hand, props: { text: item.text, w, h, fontPx, fontUrl: "", ai: true, seed }, w, h, ...(item.color ? { tone: item.color } : {}) };
     }
     case "doodle": {
       // Labelled, with the 3 seeded boil variants; size and part boxes are the same in every variant.
@@ -189,7 +191,7 @@ export class TldrawBoardPort implements BoardPort {
     const kind = item.kind === "formula" && b.type === SHAPE_TYPES.hand ? "note" : item.kind;
     const meta = {
       origin: "ai", ai_kind: kind, title: itemTitle(item), ai_key: itemKey(item), appear_at: this.now(), base_w: b.w,
-      ...(item.kind === "note" && item.style === "heading" ? { heading: true } : {}), ...(b.parts?.length ? { parts: b.parts } : {}),
+      ...(item.kind === "note" && item.style === "heading" ? { heading: true } : {}), ...(b.parts?.length ? { parts: b.parts } : {}), ...(b.tone ? { tone: b.tone } : {}),
     };
     this.editor.createShape({ id, type: b.type, x: at.x, y: at.y, props: b.props, meta } as unknown as TLShapePartial);
     return id;

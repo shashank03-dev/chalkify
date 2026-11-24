@@ -1,7 +1,7 @@
 // Plain-SVG markup for the formula and handwriting shapes, shared by the board (boil variants) and the
 // export (finished variant 0; tldraw would otherwise export a foreignObject, which PDF conversion drops).
 // Also makes SVG strings safe for svg2pdf.
-import { DIAGRAM, esc, seedFrom, sketchRect } from "../library/design";
+import { DIAGRAM, esc, seedFrom, sketchRect, toneHex } from "../library/design";
 import { getSticker } from "../library/stickers";
 import { aiInkTint, HAND, handMarkup, handStrokes, layoutHandwriting, penGroup, strokePaths, strokeWidthFor, variantsMarkup } from "../canvas/handwriting/handwriting";
 import { handTex, texToText } from "../canvas/handwriting/tex";
@@ -67,13 +67,13 @@ export function formulaMarkup(p: FormulaPayloadLike, variants?: number): string 
 }
 
 /** Formula group as plain SVG in its finished state (variant 0), AI tint applied. */
-export const formulaExportSvg = (p: FormulaPayloadLike, ai: boolean) => `<g color="${exportInk(ai)}">${formulaMarkup(p, 1)}</g>`;
+export const formulaExportSvg = (p: FormulaPayloadLike, ai: boolean, tone?: unknown) => `<g color="${toneHex(tone) ?? exportInk(ai)}">${formulaMarkup(p, 1)}</g>`;
 
 /** Handwriting in its finished state (variant 0, no reveal), AI tint applied. */
-export const handExportSvg = (text: string, fontPx: number, maxWidth: number, ai: boolean, seed: string) =>
-  `<g color="${exportInk(ai)}">${handMarkup(text, { fontPx, maxWidth, seed }, 1)}</g>`;
+export const handExportSvg = (text: string, fontPx: number, maxWidth: number, ai: boolean, seed: string, tone?: unknown) =>
+  `<g color="${toneHex(tone) ?? exportInk(ai)}">${handMarkup(text, { fontPx, maxWidth, seed }, 1)}</g>`;
 
 /** Library-miss diagram: its stored standalone svg, nested at the shape size. */
-export function freeformExportSvg(svg: string, w: number, h: number, ai: boolean): string {
-  return `<g color="${exportInk(ai)}">${svg.replace(/^<svg\b/, `<svg x="0" y="0" width="${w}" height="${h}"`)}</g>`;
+export function freeformExportSvg(svg: string, w: number, h: number, ai: boolean, tone?: unknown): string {
+  return `<g color="${toneHex(tone) ?? exportInk(ai)}">${svg.replace(/^<svg\b/, `<svg x="0" y="0" width="${w}" height="${h}"`)}</g>`;
 }

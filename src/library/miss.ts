@@ -6,7 +6,7 @@ import { boiled, DIAGRAM } from "./design";
 import { arrow, esc, path, rect, text } from "./svg";
 
 export interface FreeformLayout {
-  nodes: (Rect & { id: string; label: string })[];
+  nodes: (Rect & { id: string; label: string; color?: string })[];
   edges: { from: string; to: string; label?: string; points: { x: number; y: number }[] }[];
   bbox: { w: number; h: number };
 }
@@ -29,7 +29,7 @@ export function layoutFreeform(fd: FreeformDiagram, rankdir: "TB" | "LR" = "TB")
   layout(g);
   const nodes = fd.nodes.filter((n, i) => fd.nodes.findIndex((m) => m.id === n.id) === i).map((n) => {
     const v = g.node(n.id) as { x: number; y: number; width: number; height: number };
-    return { id: n.id, label: n.label, x: v.x - v.width / 2, y: v.y - v.height / 2, w: v.width, h: v.height };
+    return { id: n.id, label: n.label, ...(n.color ? { color: n.color } : {}), x: v.x - v.width / 2, y: v.y - v.height / 2, w: v.width, h: v.height };
   });
   const edges = g.edges().map((e) => {
     const lab = g.edge(e) as { label?: string; points?: { x: number; y: number }[] };
@@ -45,7 +45,7 @@ export function renderFreeformSvg(l: FreeformLayout): string {
 }
 
 function freeformBody(l: FreeformLayout): string {
-  const boxes = l.nodes.map((n) => rect(n.x, n.y, n.w, n.h) + text(n.x + n.w / 2, n.y + n.h / 2 + 7, n.label, 20)).join("");
+  const boxes = l.nodes.map((n) => rect(n.x, n.y, n.w, n.h, "none", DIAGRAM.stroke.normal, n.color) + text(n.x + n.w / 2, n.y + n.h / 2 + 7, n.label, 20, "middle", n.color)).join("");
   const edges = l.edges.map((e) => {
     const p = e.points;
     if (p.length < 2) return "";

@@ -1,4 +1,5 @@
 // Prompts for the draw decision. The system prompt is identical on every call so Gemini can cache its prefix.
+import { TONE_NAMES } from "@/library/design";
 import { doodleCatalog } from "@/library/doodles";
 import { catalog } from "./catalog";
 import type { BoardItem, DecideContext } from "./types";
@@ -54,9 +55,10 @@ if "taught" is not "nothing", the action is draw (or undo / replace_last when th
 "items" has one ITEM per distinct thing taught in FRESH, in the order it was said, at most 3 (a law stated and then a setup described = 2 items).
 ITEM is one of:
 {"kind":"component","component":"<id>","params":{},"title":"..."}
-{"kind":"formula","tex":"F = m a","variables":[{"symbol":"F","meaning":"net force"}],"title":"..."}
-{"kind":"diagram","title":"...","nodes":[{"id":"a","label":"..."}],"edges":[{"from":"a","to":"b","label":"..."}]}
-{"kind":"note","style":"heading"|"text","text":"..."}
+{"kind":"formula","tex":"F = m a","variables":[{"symbol":"F","meaning":"net force"}],"title":"...","color":"<COLOR>"}
+{"kind":"diagram","title":"...","nodes":[{"id":"a","label":"...","color":"<COLOR>"}],"edges":[{"from":"a","to":"b","label":"..."}],"color":"<COLOR>"}
+{"kind":"note","style":"heading"|"text","text":"...","color":"<COLOR>"}
+"color" is optional, one of ${TONE_NAMES.join(", ")}. Colour by meaning, like a teacher with coloured markers: red = blood, heart, heat, fire, danger, force; blue = water, ice, cold, sky, oxygen, electricity; green = plants, leaves, life, growth, chlorophyll; orange = sun, light, energy, food; brown = soil, rock, wood, earth; purple = chemistry, abstract ideas, technology; teal = air, gases, sea life. In a diagram give each box the colour of what it is (water vapour blue, sun orange, leaf green) and leave linking or neutral boxes ink. Headings and plain definitions stay ink unless the topic itself has a colour. Use at most 3 colours in one drawing. Never colour just to decorate.
 {"kind":"doodle","doodle":"<doodle id>","title":"..."}
 
 LIBRARY (one JSON per line: id, title, tags, params JSON schema):

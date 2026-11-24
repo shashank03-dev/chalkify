@@ -24,6 +24,16 @@ export const DIAGRAM = {
   paper: "var(--color-paper, #FCFBF7)",
 };
 
+/**
+ * Meaning colours the AI may give a whole drawing or one diagram box (blood/heat red, water/cold blue, plants
+ * green, energy orange, ...). Tuned for the light board paper. "ink" = the normal ink.
+ */
+export const TONES = { ink: "", red: "#D93D42", blue: "#2563EB", green: "#15924F", orange: "#E07010", purple: "#7C3AED", brown: "#8B5A2B", teal: "#0E8A82" } as const;
+export type Tone = keyof typeof TONES;
+export const TONE_NAMES = Object.keys(TONES) as [Tone, ...Tone[]];
+/** The hex for a tone name, or null for ink, unknown or non-string values (meta can be anything). */
+export const toneHex = (t: unknown): string | null => (typeof t === "string" && Object.hasOwn(TONES, t) && TONES[t as Tone]) || null;
+
 /** Fixed semantic colours for force / quantity vectors (physics convention), independent of ink or AI tint. */
 export const FORCE = {
   gravity: "#E5484D",

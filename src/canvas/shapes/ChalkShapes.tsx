@@ -3,7 +3,7 @@
 // handwriting and library-miss diagrams (spec 4.6, 4.7, 4.9, 4.12).
 import { useEffect, useMemo, useState } from "react";
 import { HTMLContainer, Rectangle2d, ShapeUtil, resizeBox, useEditor, useValue, type RecordProps, type TLResizeInfo, type TLShape, type TLShapePartial } from "tldraw";
-import { boiled, grainFilter, withoutGrain } from "../../library/design";
+import { boiled, grainFilter, toneHex, withoutGrain } from "../../library/design";
 import { registry } from "../../library/registry";
 import { getSticker } from "../../library/stickers";
 import { restyle } from "../../library/svg";
@@ -32,6 +32,8 @@ type HandShape = TLShape<"chalk-hand">;
 type FreeformShape = TLShape<"chalk-freeform">;
 
 const inkVar = (ai: boolean) => (ai ? `var(--color-ai-ink, ${aiInkTint("#1C1D22")})` : "var(--color-ink, #1C1D22)");
+/** The drawing's meaning colour (meta.tone, set by the AI) or the normal ink. */
+const inkOf = (shape: { meta?: Record<string, unknown>; props: { ai: boolean } }) => toneHex(shape.meta?.tone) ?? inkVar(shape.props.ai);
 const box = (w: number, h: number) => new Rectangle2d({ width: Math.max(w, 1), height: Math.max(h, 1), isFilled: true });
 
 function parseParams(s: string): Record<string, unknown> {
@@ -54,7 +56,7 @@ function ComponentBody({ shape }: { shape: ComponentShape }) {
   const drawRef = useDrawIn<SVGSVGElement>(shape.meta?.appear_at);
   if (!m) return <div role="img" aria-label={p.component} style={{ width: p.w, height: p.h, border: "2px dashed var(--color-muted, #6B6F7B)" }} />;
   return (
-    <svg ref={drawRef} width={p.w} height={p.h} viewBox={`0 0 ${m.def.bbox.w} ${m.def.bbox.h}`} role="img" aria-label={m.def.title} style={{ color: inkVar(p.ai), overflow: "visible" }} dangerouslySetInnerHTML={{ __html: m.svg }} />
+    <svg ref={drawRef} width={p.w} height={p.h} viewBox={`0 0 ${m.def.bbox.w} ${m.def.bbox.h}`} role="img" aria-label={m.def.title} style={{ color: inkOf(shape), overflow: "visible" }} dangerouslySetInnerHTML={{ __html: m.svg }} />
   );
 }
 
@@ -149,7 +151,7 @@ function FormulaBody({ shape }: { shape: FormulaShape }) {
   if (!data) return null;
   const written = texToText(data.formula.tex ?? "") + data.cards.map((c) => c.symbol + c.meaning).join("");
   return (
-    <svg ref={drawRef} width={shape.props.w} height={shape.props.h} role="img" aria-label={[data.formula.tex, ...data.cards.map((c) => `${c.symbol}: ${c.meaning}`)].filter(Boolean).join(", ")} data-draw-ms={writeMs(written)} style={{ color: inkVar(shape.props.ai), overflow: "visible" }} dangerouslySetInnerHTML={{ __html: markup }} />
+    <svg ref={drawRef} width={shape.props.w} height={shape.props.h} role="img" aria-label={[data.formula.tex, ...data.cards.map((c) => `${c.symbol}: ${c.meaning}`)].filter(Boolean).join(", ")} data-draw-ms={writeMs(written)} style={{ color: inkOf(shape), overflow: "visible" }} dangerouslySetInnerHTML={{ __html: markup }} />
   );
 }
 
@@ -159,7 +161,7 @@ export class FormulaShapeUtil extends BoxUtil<FormulaShape> {
   getDefaultProps(): FormulaShape["props"] { return { payload: "", w: 200, h: 80, ai: true }; }
   component(shape: FormulaShape) { return <HTMLContainer><FormulaBody shape={shape} /></HTMLContainer>; }
   override toSvg(shape: FormulaShape) {
-    try { return <g dangerouslySetInnerHTML={{ __html: formulaExportSvg(JSON.parse(shape.props.payload), shape.props.ai) }} />; } catch { return null; }
+    try { return <g dangerouslySetInnerHTML={{ __html: formulaExportSvg(JSON.parse(shape.props.payload), shape.props.ai, shape.meta?.tone) }} />; } catch { return null; }
   }
 }
 
@@ -172,7 +174,7 @@ export class HandShapeUtil extends BoxUtil<HandShape> {
   }
   override toSvg(shape: HandShape) {
     const p = shape.props;
-    return <g dangerouslySetInnerHTML={{ __html: handExportSvg(p.text, p.fontPx, handWrapWidth(p), p.ai, p.seed || shape.id) }} />;
+    return <g dangerouslySetInnerHTML={{ __html: handExportSvg(p.text, p.fontPx, handWrapWidth(p), p.ai, p.seed || shape.id, shape.meta?.tone) }} />;
   }
 }
 
@@ -185,13 +187,13 @@ function HandBody({ shape }: { shape: HandShape }) {
   const seed = p.seed || shape.id;
   const markup = useMemo(() => handMarkup(p.text, { fontPx: p.fontPx, maxWidth: handWrapWidth(p), seed }), [p, seed]);
   const drawRef = useDrawIn<SVGSVGElement>(shape.meta?.appear_at);
-  return <svg ref={drawRef} width={p.w} height={p.h} role="img" aria-label={p.text} data-draw-ms={writeMs(p.text)} style={{ color: inkVar(p.ai), overflow: "visible" }} dangerouslySetInnerHTML={{ __html: markup }} />;
+  return <svg ref={drawRef} width={p.w} height={p.h} role="img" aria-label={p.text} data-draw-ms={writeMs(p.text)} style={{ color: inkOf(shape), overflow: "visible" }} dangerouslySetInnerHTML={{ __html: markup }} />;
 }
 
 function FreeformBody({ shape }: { shape: FreeformShape }) {
   const drawRef = useDrawIn<HTMLDivElement>(shape.meta?.appear_at);
   // The stored svg has its own size; stretch it to the shape so a resize ("make it bigger") scales the picture.
-  return <div ref={drawRef} className="[&>svg]:size-full" style={{ width: shape.props.w, height: shape.props.h, color: inkVar(shape.props.ai) }} dangerouslySetInnerHTML={{ __html: shape.props.svg }} />;
+  return <div ref={drawRef} className="[&>svg]:size-full" style={{ width: shape.props.w, height: shape.props.h, color: inkOf(shape) }} dangerouslySetInnerHTML={{ __html: shape.props.svg }} />;
 }
 
 export class FreeformShapeUtil extends BoxUtil<FreeformShape> {
@@ -202,7 +204,7 @@ export class FreeformShapeUtil extends BoxUtil<FreeformShape> {
     return <HTMLContainer><FreeformBody shape={shape} /></HTMLContainer>;
   }
   override toSvg(shape: FreeformShape) {
-    return <g dangerouslySetInnerHTML={{ __html: freeformExportSvg(withoutGrain(staticMarkup(shape.props.svg)), shape.props.w, shape.props.h, shape.props.ai) }} />;
+    return <g dangerouslySetInnerHTML={{ __html: freeformExportSvg(withoutGrain(staticMarkup(shape.props.svg)), shape.props.w, shape.props.h, shape.props.ai, shape.meta?.tone) }} />;
   }
 }
 

@@ -86,6 +86,18 @@ describe("parseDecision", () => {
   });
 });
 
+describe("colour", () => {
+  const one = (item: unknown) => parseDecision(j({ action: "draw", confidence: 0.9, items: [item] })).items[0];
+  it("keeps a known colour on notes, formulas, diagrams and diagram boxes; ink, unknown or bad colours are dropped", () => {
+    expect(one({ kind: "note", style: "text", text: "Blood", color: "red" })).toMatchObject({ color: "red" });
+    expect(one({ kind: "formula", tex: "E = m c^2", color: "orange" })).toMatchObject({ color: "orange" });
+    const d = one({ kind: "diagram", title: "Water", color: "blue", nodes: [{ id: "a", label: "Sun", color: "orange" }, { id: "b", label: "Sea", color: "pink" }], edges: [] });
+    expect(d).toMatchObject({ color: "blue", nodes: [{ id: "a", label: "Sun", color: "orange" }, { id: "b", label: "Sea" }] });
+    expect(d && "nodes" in d && d.nodes[1]).not.toHaveProperty("color");
+    for (const color of ["ink", "pink", 3, "toString"]) expect(one({ kind: "note", style: "text", text: "x", color })).not.toHaveProperty("color");
+  });
+});
+
 describe("orders and refs", () => {
   const board: BoardItem[] = [
     { id: "shape:a", kind: "note", title: "Trees" },

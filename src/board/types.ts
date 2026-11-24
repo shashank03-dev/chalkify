@@ -1,10 +1,12 @@
 // Shared types for the voice board: what the model decides and what the board holds.
+import type { Tone } from "@/library/design";
 
 export type Item =
   | { kind: "component"; component: string; version: string; params: Record<string, unknown>; title: string }
-  | { kind: "formula"; tex: string; variables: { symbol: string; meaning: string }[]; title: string }
-  | { kind: "diagram"; title: string; nodes: { id: string; label: string }[]; edges: { from: string; to: string; label?: string }[] }
-  | { kind: "note"; style: "heading" | "text"; text: string }
+  // `color`: a meaning colour for the whole drawing (TONES in design.ts); diagram boxes can have their own.
+  | { kind: "formula"; tex: string; variables: { symbol: string; meaning: string }[]; title: string; color?: Tone }
+  | { kind: "diagram"; title: string; nodes: { id: string; label: string; color?: Tone }[]; edges: { from: string; to: string; label?: string }[]; color?: Tone }
+  | { kind: "note"; style: "heading" | "text"; text: string; color?: Tone }
   /** A labelled illustration from the doodle library (src/library/doodles). */
   | { kind: "doodle"; doodle: string; title: string };
 

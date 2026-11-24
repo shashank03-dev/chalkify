@@ -14,7 +14,8 @@ export type PlannerAction =
 
 /** Box-and-arrow diagram (labels and edges), laid out with dagre and drawn in the house style. */
 export interface FreeformDiagram {
-  nodes: { id: string; label: string }[];
+  /** `color`: an optional hex for that box and its label (else the drawing's ink). */
+  nodes: { id: string; label: string; color?: string }[];
   edges: { from: string; to: string; label?: string }[];
 }
 

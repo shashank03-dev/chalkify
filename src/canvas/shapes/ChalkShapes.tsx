@@ -7,10 +7,10 @@ import type { DiagramMode } from "@contracts/types";
 import { registry } from "../../library/registry";
 import { getSticker } from "../../library/stickers";
 import { framesForStep, frameAt, DEFAULT_FPS } from "../animation/stopMotion";
-import { drawInMode, useDrawIn } from "../animation/drawIn";
-import { HandwritingText } from "../handwriting/HandwritingText";
-import { aiInkTint, revealDelays } from "../handwriting/handwriting";
-import { exportInk, formulaExportSvg, freeformExportSvg, handExportSvg } from "../../export/shapeSvg";
+import { useDrawIn } from "../animation/drawIn";
+import { aiInkTint, handMarkup, writeMs } from "../handwriting/handwriting";
+import { texToText } from "../handwriting/tex";
+import { exportInk, formulaExportSvg, formulaMarkup, freeformExportSvg, handExportSvg, type FormulaPayloadLike } from "../../export/shapeSvg";
 import { SHAPE_TYPES } from "./mapping";
 import { CHALK_SHAPE_PROPS } from "./schema";
 import { usePrefersReducedMotion } from "../usePrefersReducedMotion";
@@ -131,39 +131,15 @@ export class StickerShapeUtil extends BoxUtil<StickerShape> {
   }
 }
 
-/** Formula + meaning cards + arrows, stored relative to the group's top-left (see formulaShapeProps). */
-export interface FormulaPayload {
-  formula: { x: number; y: number; w: number; h: number; svg: string };
-  cards: { symbol: string; meaning: string; sticker: string | null; x: number; y: number; w: number; h: number; fontPx: number }[];
-  arrows: { x1: number; y1: number; x2: number; y2: number }[];
-}
-
+/** The formula, arrows and cards (payload relative to the group's top-left) as one SVG in pen order, with boil variants. */
 function FormulaBody({ shape }: { shape: FormulaShape }) {
-  const data = useMemo<FormulaPayload | null>(() => { try { return JSON.parse(shape.props.payload); } catch { return null; } }, [shape.props.payload]);
-  const drawRef = useDrawIn<HTMLDivElement>(shape.meta?.appear_at);
+  const data = useMemo<FormulaPayloadLike | null>(() => { try { return JSON.parse(shape.props.payload); } catch { return null; } }, [shape.props.payload]);
+  const markup = useMemo(() => (data ? formulaMarkup(data) : ""), [data]);
+  const drawRef = useDrawIn<SVGSVGElement>(shape.meta?.appear_at);
   if (!data) return null;
-  const color = inkVar(shape.props.ai);
+  const written = texToText(data.formula.tex ?? "") + data.cards.map((c) => c.symbol + c.meaning).join("");
   return (
-    <div ref={drawRef} style={{ position: "relative", width: shape.props.w, height: shape.props.h, color }}>
-      <div style={{ position: "absolute", left: data.formula.x, top: data.formula.y, width: data.formula.w, height: data.formula.h }} dangerouslySetInnerHTML={{ __html: data.formula.svg }} />
-      <svg width={shape.props.w} height={shape.props.h} style={{ position: "absolute", inset: 0, overflow: "visible" }} aria-hidden>
-        {data.arrows.map((a, i) => (
-          <g key={i} stroke="currentColor" strokeWidth={2} fill="none" strokeLinecap="round">
-            <line x1={a.x1} y1={a.y1} x2={a.x2} y2={a.y2} />
-            <circle cx={a.x2} cy={a.y2} r={3} fill="currentColor" />
-          </g>
-        ))}
-      </svg>
-      {data.cards.map((c) => {
-        const s = c.sticker ? getSticker(c.sticker) : null;
-        return (
-          <div key={c.symbol} data-fade="" style={{ position: "absolute", left: c.x, top: c.y, width: c.w, height: c.h, border: "2px solid currentColor", borderRadius: 12, background: "var(--color-paper, #FCFBF7)", display: "flex", alignItems: "center", gap: 8, padding: 8, boxSizing: "border-box", fontFamily: "var(--font-hand, Kalam), cursive" }}>
-            {s && <img src={s.file} alt="" width={Math.min(72, c.h - 16)} height={Math.min(72, c.h - 16)} draggable={false} />}
-            <span style={{ fontSize: c.fontPx, lineHeight: 1.1 }}><b>{c.symbol.replace(/^\\/, "")}</b>: {c.meaning}</span>
-          </div>
-        );
-      })}
-    </div>
+    <svg ref={drawRef} width={shape.props.w} height={shape.props.h} role="img" aria-label={[data.formula.tex, ...data.cards.map((c) => `${c.symbol}: ${c.meaning}`)].filter(Boolean).join(", ")} data-draw-ms={writeMs(written)} style={{ color: inkVar(shape.props.ai), overflow: "visible" }} dangerouslySetInnerHTML={{ __html: markup }} />
   );
 }
 
@@ -186,24 +162,20 @@ export class HandShapeUtil extends BoxUtil<HandShape> {
   }
   override toSvg(shape: HandShape) {
     const p = shape.props;
-    return <g dangerouslySetInnerHTML={{ __html: handExportSvg(p.text, p.fontPx, p.w, p.ai, p.seed || shape.id) }} />;
+    return <g dangerouslySetInnerHTML={{ __html: handExportSvg(p.text, p.fontPx, handWrapWidth(p), p.ai, p.seed || shape.id) }} />;
   }
 }
 
-/** How long HandwritingText's write-on takes: the last glyph's delay plus its draw and fill (380 + 200 ms). */
-export const handWriteMs = (glyphs: number) => (revealDelays(glyphs).at(-1) ?? 0) + 600;
+/** The board sized the box as layout width + fontPx, so wrapping at w - fontPx gives back the same lines. */
+const handWrapWidth = (p: HandShape["props"]) => p.w - p.fontPx;
 
-/** Writes itself in only when it just appeared; a reloaded board shows the text at once. */
+/** Handwritten strokes (boil variants) written in by the shared draw-on, once, only when just appeared. */
 function HandBody({ shape }: { shape: HandShape }) {
   const p = shape.props;
-  const [animate, setAnimate] = useState(() => drawInMode(shape.meta?.appear_at, Date.now(), false) !== "none");
-  // The write-on is CSS, and CSS animations replay when tldraw re-shows a culled shape; switch it off once played.
-  useEffect(() => {
-    if (!animate) return;
-    const t = setTimeout(() => setAnimate(false), handWriteMs(p.text.length));
-    return () => clearTimeout(t);
-  }, [animate, p.text.length]);
-  return <HandwritingText text={p.text} fontPx={p.fontPx} maxWidth={p.w} fontUrl={p.fontUrl || null} ink="#1C1D22" ai={p.ai} seed={p.seed || shape.id} animate={animate} />;
+  const seed = p.seed || shape.id;
+  const markup = useMemo(() => handMarkup(p.text, { fontPx: p.fontPx, maxWidth: handWrapWidth(p), seed }), [p, seed]);
+  const drawRef = useDrawIn<SVGSVGElement>(shape.meta?.appear_at);
+  return <svg ref={drawRef} width={p.w} height={p.h} role="img" aria-label={p.text} data-draw-ms={writeMs(p.text)} style={{ color: inkVar(p.ai), overflow: "visible" }} dangerouslySetInnerHTML={{ __html: markup }} />;
 }
 
 function FreeformBody({ shape }: { shape: FreeformShape }) {

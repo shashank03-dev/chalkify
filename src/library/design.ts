@@ -6,6 +6,7 @@
 // geometry so output is deterministic (identical across renders, PDF and tests; stop-motion never re-wobbles).
 import rough from "roughjs";
 import type { Drawable, OpSet } from "roughjs/bin/core";
+import { HAND, handStrokes, penGroup, strokeD, strokePaths, strokeWidthFor } from "../canvas/handwriting/handwriting";
 
 /** Design tokens. Change the house style here, once. */
 export const DIAGRAM = {
@@ -91,10 +92,20 @@ export const sketchEllipse = (cx: number, cy: number, rx: number, ry: number, sw
   return serialize(gen.ellipse(cx, cy, rx * 2, ry * 2, opts), stroke, sw);
 };
 
-/** Label with a paper-coloured halo so it stays readable over any strokes it crosses. */
 export const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-export const label = (x: number, y: number, s: string, size = DIAGRAM.labelSize, anchor: "start" | "middle" | "end" = "middle", fill = "currentColor", weight = 700) =>
-  `<text x="${n(x)}" y="${n(y)}" font-size="${size}" text-anchor="${anchor}" fill="${fill}" font-weight="${weight}" font-family="${DIAGRAM.fontFamily}" paint-order="stroke" stroke="${DIAGRAM.paper}" stroke-width="${size / 7}" stroke-linejoin="round">${esc(s)}</text>`;
+
+/**
+ * Handwritten label (single-stroke pen strokes in writing order) over a paper-coloured halo, so it stays
+ * readable over any strokes it crosses. (x, y) is the anchor point on the baseline; `fill` is the ink.
+ * Seeded from the text and position, so it is identical across renders, export and tests.
+ */
+export function label(x: number, y: number, s: string, size = DIAGRAM.labelSize, anchor: "start" | "middle" | "end" = "middle", fill = "currentColor", weight = 700) {
+  const l = handStrokes(s, { fontPx: size, seed: String(seedFrom(s, x, y)) });
+  const left = x - (anchor === "start" ? 0 : anchor === "middle" ? l.width / 2 : l.width) - HAND.padLeft * size;
+  const sw = strokeWidthFor(size, weight >= 600);
+  const halo = l.strokes.length ? `<path d="${l.strokes.map(strokeD).join(" ")}" fill="none" stroke="${DIAGRAM.paper}" stroke-width="${n(sw + size / 7)}"/>` : "";
+  return `<g data-label="${esc(s)}" font-size="${size}" transform="translate(${n(left)} ${n(y - HAND.baseline * size)})" stroke-linecap="round" stroke-linejoin="round">${halo}${penGroup(sw, strokePaths(l.strokes, fill))}</g>`;
+}
 
 /** Force / quantity vector: a sketchy shaft with a crisp solid head (heads stay crisp for legibility). */
 export function vector(x1: number, y1: number, x2: number, y2: number, sw = DIAGRAM.stroke.vector, o: SketchOpts & { head?: number } = {}) {

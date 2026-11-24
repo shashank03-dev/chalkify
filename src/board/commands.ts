@@ -3,11 +3,14 @@
 // words ("we erase the error term", "let's go back to Newton") never matches. Anything else goes to the model.
 import { normText, type OpName } from "./types";
 
-/** Orders the grammar knows. "undo" is the session's own undo (Z), the rest are board ops. */
-export type FastCommand = Exclude<OpName, "remove" | "zoom_to" | "highlight" | "enlarge" | "shrink"> | "undo";
+/**
+ * Orders the grammar knows. "undo" is the session's own undo (Z); "focus" frames the newest drawing
+ * ("focus on this", "zoom in on that"); the rest are board ops.
+ */
+export type FastCommand = Exclude<OpName, "remove" | "zoom_to" | "highlight" | "enlarge" | "shrink"> | "undo" | "focus";
 
 /** Commands safe to run on an interim transcript (cheap and harmless if the words change). */
-export const INTERIM_SAFE: ReadonlySet<FastCommand> = new Set(["zoom_in", "zoom_out", "zoom_fit"]);
+export const INTERIM_SAFE: ReadonlySet<FastCommand> = new Set(["zoom_in", "zoom_out", "zoom_fit", "focus"]);
 
 // Openers and closers that don't change the order: "okay board, zoom in please".
 const OPENERS = /^(?:(?:ok(?:ay)?|hey|alright|right|so|now|and|board|chalkify|please|can you|could you|would you|lets|let us|just)\s+)+/;
@@ -15,10 +18,14 @@ const CLOSERS = /(?:\s+(?:please|now|a bit|a little|a little bit|for me|thanks|t
 
 const BOARD = "(?:the |this |my |our )?(?:board|whiteboard|screen|canvas)";
 const ALL = "(?:everything|it all|all of it|all|the whole thing|the whole board)";
+/** "this / that / it": the newest drawing. A named drawing ("the diagram") goes to the model, which knows the board. */
+const THAT = "(?:this|that|it|this one|that one|this drawing|that drawing)";
 
 const GRAMMAR: [FastCommand, RegExp][] = [
   ["clear", new RegExp(`^(?:erase|clear|wipe|clean)(?: (?:off|up|out))? (?:${BOARD}|${ALL})(?: (?:clean|off))?$|^(?:erase|clear|wipe|clean) ${ALL} (?:off |on |from )?${BOARD}$`)],
   ["zoom_fit", new RegExp(`^(?:zoom out (?:all the way|fully|completely)|show (?:me )?(?:${ALL}|the whole board|the full board)|(?:fit|show) ${BOARD}|zoom to fit|fit (?:${ALL}|to screen))$`)],
+  // Not "look at this" / "show me that" / "go to it": those usually open a longer sentence ("look at this chart").
+  ["focus", new RegExp(`^(?:focus (?:on |in on )?${THAT}|zoom (?:in )?(?:on|into|to) ${THAT}|bring ${THAT} (?:into view|closer))$`)],
   ["zoom_in", /^(?:zoom in|zoom closer)$/],
   ["zoom_out", /^(?:zoom out|zoom back out)$/],
   ["back", /^(?:go back|(?:go )?back to (?:the )?(?:previous|last) view)$/],

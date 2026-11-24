@@ -20,6 +20,13 @@ describe("matchCommand", () => {
     ["Scratch that.", "undo"],
     ["Remove that!", "undo"],
     ["Take that off.", "undo"],
+    ["Focus on this.", "focus"],
+    ["Focus on it.", "focus"],
+    ["Okay, focus in on that one please.", "focus"],
+    ["Zoom in on that.", "focus"],
+    ["Zoom into it.", "focus"],
+    ["Zoom on this drawing.", "focus"],
+    ["Bring that into view.", "focus"],
   ])("%s -> %s", (text, cmd) => {
     expect(matchCommand(text)).toBe(cmd);
   });
@@ -31,6 +38,14 @@ describe("matchCommand", () => {
     "The board of directors voted.",
     "Clear the fraction by multiplying both sides by four.",
     "Never mind.",
+    "Focus on the diagram.", // a named drawing: the model resolves it against the board
+    "If you look at this equation you see the mass.",
+    "Show me that you understand the idea.",
+    "Focus.",
+    "Look at this.", // usually the start of a sentence ("look at this chart..."): left to the model
+    "Show me that.",
+    "Go to it.",
+    "Bring that up.",
     "",
     "zoom in zoom in zoom in zoom in zoom in zoom in zoom in zoom in",
   ])("does not treat %j as an order", (text) => {
@@ -38,6 +53,6 @@ describe("matchCommand", () => {
   });
 
   it("only harmless camera orders may run from interim text", () => {
-    expect([...INTERIM_SAFE].sort()).toEqual(["zoom_fit", "zoom_in", "zoom_out"]);
+    expect([...INTERIM_SAFE].sort()).toEqual(["focus", "zoom_fit", "zoom_in", "zoom_out"]);
   });
 });

@@ -19,7 +19,17 @@ export const SESSION = {
   maxCarries: 2,
   /** "make it bigger / smaller" scale factor. */
   scaleBy: 1.5,
+  /**
+   * Draw while they keep talking: once this many words of an unfinished sentence are waiting, decide them now
+   * instead of waiting for the sentence end or a pause. Words that drew nothing are carried into the next call,
+   * so a thought split across two calls is still seen whole.
+   */
+  streamWords: 10,
+  /** Held half-sentence words kept at most (the newest), so a run-on that never draws can't grow the request. */
+  heldWords: 40,
 } as const;
+
+const wordCount = (s: string) => (s.trim() ? s.trim().split(/\s+/).length : 0);
 
 /** What the board hands back when drawings are removed, so undo can put them back. Opaque to the session. */
 export type Removed = { readonly ids: string[] };
@@ -105,6 +115,11 @@ export class BoardSession {
   /** Words from a call the AI could not answer, tried again with the next call. */
   private carry = "";
   private carries = 0;
+  /** An unfinished sentence already decided mid-speech that drew nothing: sent again with the rest of it. */
+  private held = "";
+  private heldAt = 0;
+  /** The running call was started mid-sentence (SESSION.streamWords), not at a sentence end or pause. */
+  private partial = false;
   private inFlight = false;
   private flushTimer: unknown = null;
   private retryTimer: unknown = null;
@@ -139,7 +154,7 @@ export class BoardSession {
     // A short order to the board runs here, without the model. Already run from the interim? Then just drop it.
     // A final can be the tail of an unfinished sentence ("... and then we" + "go back"): only camera orders,
     // which are harmless, may run then; anything that changes the board waits for a clean start.
-    const midSentence = this.pending.length > 0 && !this.ready;
+    const midSentence = (this.pending.length > 0 && !this.ready) || this.liveHeld() !== "";
     const found = matchCommand(t);
     const cmd = found && (!midSentence || INTERIM_SAFE.has(found)) ? found : null;
     const fired = this.firedCmd;
@@ -155,6 +170,8 @@ export class BoardSession {
     else {
       this.ready = false; // mid-sentence: wait for the rest
       this.flushTimer = this.d.clock.setTimeout(() => void this.trigger(), SESSION.flushMs);
+      // A long run-on sentence: don't make them stop talking before anything is drawn.
+      if (wordCount(this.pending.join(" ")) >= SESSION.streamWords) void this.trigger(true);
     }
   }
 
@@ -179,6 +196,13 @@ export class BoardSession {
   /** Deepgram's UtteranceEnd: the teacher paused, decide whatever is pending. */
   onUtteranceEnd() {
     if (this.pending.length) void this.trigger();
+    else this.held = ""; // the utterance is over: what was held was already decided once
+  }
+
+  /** Held words, unless the speaker has been quiet longer than a flush since: then that sentence is over. */
+  private liveHeld(): string {
+    if (this.held && this.d.clock.now() - this.heldAt > SESSION.flushMs) this.held = "";
+    return this.held;
   }
 
   /** Tab: draw the preview. */
@@ -216,7 +240,12 @@ export class BoardSession {
   /** A short order matched by the browser grammar (commands.ts). */
   runCommand(cmd: FastCommand) {
     if (cmd === "undo") this.undo();
-    else this.run({ op: cmd });
+    else if (cmd === "focus") {
+      // "Focus on this": the newest drawing still on the board.
+      const id = this.lastCreated() ?? this.d.board.items().at(-1)?.id;
+      if (id) this.run({ op: "zoom_to", target: { id } });
+      else this.set({ notice: "not_found" });
+    } else this.run({ op: cmd });
   }
 
   private run(op: Op) {
@@ -265,10 +294,15 @@ export class BoardSession {
     this[k] = null;
   }
 
-  private async trigger() {
-    this.clearTimer("flushTimer");
-    this.ready = true;
-    if (this.inFlight) return; // the running loop picks up what is ready when its call ends
+  /** `partial`: decide an unfinished sentence now (SESSION.streamWords); otherwise everything pending is ready. */
+  private async trigger(partial = false) {
+    if (!partial) {
+      this.clearTimer("flushTimer");
+      this.ready = true;
+      if (!this.pending.length && !this.carry) this.held = ""; // quiet with nothing new: that sentence is over
+    }
+    if (this.inFlight) return; // the running loop picks up what is ready (or long enough) when its call ends
+    this.partial = partial;
     this.inFlight = true;
     this.set({ thinking: true, thinkingAt: this.nextSpot() });
     try {
@@ -281,19 +315,29 @@ export class BoardSession {
   }
 
   private async loop() {
-    while (this.ready && (this.pending.length || this.carry)) {
+    while ((this.ready || this.partial) && (this.pending.length || this.carry)) {
       this.clearTimer("retryTimer");
+      const partial = !this.ready;
+      this.partial = false;
       const said = this.pending.splice(0).join(" ");
-      const fresh = [this.carry, said].filter(Boolean).join(" ");
-      this.carry = "";
+      const fresh = [this.carry, this.liveHeld(), said].filter(Boolean).join(" ");
+      this.carry = this.held = "";
       const r = await this.d.decide(this.context(fresh)).catch((): DecideResult => ({ ok: false, error: "failed" }));
       if (r.ok) {
         this.carries = 0;
+        let acted = false;
         try {
-          this.apply(r.decision);
+          acted = this.apply(r.decision);
         } catch {
           this.set({ notice: "draw_failed" }); // model-made input the board could not draw
         }
+        // Half a sentence that drew nothing yet: decide it again with the rest of the sentence.
+        if (partial && !acted) {
+          this.held = fresh.split(/\s+/).slice(-SESSION.heldWords).join(" ");
+          this.heldAt = this.d.clock.now();
+        }
+        // More of the run-on arrived during the call: keep up with them, don't wait for the full stop.
+        if (!this.ready && wordCount(this.pending.join(" ")) >= SESSION.streamWords) this.partial = true;
         continue;
       }
       this.set({ notice: r.error === "failed" ? "ai_failed" : r.error === "quota" ? "ai_quota" : "ai_busy" });
@@ -322,15 +366,18 @@ export class BoardSession {
     return { recent, fresh: fresh.slice(-2000), board: this.d.board.items().slice(-SESSION.boardItems) };
   }
 
-  private apply(d: Decision) {
-    if (d.action === "none" || d.confidence < SESSION.previewAt) return;
+  /** True when the decision did something on the board (a drawing, a preview, an order or an undo). */
+  private apply(d: Decision): boolean {
+    if (d.action === "none" || d.confidence < SESSION.previewAt) return false;
     if (d.action === "undo") {
-      if (d.confidence >= SESSION.commitAt) this.undo();
-      return;
+      if (d.confidence < SESSION.commitAt) return false;
+      this.undo();
+      return true;
     }
     // Orders run first ("draw X and point out Y" needs X before Y only when Y is X: the model orders ops after).
-    for (const op of d.ops ?? []) if (!DESTRUCTIVE.has(op.op) || d.confidence >= SESSION.commitAt) this.run(op);
-    if (d.action === "command") return;
+    let ran = false;
+    for (const op of d.ops ?? []) if (!DESTRUCTIVE.has(op.op) || d.confidence >= SESSION.commitAt) { this.run(op); ran = true; }
+    if (d.action === "command") return ran;
     const replace = d.action === "replace_last";
     // The model was told not to redraw; this catches it when it does.
     // Same kind and same name only: a heading and a formula may share a title and are not duplicates.
@@ -338,11 +385,12 @@ export class BoardSession {
     const keys = new Set(recent.map((b) => b.key).filter(Boolean));
     const names = new Set(recent.map((b) => `${b.kind}:${norm(b.title)}`));
     const items = replace ? d.items : d.items.filter((i) => !keys.has(itemKey(i)) && !names.has(`${i.kind}:${norm(itemTitle(i))}`));
-    if (items.length === 0) return;
+    if (items.length === 0) return ran;
     if (d.confidence >= SESSION.commitAt) {
       this.clearPreview();
       this.commit(items, replace, d.replaces);
     } else this.showPreview(items, replace, d.replaces);
+    return true;
   }
 
   /** Top-left of where a drawing would go next; null if the board can't say. */

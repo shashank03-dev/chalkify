@@ -1,6 +1,6 @@
 # Voice board
 
-An infinite whiteboard that listens to a STEM teacher, draws what they explain, and takes spoken orders ("zoom in", "erase the board", "point out the aorta"). Everything is hand-drawn and appears in stop motion, and the camera follows it. The product name and brand live in `src/config/brand.ts`.
+An infinite whiteboard that listens to a teacher (any subject), draws what they explain, and takes spoken orders ("zoom in", "erase the board", "point out the aorta"). Everything is hand-drawn and appears in stop motion, and the camera follows it. The product name and brand live in `src/config/brand.ts`.
 
 Right now the app is only the board. Sign-in, the class list and new-class setup come later.
 
@@ -9,7 +9,8 @@ Right now the app is only the board. Sign-in, the class list and new-class setup
 1. **Speech to text.** Press **Start listening**. The browser streams the mic to Deepgram (nova-3) over a WebSocket, using a 30-second token from `POST /api/asr/token`. The Deepgram key never reaches the browser.
 2. **Deciding what to draw.** At each sentence end, or when the teacher pauses, `BoardSession` sends what was just said, the last 30 s of context and the last 8 drawings to `POST /api/board/decide`.
    - The server asks Gemini and validates the answer.
-   - The answer is `none`, `undo`, `replace_last`, `draw` or `command`. A draw has up to 3 items: a library component, a labelled doodle (50 in `src/library/doodles`), a formula with meaning cards, a box-and-arrow diagram, or a handwritten heading or note.
+   - The answer is `none`, `undo`, `replace_last`, `draw` or `command`. A draw has up to 3 items: a library component, a labelled doodle (50 in `src/library/doodles`), a formula with meaning cards, a picture diagram (small icons such as sea, cloud, king or swords joined by arrows, never boxes; a cycle is drawn as a ring), or a handwritten heading or note.
+   - **Drawing skill** (`src/board/skill.ts`): the rulebook in every prompt. Pictures first, words last; when the teacher announces a topic, a heading plus a picture of the 2–4 things everyone thinks of first (no dates or numbers the teacher did not say); never redraw what is already on the board; nothing off the lesson.
    - The model sees the board as a numbered list, newest first, with each drawing's parts (`s2.root`, `s4.aorta`), so "that", "the diagram you showed" and "the root" resolve to real drawings. Orders come back as ops: `clear`, `remove`, `zoom_to`, `highlight`, `enlarge`, `shrink`, or `replace_last` with a target.
 3. **Short orders skip the model.** "Zoom in", "zoom out", "show everything", "go back", "undo" / "scratch that" and "erase the board" are matched in the browser by a strict whole-sentence grammar (`src/board/commands.ts`), so teaching like "we erase the error term" never matches. Zoom orders run from the interim transcript, before the sentence ends.
 4. **On the board.**
@@ -43,13 +44,14 @@ pnpm test:coverage                        # unit tests; src/board, src/server an
 pnpm exec playwright install chromium     # first time only
 pnpm test:e2e                             # mocked end to end on port 3000 (reuses a running `pnpm dev`)
 LIVE=1 pnpm test:e2e tests/e2e/live.spec.ts tests/e2e/live-idle.spec.ts   # real Deepgram + Gemini, spoken by macOS `say`
-pnpm eval:decide                          # decision quality on 27 labelled sentences (teaching, doodles, orders), real Gemini (~5 min)
+pnpm eval:decide                          # decision quality on 40 labelled sentences (teaching, doodles, topic pictures, orders), real Gemini (~5 min); ONLY=<regex> runs a subset
 ```
 
 ## Known limits
 
 - **Free-tier Gemini keys.** Each key is limited to 15 requests a minute and 500 a day per model, counted per Google Cloud project (keys from one project share it). The server spreads calls over every key and model (`src/server/pool.ts`) and stops each lane just under those limits. When every lane is spent for the day the board says "AI daily limit reached" and only the browser orders work.
-- **Decision quality.** 13 of 14 on `pnpm eval:decide` in two runs (2026-11-24). The steady miss: "A binary tree has a root, and every node has at most two children" gets a note or nothing instead of the tree diagram.
+- **Decision quality.** 37 of 40 on `pnpm eval:decide` (2026-11-25, gemini-3.5-flash-lite, minimal thinking); the 3 fails were calls Gemini never answered (overloaded), not wrong decisions. Through the app, topic pictures took 1.7–2.8 s. Topic announcements (Battle of Plassey, Industrial Revolution) draw a heading plus an icon picture; the water cycle uses its doodle; off-lesson chatter and facts already on the board draw nothing.
+- **Icon fit.** The model picks from about 50 icons. When nothing shows the thing (mitochondria), it sometimes still picks a near one (germ) instead of leaving the words alone.
 - **Gemini capacity.** The lite models answer about 3 calls in 4. The rest return 503 "high demand" or hang (measured 2026-11-24). Each decision starts on the best free lane (key x model), starts a second lane (another model, then another key) if the first fails or runs past that lane's usual p90 time (0.8–2.5 s), and uses whichever answers first. A lane that returns busy rests 30 s (doubling, up to 5 min); one that hits the daily quota rests until midnight Pacific. Each call stops at 4 s, a decision at 6 s. A line that still fails is retried once more with the next sentence. Lane state is in memory, so per server process.
 - **No login.** The two API routes are open: they block cross-origin browser requests, but a request with no Origin header (curl, scripts) gets through. Limits are 60 requests/min per IP and 16 KB bodies. Fine on localhost; auth must come back before any public deploy.
 - **No voice check.** Anyone near the mic can trigger a drawing. Undo with Z.

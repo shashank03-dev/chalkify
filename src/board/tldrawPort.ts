@@ -10,6 +10,7 @@ import { texHasError } from "@/layout/mathjax";
 import { boilMarkup, MOTION } from "@/canvas/animation/motion";
 import { sketchPath, toneHex, type Tone } from "@/library/design";
 import { renderDoodle } from "@/library/doodles";
+import { renderShape } from "@/library/shapes";
 import { layoutFreeform } from "@/library/miss";
 import { registry } from "@/library/registry";
 import { CAMERA, easeInOutCubic, type CameraFollow } from "./camera";
@@ -76,7 +77,7 @@ export function buildShape(item: Item, seed: string): Built | null {
     case "diagram": {
       const action = item.kind === "component"
         ? { type: "create" as const, shape_id: seed, ref: { component: item.component, version: item.version, params: item.params }, segment_id: "voice" }
-        : { type: "create" as const, shape_id: seed, ref: null, freeform: { nodes: item.nodes.map(({ id, label, color }) => ({ id, label, ...(toneHex(color) ? { color: toneHex(color)! } : {}) })), edges: item.edges }, segment_id: "voice" };
+        : { type: "create" as const, shape_id: seed, ref: null, freeform: { nodes: item.nodes.map(({ id, label, icon, color }) => ({ id, label, ...(icon ? { icon } : {}), ...(toneHex(color) ? { color: toneHex(color)! } : {}) })), edges: item.edges }, segment_id: "voice" };
       const spec = shapeForAction(action, "ai");
       if (!spec) return null;
       const parts = item.kind === "component"
@@ -107,6 +108,10 @@ export function buildShape(item: Item, seed: string): Built | null {
       if (!d) return null;
       const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${d.w}" height="${d.h}" viewBox="0 0 ${d.w} ${d.h}" aria-label="${item.title.replace(/[<>&"]/g, "")}">${boilMarkup(v.map((x) => x!.svg))}</svg>`;
       return { type: SHAPE_TYPES.freeform, props: { svg, w: d.w, h: d.h, ai: true }, w: d.w, h: d.h, parts: d.parts.map(({ id, label, bbox }) => ({ id, label, bbox })) };
+    }
+    case "shape": {
+      const s = renderShape(item.shape, item.label);
+      return { type: SHAPE_TYPES.freeform, props: { svg: s.svg, w: s.w, h: s.h, ai: true }, w: s.w, h: s.h, ...(item.color ? { tone: item.color } : {}) };
     }
   }
 }

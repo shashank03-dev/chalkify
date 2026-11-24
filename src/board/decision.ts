@@ -3,6 +3,8 @@
 import { z } from "zod";
 import { TONE_NAMES, type Tone } from "@/library/design";
 import { doodleCatalog } from "@/library/doodles";
+import { ICON_IDS } from "@/library/icons";
+import { shapeKind } from "@/library/shapes";
 import { resolveComponent } from "./catalog";
 import { DECISION_MAX_ITEMS, DECISION_MAX_OPS, NONE, type BoardItem, type Decision, type Item, type Op, type Target } from "./types";
 
@@ -61,13 +63,14 @@ const Formula = z.object({
 const Diagram = z.object({
   kind: z.literal("diagram"),
   title: str(LIMITS.title),
-  nodes: z.array(z.object({ id: str(32), label: str(LIMITS.label), color })).min(2).max(LIMITS.nodes),
+  nodes: z.array(z.object({ id: str(32), label: str(LIMITS.label), icon: z.string().optional().catch(undefined), color })).min(2).max(LIMITS.nodes),
   edges: z.array(z.object({ from: str(32), to: str(32), label: z.string().trim().max(LIMITS.label).optional() })).max(LIMITS.edges).catch([]).optional(),
   color,
 });
 const Note = z.object({ kind: z.literal("note"), style: z.enum(["heading", "text"]).catch("text"), text: str(LIMITS.note), color });
 const Doodle = z.object({ kind: z.literal("doodle"), doodle: str(60), title: str(LIMITS.title).optional() });
-const AnyItem = z.discriminatedUnion("kind", [Component, Formula, Diagram, Note, Doodle]);
+const Shape = z.object({ kind: z.literal("shape"), shape: z.string(), label: z.string().trim().max(LIMITS.label).optional().catch(undefined), title: str(LIMITS.title).optional(), color });
+const AnyItem = z.discriminatedUnion("kind", [Component, Formula, Diagram, Note, Doodle, Shape]);
 
 const DOODLE_IDS = new Map(doodleCatalog().map((d) => [d.id, d]));
 
@@ -88,7 +91,11 @@ function toItem(raw: unknown): Item | null {
     case "diagram": {
       const ids = new Set(i.nodes.map((n) => n.id));
       const edges = (i.edges ?? []).filter((e) => ids.has(e.from) && ids.has(e.to) && e.from !== e.to).map((e) => (e.label ? e : { from: e.from, to: e.to }));
-      const nodes = i.nodes.map((n) => withColor({ id: n.id, label: n.label }, n.color));
+      // An icon outside the list is dropped (the node keeps its words), never a reason to lose the diagram.
+      const nodes = i.nodes.map((n) => {
+        const icon = n.icon?.trim().toLowerCase();
+        return withColor({ id: n.id, label: n.label, ...(icon && ICON_IDS.has(icon) ? { icon } : {}) }, n.color);
+      });
       return withColor({ kind: "diagram", title: i.title, nodes, edges }, i.color);
     }
     case "note":
@@ -98,7 +105,17 @@ function toItem(raw: unknown): Item | null {
       // "binary tree" must not become the botanical tree.
       const id = i.doodle.trim().toLowerCase().replace(/[\s_]+/g, "-");
       const d = DOODLE_IDS.get(id);
-      return d ? { kind: "doodle", doodle: d.id, title: i.title ?? d.title } : null;
+      if (d) return { kind: "doodle", doodle: d.id, title: i.title ?? d.title };
+      // One thing with no doodle but an icon ("draw a book"): that picture alone, never nothing and never a box.
+      if (!ICON_IDS.has(id)) return null;
+      const name = id.replace(/-/g, " ");
+      return { kind: "diagram", title: i.title ?? name, nodes: [{ id: "a", label: name, icon: id }], edges: [] };
+    }
+    case "shape": {
+      // Only the real shape names (and plain synonyms like "oval"): an unknown word is not drawn as some other shape.
+      const shape = shapeKind(i.shape);
+      if (!shape) return null;
+      return withColor({ kind: "shape", shape, title: i.title ?? (i.label || shape), ...(i.label ? { label: i.label } : {}) }, i.color);
     }
   }
 }
@@ -118,10 +135,12 @@ export function parseDecision(text: string, board: BoardItem[] = []): Decision {
   if (action === "none") return NONE;
   if (action === "undo") return { action, confidence, items: [] };
   const ops = (r.data.ops ?? []).slice(0, 10).map((o) => toOp(o, board)).filter((o): o is Op => o !== null).slice(0, DECISION_MAX_OPS);
-  if (action === "command") return ops.length ? { action, confidence, items: [], ops } : NONE;
-  const raw = r.data.items ?? (r.data.item === undefined ? [] : [r.data.item]);
+  // "Draw X" answered as an order with the drawing inside it ({"op":"draw","items":[...]}): it is a draw.
+  const nested = (r.data.ops ?? []).flatMap((o) => (o && typeof o === "object" && (o as { op?: unknown }).op === "draw" && Array.isArray((o as { items?: unknown }).items) ? (o as { items: unknown[] }).items : []));
+  if (action === "command" && !nested.length) return ops.length ? { action, confidence, items: [], ops } : NONE;
+  const raw = action === "command" ? nested : r.data.items ?? (r.data.item === undefined ? [] : [r.data.item]);
   const items = raw.slice(0, DECISION_MAX_ITEMS).map(toItem).filter((i): i is Item => i !== null);
   if (!items.length) return ops.length ? { action: "command", confidence, items: [], ops } : NONE;
   const replaces = action === "replace_last" ? resolveRef(r.data.target, board) : null;
-  return { action, confidence, items, ...(ops.length ? { ops } : {}), ...(replaces ? { replaces } : {}) };
+  return { action: action === "command" ? "draw" : action, confidence, items, ...(ops.length ? { ops } : {}), ...(replaces ? { replaces } : {}) };
 }

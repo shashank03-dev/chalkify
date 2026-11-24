@@ -1,0 +1,154 @@
+// Picture diagrams: icon nodes instead of boxes, the cycle ring, and the drawing skill the live AI is given.
+import { describe, expect, it } from "vitest";
+import { parseDecision } from "@/board/decision";
+import { systemPrompt } from "@/board/prompt";
+import { drawingSkill } from "@/board/skill";
+import { buildShape } from "@/board/tldrawPort";
+import { ICON_IDS, ICONS, iconSvg } from "@/library/icons";
+import { cycleOrder, exitPoint, layoutFreeform, PICTURE, renderFreeformSvg } from "@/library/miss";
+
+const WATER = {
+  nodes: [{ id: "sea", label: "sea", icon: "sea" }, { id: "cloud", label: "clouds", icon: "cloud" }, { id: "rain", label: "rain", icon: "rain" }],
+  edges: [{ from: "sea", to: "cloud", label: "evaporates" }, { from: "cloud", to: "rain" }, { from: "rain", to: "sea" }],
+};
+const overlaps = (a: { x: number; y: number; w: number; h: number }, b: typeof a) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+
+describe("icons", () => {
+  it("every icon draws in the house style: ink strokes, no NaN, no stray colours, deterministic", () => {
+    expect(ICONS.length).toBeGreaterThanOrEqual(50);
+    for (const { id, means } of ICONS) {
+      const svg = iconSvg(id)!;
+      expect(svg, id).toContain("data-stroke");
+      expect(svg, id).not.toMatch(/NaN|undefined/);
+      expect(svg, id).not.toContain("#1C1D22"); // strokes are the shape's ink, so tone and export work
+      expect(svg).toBe(iconSvg(id));
+      expect(means.length, id).toBeGreaterThan(2);
+      expect(ICON_IDS.has(id)).toBe(true);
+    }
+    expect(iconSvg("crown")).toContain("<circle"); // dots stay dots
+  });
+  it("unknown or inherited names are not icons", () => {
+    expect(iconSvg("nope")).toBeNull();
+    expect(iconSvg("toString")).toBeNull();
+  });
+});
+
+describe("picture diagram layout", () => {
+  it("a node with an icon is the picture plus a short label, and never a box", () => {
+    const l = layoutFreeform({ nodes: [{ id: "k", label: "king", icon: "crown" }, { id: "w", label: "words only" }, { id: "x", label: "bad icon", icon: "spaceship" }], edges: [{ from: "k", to: "w" }, { from: "w", to: "x" }] });
+    const [k, w, x] = l.nodes;
+    expect(k).toMatchObject({ icon: "crown", h: PICTURE.icon + PICTURE.gap + PICTURE.label + 6 });
+    expect(w!.icon).toBeUndefined();
+    expect(x!.icon).toBeUndefined(); // unknown icon: the words alone, same as no icon
+    expect(x!.h).toBe(w!.h);
+    const svg = renderFreeformSvg(l);
+    expect(svg).toContain(`scale(${PICTURE.icon / 100})`);
+    expect(svg).toContain("king");
+    expect(svg).toContain("words only");
+    // Old boxes were rough rects (4 corners, closed); a picture diagram draws icons, arrows and words only.
+    expect(svg).not.toMatch(/<rect/);
+    expect(svg).toBe(renderFreeformSvg(l));
+  });
+
+  it("a long label widens the node so words never spill over the next one", () => {
+    const l = layoutFreeform({ nodes: [{ id: "a", label: "British East India Company", icon: "ship" }, { id: "b", label: "Bengal", icon: "flag" }], edges: [] });
+    expect(l.nodes[0]!.w).toBe("British East India Company".length * PICTURE.charW + 16);
+    expect(l.nodes[1]!.w).toBe(PICTURE.icon + 16);
+    expect(overlaps(l.nodes[0]!, l.nodes[1]!)).toBe(false);
+  });
+
+  it("a simple cycle is drawn as a ring: first node on top, clockwise, curved arrows outside the nodes", () => {
+    const l = layoutFreeform(WATER);
+    const [sea, cloud, rain] = l.nodes;
+    expect(sea!.y).toBeLessThan(cloud!.y); // sea at the top
+    expect(cloud!.x).toBeGreaterThan(rain!.x); // clockwise: cloud to the right, rain to the left
+    for (let i = 0; i < 3; i++) for (let j = i + 1; j < 3; j++) expect(overlaps(l.nodes[i]!, l.nodes[j]!)).toBe(false);
+    expect(l.edges).toHaveLength(3);
+    for (const e of l.edges) {
+      expect(e.points).toHaveLength(9);
+      for (const p of [e.points[0]!, e.points[8]!]) for (const n of l.nodes) expect(p.x > n.x && p.x < n.x + n.w && p.y > n.y && p.y < n.y + n.h).toBe(false);
+      for (const p of e.points) expect(p.x >= 0 && p.y >= 0 && p.x <= l.bbox.w && p.y <= l.bbox.h).toBe(true);
+    }
+    expect(l.edges[0]!.label).toBe("evaporates");
+    expect(l.edges[1]!.label).toBeUndefined();
+    for (const n of l.nodes) expect(n.x >= 0 && n.y >= 0 && n.x + n.w <= l.bbox.w && n.y + n.h <= l.bbox.h).toBe(true);
+    expect(renderFreeformSvg(l)).toContain("evaporates");
+  });
+
+  it("cycleOrder only accepts one simple loop of 3 or more", () => {
+    const n = (k: number) => Array.from({ length: k }, (_, i) => ({ id: `n${i}` }));
+    const e = (...p: [number, number][]) => p.map(([a, b]) => ({ from: `n${a}`, to: `n${b}` }));
+    expect(cycleOrder(n(3), e([0, 2], [2, 1], [1, 0]))).toEqual(["n0", "n2", "n1"]);
+    expect(cycleOrder(n(2), e([0, 1], [1, 0]))).toBeNull(); // too small to be a ring
+    expect(cycleOrder(n(3), e([0, 1], [1, 2]))).toBeNull(); // a chain
+    expect(cycleOrder(n(3), e([0, 1], [0, 2], [2, 0]))).toBeNull(); // a node with two arrows out
+    expect(cycleOrder(n(3), e([0, 1], [2, 1], [1, 0]))).toBeNull(); // a node with two arrows in
+    expect(cycleOrder(n(6), e([0, 1], [1, 2], [2, 0], [3, 4], [4, 5], [5, 3]))).toBeNull(); // two loops
+  });
+
+  it("not a cycle: dagre, with duplicate, dangling and self edges dropped", () => {
+    const l = layoutFreeform({ nodes: [{ id: "a", label: "A", icon: "sun" }, { id: "b", label: "B" }, { id: "a", label: "dup" }], edges: [{ from: "a", to: "b" }, { from: "a", to: "b" }, { from: "a", to: "z" }, { from: "b", to: "b" }] });
+    expect(l.nodes.map((n) => n.label)).toEqual(["A", "B"]);
+    expect(l.edges).toHaveLength(1);
+    expect(l.nodes[0]!.y).toBeLessThan(l.nodes[1]!.y);
+    const lr = layoutFreeform({ nodes: [{ id: "a", label: "A" }, { id: "b", label: "B" }], edges: [{ from: "a", to: "b" }] }, "LR");
+    expect(lr.nodes[0]!.x).toBeLessThan(lr.nodes[1]!.x);
+  });
+
+  it("exitPoint leaves the box on its edge, straight up, across, or from the centre itself", () => {
+    const box = { cx: 0, cy: 0, w: 100, h: 40 };
+    expect(exitPoint(box, { x: 0, y: -200 }, 0)).toEqual({ x: 0, y: -20 });
+    expect(exitPoint(box, { x: 300, y: 0 }, 0)).toEqual({ x: 50, y: 0 });
+    expect(exitPoint(box, { x: 300, y: 300 }, 0)).toEqual({ x: 20, y: 20 });
+    expect(exitPoint(box, { x: 0, y: 0 })).toEqual({ x: 0, y: 0 }); // no direction: stays at the centre, never NaN
+  });
+});
+
+describe("icons through the decision and the board", () => {
+  const draw = (nodes: unknown[]) => parseDecision(JSON.stringify({ action: "draw", confidence: 0.9, items: [{ kind: "diagram", title: "Plassey", nodes, edges: [{ from: "a", to: "b" }] }] }));
+  it("keeps known icons (any case), drops unknown or non-string ones and keeps the node", () => {
+    const d = draw([{ id: "a", label: "Clive", icon: " Swords " }, { id: "b", label: "Nawab", icon: "dragon" }, { id: "c", label: "Bengal", icon: 7 }]);
+    expect(d.items[0]).toMatchObject({ kind: "diagram", nodes: [{ id: "a", label: "Clive", icon: "swords" }, { id: "b", label: "Nawab" }, { id: "c", label: "Bengal" }] });
+    const nodes = (d.items[0] as { nodes: object[] }).nodes;
+    expect(nodes[1]).not.toHaveProperty("icon");
+    expect(nodes[2]).not.toHaveProperty("icon");
+  });
+
+  it("buildShape draws the icons, and its part boxes match the drawn layout (so highlights land on the picture)", () => {
+    const item = { kind: "diagram" as const, title: "Water cycle", nodes: WATER.nodes.map((n) => ({ ...n, color: "blue" as const })), edges: WATER.edges };
+    const b = buildShape(item, "s1")!;
+    const l = layoutFreeform(WATER);
+    expect((b.props as { svg: string }).svg).toContain(`scale(${PICTURE.icon / 100})`);
+    expect(b.w).toBe(l.bbox.w);
+    expect(b.parts).toEqual(l.nodes.map((n) => ({ id: n.id, label: n.label, bbox: { x: n.x, y: n.y, w: n.w, h: n.h } })));
+  });
+});
+
+describe("drawing skill", () => {
+  it("is part of the cached system prompt and lists every icon with its meaning", () => {
+    const s = systemPrompt();
+    expect(s).toContain(drawingSkill());
+    expect(drawingSkill()).toBe(drawingSkill());
+    for (const i of ICONS) expect(drawingSkill()).toContain(`${i.id} (${i.means})`);
+    expect(s).toContain("any subject");
+    expect(s).toContain('"icon":"<icon id>"');
+  });
+  it("states the rules: pictures first, guess the topic picture, no repeats, stay in role", () => {
+    const k = drawingSkill();
+    expect(k).toContain("PICTURES FIRST, WORDS LAST");
+    expect(k).toMatch(/topic announced/i);
+    expect(k).toContain("No dates or numbers the teacher did not say");
+    expect(k).toContain("Draw only what is new");
+    expect(k).toContain("STAY IN YOUR ROLE");
+  });
+  it("its worked examples are valid decisions that draw icon diagrams", () => {
+    const examples = drawingSkill().split("\n").filter((l) => l.startsWith("{"));
+    expect(examples).toHaveLength(2);
+    for (const ex of examples) {
+      const d = parseDecision(ex);
+      expect(d.action).toBe("draw");
+      const diagram = d.items.find((i) => i.kind === "diagram") as { nodes: { icon?: string }[] };
+      expect(diagram.nodes.every((n) => n.icon && ICON_IDS.has(n.icon))).toBe(true);
+    }
+  });
+});

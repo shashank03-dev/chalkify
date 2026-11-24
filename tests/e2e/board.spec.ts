@@ -294,6 +294,24 @@ test.describe("with a working mic", () => {
     for (let i = 0; i < 4; i++) { expect(await visibleVariants()).toBe("0"); await page.waitForTimeout(70); }
   });
 
+  test("a topic announcement draws the heading and a picture diagram: icons and arrows, no boxes", async ({ page }) => {
+    // The answer Gemini gave for this sentence in the decision eval (2026-11-25).
+    const plassey: Decision = { action: "draw", confidence: 0.9, items: [{ kind: "note", style: "heading", text: "The Battle of Plassey" }, { kind: "diagram", title: "Forces at Plassey", nodes: [{ id: "b", label: "British", icon: "soldier", color: "red" }, { id: "n", label: "Nawab Siraj", icon: "crown", color: "purple" }, { id: "f", label: "Battle", icon: "swords" }], edges: [{ from: "b", to: "f" }, { from: "n", to: "f" }] }] };
+    await fakeDeepgram(page);
+    await mockRoutes(page, [plassey]);
+    await startListening(page);
+    await page.evaluate(() => (window as unknown as { __dg: { say(t: string): void } }).__dg.say("Today we will talk about the Battle of Plassey."));
+    await expect.poll(() => aiShapes(page)).toEqual(["chalk-hand", "chalk-freeform"]);
+    const svg = await page.evaluate(() => {
+      const ed = (window as unknown as { __chalkEditor: { getCurrentPageShapes(): { type: string; props: { svg?: string } }[] } }).__chalkEditor;
+      return ed.getCurrentPageShapes().find((s) => s.type === "chalk-freeform")!.props.svg!;
+    });
+    expect(svg).toContain("scale(0.96)"); // the icons
+    expect(svg).toContain("Nawab Siraj");
+    await page.waitForTimeout(2500); // let the draw-on finish
+    await page.screenshot({ path: "test-results/picture-diagram-board.png" });
+  });
+
   test("one sentence with a law and a setup: both drawn, and the camera frames both", async ({ page }) => {
     const two: Decision = { action: "draw", confidence: 0.95, items: [{ kind: "formula", tex: "F = m a", variables: [{ symbol: "F", meaning: "net force" }, { symbol: "m", meaning: "mass" }, { symbol: "a", meaning: "acceleration" }], title: "F = ma" }, (block.items[0] as object)] };
     await fakeDeepgram(page);

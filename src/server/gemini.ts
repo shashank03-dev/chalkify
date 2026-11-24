@@ -10,6 +10,8 @@ import type { Lane, Outcome, Pool } from "./pool";
 
 /** Per call timeout, lanes tried per decision, and the cap on the whole decision. */
 export const GEMINI = { timeoutMs: 4000, maxAttempts: 4, deadlineMs: 6000 } as const;
+/** Generation settings, shared with the decision eval so it measures what production runs. */
+export const GENERATION = { responseMimeType: "application/json", temperature: 0, maxOutputTokens: 600, thinkingConfig: { thinkingLevel: "minimal" } } as const;
 const BASE = "https://generativelanguage.googleapis.com/v1beta";
 
 export type PoolResult = (Extract<DecideResult, { ok: true }> & { via: string }) | Extract<DecideResult, { ok: false }>;
@@ -26,7 +28,7 @@ async function attempt(ctx: DecideContext, lane: Lane, fetchFn: typeof fetch, si
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: systemPrompt() }] },
         contents: [{ role: "user", parts: [{ text: userPrompt(ctx) }] }],
-        generationConfig: { responseMimeType: "application/json", temperature: 0, maxOutputTokens: 600, thinkingConfig: { thinkingLevel: "minimal" } },
+        generationConfig: GENERATION,
       }),
     });
     if (res.status === 429) return { kind: /per ?day/i.test(await res.text().catch(() => "")) ? "quota_day" : "quota_minute" };

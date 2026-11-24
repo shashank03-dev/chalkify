@@ -12,10 +12,10 @@ export type PlannerAction =
   | { type: "update"; shape_id: string; patch: Record<string, unknown>; segment_id: string }
   | { type: "connect"; from_shape_id: string; to_shape_id: string; label?: string; segment_id: string };
 
-/** Box-and-arrow diagram (labels and edges), laid out with dagre and drawn in the house style. */
+/** Picture diagram (icon nodes with labels, and arrows), laid out by src/library/miss.ts in the house style. */
 export interface FreeformDiagram {
-  /** `color`: an optional hex for that box and its label (else the drawing's ink). */
-  nodes: { id: string; label: string; color?: string }[];
+  /** `icon`: an id from src/library/icons.ts drawn above the label (unknown ids: words only). `color`: an optional hex for the label (else the drawing's ink). */
+  nodes: { id: string; label: string; icon?: string; color?: string }[];
   edges: { from: string; to: string; label?: string }[];
 }
 

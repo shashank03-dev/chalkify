@@ -1,14 +1,18 @@
 // Shared types for the voice board: what the model decides and what the board holds.
 import type { Tone } from "@/library/design";
+import type { ShapeKind } from "@/library/shapes";
 
 export type Item =
   | { kind: "component"; component: string; version: string; params: Record<string, unknown>; title: string }
-  // `color`: a meaning colour for the whole drawing (TONES in design.ts); diagram boxes can have their own.
+  // `color`: a meaning colour for the whole drawing (TONES in design.ts); diagram nodes can have their own.
+  // Diagram `icon`: a picture from src/library/icons.ts drawn above the node label (no icon: the words alone).
   | { kind: "formula"; tex: string; variables: { symbol: string; meaning: string }[]; title: string; color?: Tone }
-  | { kind: "diagram"; title: string; nodes: { id: string; label: string; color?: Tone }[]; edges: { from: string; to: string; label?: string }[]; color?: Tone }
+  | { kind: "diagram"; title: string; nodes: { id: string; label: string; icon?: string; color?: Tone }[]; edges: { from: string; to: string; label?: string }[]; color?: Tone }
   | { kind: "note"; style: "heading" | "text"; text: string; color?: Tone }
   /** A labelled illustration from the doodle library (src/library/doodles). */
-  | { kind: "doodle"; doodle: string; title: string };
+  | { kind: "doodle"; doodle: string; title: string }
+  /** A plain shape asked for by name ("draw a circle"), optionally labelled (src/library/shapes.ts). */
+  | { kind: "shape"; shape: ShapeKind; title: string; label?: string; color?: Tone };
 
 export type Action = "none" | "draw" | "undo" | "replace_last" | "command";
 
@@ -94,5 +98,6 @@ export function itemKey(item: Item): string {
     case "note": return `note:${normText(item.text)}`;
     case "diagram": return `diagram:${item.nodes.map((n) => normText(n.label)).join("|")}`;
     case "doodle": return `doodle:${item.doodle}`;
+    case "shape": return `shape:${item.shape}:${normText(item.label ?? "")}`;
   }
 }

@@ -164,6 +164,83 @@ describe("BoardSession: deciding", () => {
     expect(r.calls.map((c) => c.fresh)).toEqual(["First.", "Second. Third part."]);
   });
 
+  it("a long run-on sentence is decided while they keep talking, not only at the full stop", async () => {
+    const r = rig([ok(draw(0.9, note("Heart pumps blood")))]);
+    r.s.onFinal("so the heart is a muscle and it", false);
+    r.s.onSpeech("pumps");
+    expect(r.decide).not.toHaveBeenCalled(); // 8 words: still waiting
+    r.s.onFinal("pumps blood through", false); // 11 words waiting
+    await settle();
+    expect(r.calls.map((c) => c.fresh)).toEqual(["so the heart is a muscle and it pumps blood through"]);
+    expect(r.board.titles()).toEqual(["Heart pumps blood"]);
+    r.s.onFinal("the arteries.", true); // drew already: only the new words go next
+    await settle();
+    expect(r.calls[1]!.fresh).toBe("the arteries.");
+  });
+
+  it("half a sentence that drew nothing is sent again with the rest, so a split thought is seen whole", async () => {
+    const r = rig([ok({ action: "none", confidence: 0, items: [] }), ok(draw(0.9, formula("Speed")))]);
+    r.s.onFinal("and the speed of the car is the distance it covers", false);
+    await settle();
+    expect(r.calls[0]!.fresh).toBe("and the speed of the car is the distance it covers");
+    r.s.onFinal("divided by the time.", true);
+    await settle();
+    expect(r.calls[1]!.fresh).toBe("and the speed of the car is the distance it covers divided by the time.");
+    expect(r.board.titles()).toEqual(["Speed"]);
+    r.s.onFinal("Next.", true); // held words were used up by the full sentence
+    await settle();
+    expect(r.calls[2]!.fresh).toBe("Next.");
+  });
+
+  it("a low-confidence answer to half a sentence counts as nothing drawn; a preview counts as drawn", async () => {
+    const r = rig([ok(draw(0.3, note("x"))), ok(draw(0.6, note("Maybe"))), ok({ action: "none", confidence: 0, items: [] })]);
+    r.s.onFinal("one two three four five six seven eight nine ten", false);
+    await settle();
+    r.s.onFinal("eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty", false);
+    await settle();
+    expect(r.calls[1]!.fresh).toBe("one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty");
+    expect(r.s.state.preview?.title).toBe("Maybe");
+    r.s.onFinal("end.", true);
+    await settle();
+    expect(r.calls[2]!.fresh).toBe("end.");
+  });
+
+  it("speech that piles up during a call is decided straight after it, even mid-sentence", async () => {
+    let release: (v: DecideResult) => void = () => undefined;
+    const r = rig([() => new Promise<DecideResult>((res) => (release = res)), ok(draw(0.9, note("B")))]);
+    r.s.onFinal("First.", true);
+    await settle();
+    r.s.onFinal("and then the water evaporates from the sea and rises", false); // 10 words, call still running
+    expect(r.decide).toHaveBeenCalledTimes(1);
+    release(ok({ action: "none", confidence: 0, items: [] }));
+    await settle();
+    expect(r.calls.map((c) => c.fresh)).toEqual(["First.", "and then the water evaporates from the sea and rises"]);
+    // A short tail during a call waits for its sentence end as before.
+    r.s.onFinal("as vapour", false);
+    await settle();
+    expect(r.decide).toHaveBeenCalledTimes(2);
+  });
+
+  it("a busy AI on half a sentence keeps the words once (carried, not also held)", async () => {
+    const r = rig([{ ok: false, error: "busy" }, ok({ action: "none", confidence: 0, items: [] })]);
+    r.s.onFinal("one two three four five six seven eight nine ten", false);
+    await settle();
+    r.s.onFinal("eleven.", true);
+    await settle();
+    expect(r.calls[1]!.fresh).toBe("one two three four five six seven eight nine ten eleven.");
+  });
+
+  it("an order right after half a sentence was decided is speech, not an order (camera orders excepted)", async () => {
+    const r = rig();
+    r.s.onFinal("and once we are done with this one we can just", false);
+    await settle();
+    expect(r.decide).toHaveBeenCalledTimes(1);
+    r.s.onFinal("erase the board.", true);
+    await settle();
+    expect(r.board.ops).toEqual([]);
+    expect(r.calls[1]!.fresh).toBe("and once we are done with this one we can just erase the board.");
+  });
+
   it("a mid-sentence final arriving during a call is held until the sentence ends", async () => {
     let release: (v: DecideResult) => void = () => undefined;
     const r = rig([() => new Promise<DecideResult>((res) => (release = res))]);
@@ -613,5 +690,88 @@ describe("BoardSession: orders to the board", () => {
     expect(r.s.state.preview?.replaces).toEqual({ id: "s1" });
     r.s.accept();
     expect(r.board.titles()).toEqual(["B", "C"]);
+  });
+});
+
+describe("BoardSession: held half-sentences expire", () => {
+  for (const [name, end] of [["UtteranceEnd", "utterance"], ["the quiet flush", "flush"]] as const) {
+    it(`after ${name}, an order is an order again and old words don't leak into the next sentence`, async () => {
+      const r = rig([ok(draw(0.9, note("A")))]);
+      r.s.onFinal("a.", true);
+      await settle();
+      r.s.onFinal("and once we are done with this one we can just", false); // decided mid-speech, drew nothing
+      await settle();
+      if (end === "utterance") r.s.onUtteranceEnd();
+      else await r.advance(SESSION.flushMs);
+      r.s.onFinal("Erase the board.", true);
+      expect(r.board.list).toHaveLength(0); // ran as an order, no model call
+      expect(r.decide).toHaveBeenCalledTimes(2);
+      r.s.onFinal("Speed is distance over time.", true);
+      await settle();
+      expect(r.calls.at(-1)!.fresh).toBe("Speed is distance over time.");
+    });
+  }
+
+  it("held words older than the quiet flush are dropped even if no flush or UtteranceEnd ran", async () => {
+    let release: (v: DecideResult) => void = () => undefined;
+    const r = rig([() => new Promise<DecideResult>((res) => (release = res))]);
+    r.s.onFinal("one two three four five six seven eight nine ten", false);
+    await settle();
+    await r.advance(SESSION.flushMs); // the flush fires while the call is still running: it can't clear yet
+    release(ok({ action: "none", confidence: 0, items: [] }));
+    await settle();
+    await r.advance(SESSION.flushMs + 1);
+    r.s.onFinal("Undo.", true);
+    expect(r.s.state.notice).toBe("nothing_to_undo"); // an order, not speech
+    r.s.onFinal("Later.", true);
+    await settle();
+    expect(r.calls.at(-1)!.fresh).toBe("Later.");
+  });
+
+  it("a run-on that keeps drawing nothing never carries more than SESSION.heldWords words", async () => {
+    const r = rig();
+    for (let i = 0; i < 12; i++) {
+      r.s.onFinal(`w${i}a w${i}b w${i}c w${i}d w${i}e w${i}f w${i}g w${i}h w${i}i w${i}j`, false);
+      await settle();
+    }
+    const last = r.calls.at(-1)!.fresh.split(" ");
+    expect(last.length).toBeLessThanOrEqual(SESSION.heldWords + 10);
+    expect(last.at(-1)).toBe("w11j");
+  });
+});
+
+describe("BoardSession: focus on this", () => {
+  it("frames the newest drawing still on the board, from the final or two matching interims", async () => {
+    const r = rig([ok(draw(0.9, note("A"), note("B")))]);
+    r.s.onFinal("a and b.", true);
+    await settle();
+    r.s.onFinal("Focus on this.", true);
+    expect(r.board.ops).toEqual(["zoom_to s2"]);
+    r.board.remove(["s2"]);
+    r.s.onSpeech("zoom in on that");
+    r.s.onSpeech("zoom in on that");
+    expect(r.board.ops).toEqual(["zoom_to s2", "zoom_to s1"]);
+    r.s.onFinal("Zoom in on that.", true); // already run from the interims
+    expect(r.board.ops).toHaveLength(2);
+  });
+
+  it("sentence openers that only look like orders never fire from interims", () => {
+    const r = rig();
+    r.board.list.push({ id: "old", kind: "note", title: "Old", item: note("Old") });
+    for (const t of ["look at this", "show me that", "go to it"]) {
+      r.s.onSpeech(t);
+      r.s.onSpeech(t);
+    }
+    expect(r.board.ops).toEqual([]);
+  });
+
+  it("uses a drawing restored from a reload, and says not found on an empty board", () => {
+    const r = rig();
+    r.s.onFinal("Focus on it.", true);
+    expect(r.s.state.notice).toBe("not_found");
+    expect(r.board.ops).toEqual([]);
+    r.board.list.push({ id: "old", kind: "note", title: "Old", item: note("Old") });
+    r.s.onFinal("Focus on it.", true);
+    expect(r.board.ops).toEqual(["zoom_to old"]);
   });
 });

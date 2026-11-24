@@ -1,12 +1,14 @@
 // Logic behind /api/asr/token and /api/board/decide, with injectable deps so it is testable outside Next.
 import { z } from "zod";
 import { PARTS_MAX } from "@/board/types";
-import { decideWithGemini } from "./gemini";
+import { decideWithPool } from "./gemini";
+import type { Pool } from "./pool";
 import { guard, RateLimiter, readJson, GUARD } from "./guard";
 
 export interface Env {
   DEEPGRAM_API_KEY?: string;
   GEMINI_API_KEY?: string;
+  GEMINI_API_KEYS?: string;
   GEMINI_MODEL?: string;
 }
 
@@ -14,6 +16,8 @@ export interface Deps {
   env: Env;
   fetchFn: typeof fetch;
   limiter: RateLimiter;
+  /** Gemini lanes; null when no key is configured. Built once per process so its counters persist. */
+  pool?: Pool | null;
 }
 
 export const TOKEN_TTL_S = 30;
@@ -55,10 +59,10 @@ export async function decideHandler(req: Request, d: Deps): Promise<Response> {
   if (!body.ok) return body.res;
   const ctx = Ctx.safeParse(body.value);
   if (!ctx.success) return json(400, { error: "bad_request" });
-  if (!d.env.GEMINI_API_KEY) return json(503, { error: "ai_not_configured" });
-  const r = await decideWithGemini(ctx.data, { apiKey: d.env.GEMINI_API_KEY, model: d.env.GEMINI_MODEL || undefined, fetchFn: d.fetchFn });
+  if (!d.pool?.lanes.length) return json(503, { error: "ai_not_configured" });
+  const r = await decideWithPool(ctx.data, d.pool, { fetchFn: d.fetchFn });
   if (!r.ok) return json(r.error === "busy" || r.error === "quota" ? 503 : 502, { error: r.error });
-  return json(200, { decision: r.decision, ms: r.ms });
+  return json(200, { decision: r.decision, ms: r.ms, via: r.via });
 }
 
 export { GUARD };

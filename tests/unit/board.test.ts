@@ -422,6 +422,12 @@ describe("TldrawBoardPort", () => {
     const cs = ed.shapes.find((s) => s.id === c)!;
     port.zoomTo({ id: c, part });
     expect(show).toHaveBeenLastCalledWith({ x: cs.x, y: cs.y, w: Number(cs.props.w), h: Number(cs.props.h) }, CAMERA.partMaxZoom);
+    // Default measurer: the real DOM (here: nothing rendered, so the whole drawing).
+    vi.stubGlobal("document", { querySelector: () => null });
+    vi.stubGlobal("CSS", { escape: (x: string) => x });
+    new TldrawBoardPort(ed as never, { show } as never).zoomTo({ id: c, part });
+    vi.unstubAllGlobals();
+    expect(show).toHaveBeenLastCalledWith({ x: cs.x, y: cs.y, w: Number(cs.props.w), h: Number(cs.props.h) }, CAMERA.partMaxZoom);
     ed.shapes.push({ id: "shape:nobounds", type: "draw", x: 0, y: 0, props: {}, meta: {} });
     expect(port.zoomTo({ id: "shape:nobounds" })).toBe(false);
     shape.meta.base_w = 0; // old shapes without a base width: no scaling

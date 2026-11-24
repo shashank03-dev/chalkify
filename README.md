@@ -29,7 +29,7 @@ Code map: `src/board` (session, order grammar, speech-to-text client, placement,
 
 ```bash
 pnpm install
-cp .env.example .env.local   # DEEPGRAM_API_KEY (Member role) and GEMINI_API_KEY
+cp .env.example .env.local   # DEEPGRAM_API_KEY (Member role) and GEMINI_API_KEYS (comma separated)
 pnpm dev                     # http://localhost:3000
 ```
 
@@ -48,9 +48,9 @@ pnpm eval:decide                          # decision quality on 27 labelled sent
 
 ## Known limits
 
-- **Free-tier Gemini key.** The key in use is limited to 15 requests a minute and 500 a day per model. On 2026-11-24 the daily limit ran out during testing; the board then says "AI daily limit reached" and only the browser orders work. A paid key is needed for real classes.
+- **Free-tier Gemini keys.** Each key is limited to 15 requests a minute and 500 a day per model, counted per Google Cloud project (keys from one project share it). The server spreads calls over every key and model (`src/server/pool.ts`) and stops each lane just under those limits. When every lane is spent for the day the board says "AI daily limit reached" and only the browser orders work.
 - **Decision quality.** 13 of 14 on `pnpm eval:decide` in two runs (2026-11-24). The steady miss: "A binary tree has a root, and every node has at most two children" gets a note or nothing instead of the tree diagram.
-- **Gemini capacity.** The lite models answer about 3 calls in 4. The rest return 503 "high demand" or hang (measured 2026-11-24). Each decision starts the main model, also starts the second one if the first fails or takes over 2.5 s, and uses whichever answers first. Two rounds at most. A line that still fails is retried once more with the next sentence. Drawings usually appear 1–3 s after a sentence, up to about 12 s when Gemini is overloaded.
+- **Gemini capacity.** The lite models answer about 3 calls in 4. The rest return 503 "high demand" or hang (measured 2026-11-24). Each decision starts on the best free lane (key x model), starts a second lane (another model, then another key) if the first fails or runs past that lane's usual p90 time (0.8–2.5 s), and uses whichever answers first. A lane that returns busy rests 30 s (doubling, up to 5 min); one that hits the daily quota rests until midnight Pacific. Each call stops at 4 s, a decision at 6 s. A line that still fails is retried once more with the next sentence. Lane state is in memory, so per server process.
 - **No login.** The two API routes are open: they block cross-origin browser requests, but a request with no Origin header (curl, scripts) gets through. Limits are 60 requests/min per IP and 16 KB bodies. Fine on localhost; auth must come back before any public deploy.
 - **No voice check.** Anyone near the mic can trigger a drawing. Undo with Z.
 - **Tested in Chromium only.** Boil performance was measured in headless Chromium (about 60 fps panning 200 boiling shapes); Safari and GPU Chrome were not measured. A big board reloading mounts slowly (200 components: one 386 ms task).

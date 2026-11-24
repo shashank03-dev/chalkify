@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { GEMINI, MODELS, decideWithGemini } from "@/server/gemini";
+import { describe, expect, it, vi } from "vitest";
+import { Pool, lanesFromEnv } from "@/server/pool";
 import { guard, GUARD, RateLimiter, readJson } from "@/server/guard";
 import { decideHandler, tokenHandler, type Deps } from "@/server/handlers";
 import type { DecideContext } from "@/board/types";
@@ -51,122 +51,8 @@ describe("guard", () => {
   });
 });
 
-describe("decideWithGemini", () => {
-  beforeEach(() => vi.useFakeTimers());
-  afterEach(() => vi.useRealTimers());
-
-  it("returns the parsed decision and how long it took; never sends the key in the body", async () => {
-    let t = 1000;
-    const f = vi.fn(async (_url: string, init?: RequestInit) => {
-      t += 1200;
-      expect(String(init?.body)).not.toContain("SECRET");
-      return gemini(DRAW);
-    });
-    const r = await decideWithGemini(CTX, { apiKey: "SECRET", fetchFn: f as unknown as typeof fetch, now: () => t });
-    expect(r).toEqual({ ok: true, decision: { action: "draw", confidence: 0.9, items: [{ kind: "formula", tex: "v = d / t", variables: [], title: "Speed" }] }, ms: 1200 });
-    expect(f.mock.calls[0]![0]).toContain(`/models/${MODELS[0]}:generateContent?key=SECRET`);
-  });
-
-  it("primary 503 -> hedges to the second model at once", async () => {
-    const f = vi.fn(async (url: string) => (url.includes(MODELS[0]) ? new Response("{}", { status: 503 }) : gemini(DRAW)));
-    const r = await decideWithGemini(CTX, { apiKey: "k", fetchFn: f as unknown as typeof fetch });
-    expect(r.ok).toBe(true);
-    expect(f).toHaveBeenCalledTimes(2);
-  });
-
-  it("slow primary -> hedge starts after hedgeMs and the first answer wins; the loser is aborted", async () => {
-    const signals: AbortSignal[] = [];
-    const f = vi.fn((url: string, init?: RequestInit) => {
-      signals.push(init!.signal!);
-      if (url.includes(MODELS[0])) return new Promise<Response>((_, rej) => init!.signal!.addEventListener("abort", () => rej(new Error("aborted"))));
-      return Promise.resolve(gemini(DRAW));
-    });
-    const p = decideWithGemini(CTX, { apiKey: "k", fetchFn: f as unknown as typeof fetch });
-    await vi.advanceTimersByTimeAsync(GEMINI.hedgeMs - 1);
-    expect(f).toHaveBeenCalledTimes(1);
-    await vi.advanceTimersByTimeAsync(1);
-    const r = await p;
-    expect(r.ok).toBe(true);
-    expect(signals[0]!.aborted).toBe(true);
-  });
-
-  it("both models hang -> each times out, two rounds, then busy", async () => {
-    const f = vi.fn((_u: string, init?: RequestInit) => new Promise<Response>((_, rej) => init!.signal!.addEventListener("abort", () => rej(new Error("timeout")))));
-    const p = decideWithGemini(CTX, { apiKey: "k", fetchFn: f as unknown as typeof fetch });
-    await vi.advanceTimersByTimeAsync((GEMINI.hedgeMs + GEMINI.timeoutMs) * GEMINI.rounds + 10);
-    expect(await p).toEqual({ ok: false, error: "busy" });
-    expect(f).toHaveBeenCalledTimes(4);
-  });
-
-  it("429, empty answers and bad JSON: busy is retried, bad JSON is a valid 'none'", async () => {
-    const seq = [new Response("{}", { status: 429 }), new Response(JSON.stringify({ candidates: [] }), { status: 200 }), new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: "not json" }] } }] }), { status: 200 })];
-    const f = vi.fn(async () => seq.shift()!);
-    const r = await decideWithGemini(CTX, { apiKey: "k", fetchFn: f as unknown as typeof fetch });
-    expect(r).toMatchObject({ ok: true, decision: { action: "none" } });
-    expect(f).toHaveBeenCalledTimes(3);
-  });
-
-  it("a used-up daily quota is 'quota' and not retried; a busy answer in the round still earns a second round", async () => {
-    const day = () => new Response('{"error":{"message":"Generate content requests per day limit exceeded"}}', { status: 429 });
-    const f = vi.fn(async () => day());
-    expect(await decideWithGemini(CTX, { apiKey: "k", fetchFn: f as unknown as typeof fetch })).toEqual({ ok: false, error: "quota" });
-    expect(f).toHaveBeenCalledTimes(2); // one round: quota does not come back in seconds
-    const unreadable = new Response("x", { status: 429 });
-    vi.spyOn(unreadable, "text").mockRejectedValue(new Error("stream"));
-    const seq = [day(), unreadable, day(), day()];
-    const g = vi.fn(async () => seq.shift()!);
-    expect(await decideWithGemini(CTX, { apiKey: "k", fetchFn: g as unknown as typeof fetch })).toEqual({ ok: false, error: "quota" });
-    expect(g).toHaveBeenCalledTimes(4); // the unreadable 429 counted as busy, so a second round ran
-  });
-
-  it("parts without text count as an empty answer (busy)", async () => {
-    const seq = [new Response(JSON.stringify({ candidates: [{ content: { parts: [{}] } }] })), gemini(DRAW)];
-    const f = vi.fn(async () => seq.shift()!);
-    expect((await decideWithGemini(CTX, { apiKey: "k", fetchFn: f as unknown as typeof fetch })).ok).toBe(true);
-  });
-
-  it("with a single model the hedge timer has nothing to start", async () => {
-    let answer: (r: Response) => void = () => undefined;
-    const f = vi.fn(() => new Promise<Response>((res) => (answer = res)));
-    const p = decideWithGemini(CTX, { apiKey: "k", model: MODELS[1], fetchFn: f as unknown as typeof fetch });
-    await vi.advanceTimersByTimeAsync(GEMINI.hedgeMs + 1);
-    expect(f).toHaveBeenCalledTimes(1);
-    answer(gemini(DRAW));
-    expect((await p).ok).toBe(true);
-  });
-
-  it("a 400 from both models is a failure, not retried in a second round", async () => {
-    const f = vi.fn(async () => new Response("{}", { status: 400 }));
-    expect(await decideWithGemini(CTX, { apiKey: "k", fetchFn: f as unknown as typeof fetch })).toEqual({ ok: false, error: "failed" });
-    expect(f).toHaveBeenCalledTimes(2);
-  });
-
-  it("a model override replaces the primary; overriding with the hedge model leaves one model", async () => {
-    const f = vi.fn(async () => new Response("{}", { status: 400 }));
-    await decideWithGemini(CTX, { apiKey: "k", model: MODELS[1], fetchFn: f as unknown as typeof fetch });
-    expect(f).toHaveBeenCalledTimes(1);
-    const g = vi.fn(async (_url: string) => gemini(DRAW));
-    await decideWithGemini(CTX, { apiKey: "k", model: "gemini-custom", fetchFn: g as unknown as typeof fetch });
-    expect(g.mock.calls[0]![0]).toContain("/models/gemini-custom:");
-  });
-
-  it("a late failure after the round already finished is ignored", async () => {
-    let failLate: (r: Response) => void = () => undefined;
-    const f = vi.fn((url: string) => (url.includes(MODELS[0]) ? Promise.resolve(gemini(DRAW)) : new Promise<Response>((res) => (failLate = res))));
-    const p = decideWithGemini(CTX, { apiKey: "k", fetchFn: f as unknown as typeof fetch });
-    expect((await p).ok).toBe(true);
-    failLate(new Response("{}", { status: 503 })); // never launched in practice; resolves harmlessly
-  });
-
-  it("uses the real fetch and clock when none are injected", async () => {
-    const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(gemini(DRAW));
-    expect((await decideWithGemini(CTX, { apiKey: "k" })).ok).toBe(true);
-    spy.mockRestore();
-  });
-});
-
 describe("handlers", () => {
-  const deps = (env: Deps["env"], fetchFn: unknown): Deps => ({ env, fetchFn: fetchFn as typeof fetch, limiter: new RateLimiter(100) });
+  const deps = (env: Deps["env"], fetchFn: unknown): Deps => ({ env, fetchFn: fetchFn as typeof fetch, limiter: new RateLimiter(100), pool: new Pool(lanesFromEnv(env)) });
 
   it("token: 503 without a key, 502 when Deepgram refuses or errors, the token when it grants", async () => {
     expect((await tokenHandler(req({}), deps({}, vi.fn()))).status).toBe(503);
@@ -196,9 +82,11 @@ describe("handlers", () => {
     expect((await decideHandler(req("{bad"), d(vi.fn()))).status).toBe(400);
     expect((await decideHandler(req({ recent: "", fresh: "   ", board: [] }), d(vi.fn()))).status).toBe(400);
     expect((await decideHandler(req(CTX), d(vi.fn(), {}))).status).toBe(503);
+    expect((await decideHandler(req(CTX), { ...d(vi.fn()), pool: undefined })).status).toBe(503);
     const ok = await decideHandler(req(CTX), d(vi.fn(async () => gemini(DRAW)), { GEMINI_API_KEY: "k", GEMINI_MODEL: "" }));
     expect(ok.status).toBe(200);
-    expect((await ok.json()).decision.action).toBe("draw");
+    const body = await ok.json();
+    expect([body.decision.action, body.via]).toEqual(["draw", "k1/gemini-3.5-flash-lite"]);
     const failed = await decideHandler(req(CTX), d(vi.fn(async () => new Response("{}", { status: 400 }))));
     expect([failed.status, await failed.json()]).toEqual([502, { error: "failed" }]);
   });

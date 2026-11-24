@@ -1,6 +1,11 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { domPartRect } from "@/board/tldrawPort";
+
+// jsdom has no matchMedia and tldraw reads it at import; hoisted so it exists before the import above runs.
+vi.hoisted(() => {
+  window.matchMedia ??= ((query: string) => ({ matches: false, media: query, onchange: null, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {}, dispatchEvent: () => false })) as typeof window.matchMedia;
+});
 
 describe("domPartRect", () => {
   it("measures a [data-part] inside the shape's node; null when missing or not laid out", () => {

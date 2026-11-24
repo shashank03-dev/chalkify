@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
 import { render } from "@testing-library/react";
-import { animateDrawIn, DRAW_IN, drawInMode, useDrawIn } from "@/canvas/animation/drawIn";
+import { animateDrawIn, DRAW_IN, drawInMode, planReveal, useDrawIn } from "@/canvas/animation/drawIn";
+import { DRAWING } from "@/canvas/animation/boil";
+import { MOTION } from "@/canvas/animation/motion";
 
 type Anim = { keyframes: Keyframe[]; opts: KeyframeAnimationOptions; cancel: ReturnType<typeof vi.fn>; onfinish: (() => void) | null };
 
@@ -38,57 +40,116 @@ describe("drawInMode", () => {
   });
 });
 
+describe("planReveal", () => {
+  const S = (steps: number) => ({ kind: "stroke" as const, steps });
+  const cap = MOTION.maxRevealMs / MOTION.frameMs;
+
+  it("runs strokes one after another in whole frames, each over its own steps", () => {
+    const { slots, frames } = planReveal([S(2), S(3), S(1)]);
+    expect(slots).toEqual([{ start: 0, frames: 2 }, { start: 2, frames: 3 }, { start: 5, frames: 1 }]);
+    expect(frames).toBe(6);
+  });
+
+  it("caps a stroke at DRAW_IN.maxSteps frames and gives an empty one a frame", () => {
+    expect(planReveal([S(9), S(0)]).slots).toEqual([{ start: 0, frames: DRAW_IN.maxSteps }, { start: DRAW_IN.maxSteps, frames: 1 }]);
+  });
+
+  it("fills start when the next stroke ends, other fades when the previous one ends", () => {
+    const { slots, frames } = planReveal([{ kind: "fade", steps: 1 }, { kind: "fill", steps: 1 }, S(2), { kind: "fade", steps: 1 }, S(1), { kind: "fill", steps: 1 }]);
+    expect(slots.map((x) => x.start)).toEqual([0, 2, 0, 2, 2, 3]); // trailing fill has no stroke after: previous one
+    expect(slots[0].frames).toBe(DRAW_IN.fadeFrames);
+    expect(frames).toBe(3 + DRAW_IN.fadeFrames);
+  });
+
+  it("squeezes start frames past the cap, never the strokes, and stays inside MOTION.maxRevealMs", () => {
+    const units = Array.from({ length: 200 }, (_, i) => (i % 5 === 4 ? { kind: "fade" as const, steps: 1 } : S(3)));
+    const { slots, frames } = planReveal(units);
+    expect(frames).toBeLessThanOrEqual(cap);
+    const strokes = slots.filter((_, i) => units[i].kind === "stroke");
+    expect(strokes.every((x) => x.frames === 3 && Number.isInteger(x.start))).toBe(true);
+    expect(strokes.map((x) => x.start)).toEqual([...strokes.map((x) => x.start)].sort((x, y) => x - y)); // pen order kept
+  });
+
+  it("an empty drawing has no frames", () => {
+    expect(planReveal([])).toEqual({ slots: [], frames: 0 });
+  });
+});
+
 describe("animateDrawIn", () => {
-  it("draws strokes in DOM order with stroke-dash, fades fills, text, images and cards, then cleans up", () => {
-    const { root, anims } = rig(`<svg>
-      <path id="a" d="M0 0L10 0" fill="none" stroke="currentColor"/>
-      <path id="fill" d="M0 0" fill="#eee" stroke="none"/>
-      <text>F</text>
-      <line id="b" stroke="red"/>
-      <g></g>
-    </svg><img src="x.svg"/><div data-fade="">card</div>`);
+  const frames = (a: Anim) => [Number(a.opts.delay) / MOTION.frameMs, Number(a.opts.duration) / MOTION.frameMs];
+
+  it("reveals variant 0 stroke by stroke in whole 10 fps frames; fills, text, images and cards pop in after their stroke", () => {
+    vi.useFakeTimers();
+    const { root, anims } = rig(`<svg><g data-boil="3"><g data-boil-variant="0">
+      <g data-fill="" id="fill"><path d="M0 0" fill="none" stroke="#fa0"/></g>
+      <g data-stroke="" id="s1"><path id="p1" fill="#000"/><path id="p2" fill="#000"/><path id="p3" fill="#000"/></g>
+      <text id="t">F</text>
+      <path id="dash" d="M0 0L10 0" fill="none" stroke="currentColor"/>
+      <g stroke="red" fill="none"><line id="ln"/></g>
+      <path id="solid" fill="#eee"/>
+    </g><g data-boil-variant="1"><path id="v1" fill="none" stroke="#000"/></g></g></svg><img id="img" src="x.svg"/><div id="card" data-fade="">card</div>`, { dash: 250, ln: 100 });
     const cancel = animateDrawIn(root, "draw");
-    const strokes = anims.filter((a) => "strokeDashoffset" in a.keyframes[0]!);
-    const fades = anims.filter((a) => "opacity" in a.keyframes[0]!);
-    expect(strokes.map((a) => a.el.id)).toEqual(["a", "b"]);
-    expect(fades).toHaveLength(4); // fill path, text, img, card
-    const delays = anims.map((a) => Number(a.opts.delay));
-    expect(delays).toEqual([...delays].sort((x, y) => x - y)); // pen moves forward through the drawing
-    expect(Math.max(...delays) + Number(strokes[0]!.opts.duration)).toBeLessThanOrEqual(DRAW_IN.totalMs);
-    const a = document.getElementById("a") as unknown as SVGElement;
-    expect(a.style.strokeDasharray).toBe("100");
-    strokes[0]!.onfinish?.();
-    expect(a.style.strokeDasharray).toBe("");
-    const b = document.getElementById("b") as unknown as SVGElement;
-    expect(b.style.strokeDasharray).toBe("100");
+    const by = (id: string) => anims.find((a) => a.el.id === id)!;
+    expect(anims.some((a) => a.el.id === "v1")).toBe(false); // other variants are not drawn on
+    // Pieces of one stroke: one per frame.
+    expect(["p1", "p2", "p3"].map((id) => frames(by(id)))).toEqual([[0, 1], [1, 1], [2, 1]]);
+    expect(by("p1").opts.easing).toBe("steps(1, jump-start)");
+    // The fill under the stroke appears when that stroke ends; text after the stroke before it.
+    expect(frames(by("fill"))).toEqual([3, DRAW_IN.fadeFrames]);
+    expect(frames(by("t"))).toEqual([3, DRAW_IN.fadeFrames]);
+    // A plain stroke: stepped dash reveal, 3 steps for 250 px.
+    expect(frames(by("dash"))).toEqual([3, 3]);
+    expect(by("dash").opts.easing).toBe("steps(3, jump-start)");
+    expect(by("dash").keyframes[0]).toEqual({ strokeDashoffset: 250 });
+    expect(frames(by("ln"))).toEqual([6, 1]); // stroke and fill="none" inherited from the group
+    expect(frames(by("solid"))).toEqual([7, DRAW_IN.fadeFrames]);
+    expect(frames(by("img"))).toEqual([7, DRAW_IN.fadeFrames]);
+    expect(frames(by("card"))).toEqual([7, DRAW_IN.fadeFrames]);
+    for (const a of anims) expect(a.opts.fill).toBe("backwards");
+    // Boil waits for the last frame.
+    expect(root.hasAttribute(DRAWING)).toBe(true);
+    vi.advanceTimersByTime(9 * MOTION.frameMs - 1);
+    expect(root.hasAttribute(DRAWING)).toBe(true);
+    vi.advanceTimersByTime(1);
+    expect(root.hasAttribute(DRAWING)).toBe(false);
+    // Dash style is restored when the stroke finishes, and everything on cancel.
+    const dash = document.getElementById("dash") as unknown as SVGElement;
+    expect(dash.style.strokeDasharray).toBe("250");
+    by("dash").onfinish?.();
+    expect(dash.style.strokeDasharray).toBe("");
+    const ln = document.getElementById("ln") as unknown as SVGElement;
+    expect(ln.style.strokeDasharray).toBe("100");
     cancel();
-    expect(b.style.strokeDasharray).toBe("");
-    for (const x of anims) expect(x.cancel).toHaveBeenCalled();
+    expect(ln.style.strokeDasharray).toBe("");
+    for (const a of anims) expect(a.cancel).toHaveBeenCalled();
+    vi.useRealTimers();
   });
 
-  it("skips strokes with no length or broken geometry, and elements without WAAPI", () => {
-    const { root, anims } = rig(`<svg><path id="zero" stroke="#000"/><path id="bad" stroke="#000"/><path id="ok" stroke="#000"/><circle stroke="none"/></svg>`, { zero: 0, bad: "throw" });
-    (document.querySelector("circle") as unknown as { animate?: unknown }).animate = undefined;
-    (document.getElementById("zero") as unknown as { animate?: unknown }).animate = undefined; // in the order list, no WAAPI
+  it("cancel during the draw-on undoes it fully (StrictMode runs effects twice)", () => {
+    vi.useFakeTimers();
+    const { root } = rig(`<svg><path stroke="#000" fill="none"/></svg>`);
+    animateDrawIn(root, "draw")();
+    expect(root.hasAttribute(DRAWING)).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
+    vi.useRealTimers();
+  });
+
+  it("strokes with no length, broken geometry or zero width are not strokes; elements without WAAPI are skipped", () => {
+    const { root, anims } = rig(`<svg><path id="zero" stroke="#000" fill="none"/><path id="bad" stroke="#000"/><path id="throws" stroke="#000" fill="none"/><path id="w0" stroke="#000" stroke-width="0" fill="#000"/><path id="ok" stroke="#000" fill="none"/><circle id="none" fill="none"/><g data-stroke=""></g><path id="noanim" fill="#000"/><path id="nodash" stroke="#000" fill="none"/></svg>`, { zero: 0, bad: "throw", throws: "throw" });
+    (document.getElementById("noanim") as unknown as { animate?: unknown }).animate = undefined;
+    (document.getElementById("nodash") as unknown as { animate?: unknown }).animate = undefined;
     animateDrawIn(root, "draw");
-    expect(anims.map((a) => a.el.id)).toEqual(["ok"]);
-  });
-
-  it("a single stroke starts at once; many strokes stay within the duration bounds", () => {
-    const one = rig(`<svg><path stroke="#000"/></svg>`);
-    animateDrawIn(one.root, "draw");
-    expect(one.anims[0]!.opts).toMatchObject({ delay: 0, duration: DRAW_IN.maxStrokeMs });
-    const many = rig(`<svg>${'<path stroke="#000"/>'.repeat(50)}</svg>`);
-    animateDrawIn(many.root, "draw");
-    expect(many.anims[0]!.opts.duration).toBe(DRAW_IN.minStrokeMs);
+    expect(anims.map((a) => a.el.id)).toEqual(["bad", "w0", "ok"]); // bad and w0 paint a fill: they pop in
+    expect(anims.map((a) => "opacity" in a.keyframes[0]!)).toEqual([true, true, false]);
   });
 
   it("fade mode fades the whole drawing briefly; none does nothing; no WAAPI is tolerated", () => {
-    const f = rig(`<svg><path stroke="#000"/></svg>`);
+    const f = rig(`<svg><path stroke="#000" fill="none"/></svg>`);
     animateDrawIn(f.root, "fade");
     expect(f.anims).toHaveLength(1);
     expect(f.anims[0]!.opts.duration).toBe(DRAW_IN.reducedFadeMs);
-    const n = rig(`<svg><path stroke="#000"/></svg>`);
+    expect(f.root.hasAttribute(DRAWING)).toBe(false);
+    const n = rig(`<svg><path stroke="#000" fill="none"/></svg>`);
     animateDrawIn(n.root, "none")();
     expect(n.anims).toHaveLength(0);
     const bare = rig(`<svg></svg>`);

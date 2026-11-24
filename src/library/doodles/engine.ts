@@ -169,7 +169,7 @@ export function renderDoodleData(d: Doodle, opts: RenderOpts): RenderedDoodle {
         : sketchPath(p[1], sw, o);
       if (s.f) {
         const ink = s.f === "ink";
-        fills += sketchPath(outline(p), DIAGRAM.stroke.normal, { stroke: "none", fill: ink ? "currentColor" : ACCENT[s.f as Accent], fillStyle: ink ? "solid" : "hachure", seed: seed() });
+        fills += sketchPath(outline(p), DIAGRAM.stroke.normal, { stroke: "none", fill: ink ? "currentColor" : ACCENT[s.f as Accent], seed: seed() }); // ink is solid, colour is crayon (design.ts)
       }
     }
     return `<g data-part="${part.id}">${strokes}${fills}${texts}</g>`;

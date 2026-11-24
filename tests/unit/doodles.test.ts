@@ -7,7 +7,20 @@ const VARIANTS = Array.from({ length: MOTION.boilVariants }, (_, i) => i);
 const inside = (b: Box, w: number, h: number) => b.x >= 0 && b.y >= 0 && b.x + b.w <= w + 0.01 && b.y + b.h <= h + 0.01;
 const overlap = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 /** Inner markup of one part's group (groups never nest). */
-const group = (svg: string, attr: string, id: string) => svg.split(`<g ${attr}="${id}">`)[1]?.split("</g>")[0] ?? "";
+/** Inner markup of the first `<g attr="id">`, nested groups included. */
+function group(svg: string, attr: string, id: string): string {
+  const open = `<g ${attr}="${id}">`;
+  const start = svg.indexOf(open);
+  if (start < 0) return "";
+  let depth = 1, i = start + open.length;
+  const re = /<g[\s>]|<\/g>/g;
+  re.lastIndex = i;
+  for (let m = re.exec(svg); m; m = re.exec(svg)) {
+    depth += m[0] === "</g>" ? -1 : 1;
+    if (depth === 0) return svg.slice(i, m.index);
+  }
+  return svg.slice(i);
+}
 // Spectrum, planets and the Earth's layers need more than two crayon colours.
 const MULTICOLOUR = new Set(["prism", "solar-system", "earth-layers"]);
 
@@ -118,7 +131,7 @@ describe("renderDoodle", () => {
 
   it("rings and colours highlighted parts, ignoring unknown ids", () => {
     const r = renderDoodle("eye", { seed: "s", labels: true, highlight: ["lens", "nope"] })!;
-    expect(group(r.svg, "data-highlight", "lens")).toContain(`stroke="${ACCENT.red}"`);
+    expect(group(r.svg, "data-highlight", "lens")).toContain(`"${ACCENT.red}"`) // ink strokes are filled outlines now;
     expect(r.svg).not.toContain('data-highlight="nope"');
     expect(group(r.svg, "data-label", "lens")).toContain(`stroke="${ACCENT.red}"`);
     expect(group(r.svg, "data-label", "iris")).not.toContain(ACCENT.red);

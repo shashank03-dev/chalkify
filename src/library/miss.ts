@@ -2,7 +2,8 @@
 // laid out with dagre, drawn through the house svg primitives.
 import { graphlib, layout } from "@dagrejs/dagre";
 import type { FreeformDiagram, Rect } from "@contracts/types";
-import { arrow, esc, rect, text } from "./svg";
+import { boiled, DIAGRAM } from "./design";
+import { arrow, esc, path, rect, text } from "./svg";
 
 export interface FreeformLayout {
   nodes: (Rect & { id: string; label: string })[];
@@ -38,7 +39,12 @@ export function layoutFreeform(fd: FreeformDiagram, rankdir: "TB" | "LR" = "TB")
   return { nodes, edges, bbox: { w: Math.ceil(gl.width ?? 0), h: Math.ceil(gl.height ?? 0) } };
 }
 
+/** The diagram as a standalone svg whose body holds the line-boil variants (export keeps variant 0). */
 export function renderFreeformSvg(l: FreeformLayout): string {
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${l.bbox.w}" height="${l.bbox.h}" viewBox="0 0 ${l.bbox.w} ${l.bbox.h}" aria-label="${esc(l.nodes.map((n) => n.label).join(", "))}">${boiled(() => freeformBody(l))}</svg>`;
+}
+
+function freeformBody(l: FreeformLayout): string {
   const boxes = l.nodes.map((n) => rect(n.x, n.y, n.w, n.h) + text(n.x + n.w / 2, n.y + n.h / 2 + 7, n.label, 20)).join("");
   const edges = l.edges.map((e) => {
     const p = e.points;
@@ -46,7 +52,7 @@ export function renderFreeformSvg(l: FreeformLayout): string {
     const a = p[p.length - 2], b = p[p.length - 1];
     const poly = p.slice(0, -1).map((q, i) => `${i ? "L" : "M"}${q.x.toFixed(1)} ${q.y.toFixed(1)}`).join(" ");
     const mid = p[Math.floor(p.length / 2)];
-    return `<path d="${poly} L${a.x.toFixed(1)} ${a.y.toFixed(1)}" fill="none" stroke="currentColor" stroke-width="2"/>` + arrow(a.x, a.y, b.x, b.y, 2) + (e.label ? text(mid.x + 8, mid.y, e.label, 16, "start") : "");
+    return path(`${poly} L${a.x.toFixed(1)} ${a.y.toFixed(1)}`, "none", DIAGRAM.stroke.thin) + arrow(a.x, a.y, b.x, b.y, 2) + (e.label ? text(mid.x + 8, mid.y, e.label, 16, "start") : "");
   }).join("");
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${l.bbox.w}" height="${l.bbox.h}" viewBox="0 0 ${l.bbox.w} ${l.bbox.h}" aria-label="${esc(l.nodes.map((n) => n.label).join(", "))}">${edges}${boxes}</svg>`;
+  return edges + boxes;
 }

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { DIAGRAM, FORCE, label, seedFrom, sketchLine, sketchPath, sketchRect, vector } from "@/library/design";
+import { boiled, DIAGRAM, FORCE, GRAIN_ID, grainFilter, label, seedFrom, sketchCircle, sketchEllipse, sketchLine, sketchPath, sketchRect, vector, withoutGrain, withVariant } from "@/library/design";
+import { restyle } from "@/library/svg";
 import { renderComponentSvg } from "@/library/registry";
 import { SEED_COMPONENTS } from "@/library/components";
 import { advancePx, glyphOf, strokeWidthFor } from "@/canvas/handwriting/handwriting";
@@ -17,20 +18,29 @@ describe("diagram design system", () => {
     expect(sketchRect(0, 0, 80, 50, DIAGRAM.stroke.bold, { fill: "#eee" })).toBe(sketchRect(0, 0, 80, 50, DIAGRAM.stroke.bold, { fill: "#eee" }));
   });
 
-  it("actually roughens: a drawn line is a wobbly curve, not the straight input", () => {
-    const s = sketchLine(0, 0, 100, 0);
-    expect(s).toContain("<path");
-    expect(s).toContain("C"); // rough emits cubic-bezier segments
+  it("draws ink: tapered filled outlines in a few pieces (the draw-on steps), not plain strokes", () => {
+    const s = sketchLine(0, 0, 300, 0);
+    expect(s).toMatch(/^<g data-stroke="">(<path d="M[^"]+Z" fill="currentColor"\/>){3}<\/g>$/); // 300 px = 3 pieces
+    expect(sketchLine(0, 0, 40, 0).match(/<path/g)).toHaveLength(1);
+    expect(sketchLine(0, 0, 2000, 0).match(/<path/g)).toHaveLength(DIAGRAM.ink.maxPieces);
+    expect(sketchLine(5, 5, 5, 5)).toBe(""); // nothing to draw
     expect(s).not.toMatch(/NaN/);
+  });
+
+  it("smooth curve segments join into one stroke, sharp corners stay separate strokes", () => {
+    expect(sketchPath("M0 0 Q50 -40 100 0 Q150 40 200 0").match(/data-stroke/g)).toHaveLength(1);
+    expect(sketchPath("M0 0 L100 0 L100 100").match(/data-stroke/g)).toHaveLength(2);
+    expect(sketchRect(0, 0, 100, 60).match(/data-stroke/g)).toHaveLength(4);
   });
 
   it("different geometry wobbles differently", () => {
     expect(sketchLine(0, 0, 100, 0)).not.toBe(sketchLine(10, 0, 110, 0));
   });
 
-  it("a vector has a sketchy shaft and a crisp solid head in its colour", () => {
+  it("a vector has an ink shaft and a crisp solid head in its colour that pops in after it", () => {
     const v = vector(0, 0, 0, 100, DIAGRAM.stroke.vector, { stroke: FORCE.gravity });
-    expect(v).toContain(`fill="${FORCE.gravity}"`); // filled head
+    expect(v).toContain(`fill="${FORCE.gravity}"`); // ink and filled head
+    expect(v).toMatch(/<path data-fade="" d="M[^"]+Z" fill="#E5484D"/);
     expect(v).toContain(`stroke="${FORCE.gravity}"`);
     expect(v).not.toMatch(/NaN/);
   });
@@ -68,10 +78,48 @@ describe("diagram design system", () => {
     }
   });
 
-  it("fills emit a fill path, strokes a stroke path", () => {
-    const filled = sketchPath("M0 0 L50 0 L50 50 Z", DIAGRAM.stroke.bold, { fill: "#ccc" });
-    expect(filled).toContain('fill="#ccc"');
-    expect(filled).toContain('stroke="currentColor"');
+  it("fills: colour is grained crayon, translucent is hatched shading, paper stays a solid knock-out; all under the ink", () => {
+    const crayon = sketchPath("M0 0 L50 0 L50 50 Z", DIAGRAM.stroke.bold, { fill: "#ccc" });
+    expect(crayon).toMatch(new RegExp(`^<g data-fill="" filter="url\\(#${GRAIN_ID}\\)"><path d="[^"]+" fill="none" stroke="#ccc" stroke-width="3" stroke-linecap="round"/>`));
+    expect(crayon.indexOf("data-fill")).toBeLessThan(crayon.indexOf("data-stroke"));
+    const shade = sketchRect(0, 0, 80, 50, 4, { fill: "rgba(127,127,140,0.18)" });
+    expect(shade).toMatch(/^<g data-fill="" opacity="0.7"><path d="[^"]+" fill="none" stroke="rgb\(127,127,140\)"/);
+    expect(sketchRect(0, 0, 80, 50, 4, { fill: "rgba(1,2,3,0.9)" })).toContain("filter="); // opaque enough: crayon
+    const paper = sketchCircle(50, 50, 20, 4, { fill: DIAGRAM.paper });
+    expect(paper).toMatch(/^<g data-fill=""><path d="[^"]+" fill="var\(--color-paper, #FCFBF7\)" stroke="none"\/><\/g>/);
+    expect(sketchEllipse(0, 0, 30, 10, 2, { fill: "none" })).not.toContain("data-fill");
+  });
+
+  it("the grain filter is static and can be stripped for export", () => {
+    expect(grainFilter()).toContain(`id="${GRAIN_ID}"`);
+    expect(grainFilter()).not.toMatch(/<animate/);
+    const crayon = sketchCircle(50, 50, 20, 4, { fill: "#FFB020" });
+    expect(withoutGrain(crayon)).not.toContain("filter=");
+    expect(withoutGrain(crayon).length).toBeLessThan(crayon.length);
+  });
+
+  it("boil variants: same seed and variant give the same SVG, different variants differ, variant 0 is the plain render", () => {
+    const draw = () => sketchRect(10, 10, 120, 80, 4, { fill: "#FFB020" }) + vector(0, 0, 100, 0, 4, { seed: 7 });
+    expect(withVariant(1, draw)).toBe(withVariant(1, draw));
+    expect(withVariant(0, draw)).toBe(draw());
+    expect(new Set([0, 1, 2].map((i) => withVariant(i, draw))).size).toBe(3);
+    const b = boiled(draw);
+    expect(b).toBe(`<g data-boil="3">${[0, 1, 2].map((i) => `<g data-boil-variant="${i}">${withVariant(i, draw)}</g>`).join("")}</g>`);
+    expect(draw()).toBe(draw()); // the scope is restored after boiled()
+    expect(() => withVariant(2, () => { throw new Error("x"); })).toThrow("x");
+    expect(withVariant(0, draw)).toBe(draw()); // and after a throw
+  });
+
+  it("restyles a sticker doodle at 3x: ink strokes with crayon fills, dots kept, deterministic", () => {
+    const raw = '<svg viewBox="0 0 100 100"><path d="M10 10 L90 10 L90 90 Z" fill="#F7B2B4" stroke="#1C1D22" stroke-width="3" stroke-linecap="round"/><path d="M20 80 Q50 60 80 80" fill="none" stroke="#1C1D22"/><path fill="red"/><circle cx="44" cy="37" r="2.5" fill="#1C1D22"/></svg>';
+    const out = restyle(raw);
+    expect(out).toMatch(/^<g transform="scale\(0\.333+\)">/);
+    expect(out).toContain('<circle cx="132" cy="111" r="7.5" fill="#1C1D22"/>');
+    expect(out).toContain('stroke="#F7B2B4"'); // crayon fill in the sticker colour
+    expect(out).toContain('fill="#1C1D22"'); // ink in the sticker ink colour
+    expect(out.match(/data-stroke/g)!.length).toBeGreaterThanOrEqual(3);
+    expect(out).toBe(restyle(raw));
+    expect(restyle("<svg></svg>")).toBe('<g transform="scale(0.3333333333333333)"></g>');
   });
 
   it("every seed component renders through rough with no NaN", () => {
@@ -79,7 +127,7 @@ describe("diagram design system", () => {
       const svg = renderComponentSvg({ component: c.definition.id, version: c.definition.version, params: {} })!;
       expect(svg).toMatch(/^<svg/);
       expect(svg).not.toMatch(/NaN/);
-      expect(svg).toContain("<path"); // rough output
+      expect(svg).toContain("data-stroke"); // ink output
     }
   });
 });

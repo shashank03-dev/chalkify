@@ -23,7 +23,8 @@ export default defineConfig({
       thresholds: {
         "src/board/**": { statements: 100, branches: 100, functions: 100, lines: 100 },
         "src/server/**": { statements: 100, branches: 100, functions: 100, lines: 100 },
-        "src/canvas/animation/drawIn.ts": { statements: 100, branches: 100, functions: 100, lines: 100 },
+        "src/canvas/animation/**": { statements: 100, branches: 100, functions: 100, lines: 100 },
+        "src/canvas/handwriting/**": { statements: 100, branches: 100, functions: 100, lines: 100 },
       },
     },
   },

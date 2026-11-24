@@ -12,7 +12,8 @@ function group(svg: string, attr: string, id: string): string {
   const open = `<g ${attr}="${id}">`;
   const start = svg.indexOf(open);
   if (start < 0) return "";
-  let depth = 1, i = start + open.length;
+  const i = start + open.length;
+  let depth = 1;
   const re = /<g[\s>]|<\/g>/g;
   re.lastIndex = i;
   for (let m = re.exec(svg); m; m = re.exec(svg)) {

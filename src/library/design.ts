@@ -20,7 +20,6 @@ export const DIAGRAM = {
   ink: { width: 1.15, taperStart: 5, taperEnd: 9, piecePx: 140, maxPieces: 4, samplePx: 10 },
   crayon: { fillStyle: "zigzag", hachureGap: 5, fillWeight: 3, hachureAngle: -41 },
   shade: { fillStyle: "hachure", hachureGap: 8, fillWeight: 1.5, hachureAngle: 41 },
-  fontFamily: "var(--font-hand, Kalam), cursive",
   labelSize: 24,
   paper: "var(--color-paper, #FCFBF7)",
 };

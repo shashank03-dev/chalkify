@@ -116,7 +116,6 @@
   --shadow-lg: var(--shadow-lg);
   --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
   --font-display: var(--font-space-grotesk), var(--font-inter), ui-sans-serif, sans-serif;
-  --font-hand: var(--font-teacher, var(--font-kalam)), "Comic Sans MS", cursive;
   --font-mono: var(--font-jetbrains-mono), ui-monospace, monospace;
 }
 

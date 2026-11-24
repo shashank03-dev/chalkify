@@ -139,8 +139,9 @@ describe("animateDrawIn", () => {
     (document.getElementById("noanim") as unknown as { animate?: unknown }).animate = undefined;
     (document.getElementById("nodash") as unknown as { animate?: unknown }).animate = undefined;
     animateDrawIn(root, "draw");
-    expect(anims.map((a) => a.el.id)).toEqual(["bad", "w0", "ok"]); // bad and w0 paint a fill: they pop in
-    expect(anims.map((a) => "opacity" in a.keyframes[0]!)).toEqual([true, true, false]);
+    expect(anims.map((a) => a.el.id)).toEqual(["bad", "w0", "ok", "ok"]); // bad and w0 paint a fill: they pop in
+    // ok draws on with a dash, and stays hidden until its first frame (no lone round-cap dot before it starts)
+    expect(anims.map((a) => "opacity" in a.keyframes[0]!)).toEqual([true, true, false, true]);
   });
 
   it("fade mode fades the whole drawing briefly; none does nothing; no WAAPI is tolerated", () => {

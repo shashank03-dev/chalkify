@@ -122,6 +122,8 @@ export function animateDrawIn(root: Element, mode: DrawInMode): () => void {
       const anim = a.animate([{ strokeDashoffset: u.len }, { strokeDashoffset: 0 }], { duration: frames * ms, delay: start * ms, easing: `steps(${frames}, jump-start)`, fill: "backwards" });
       anim.onfinish = restore;
       running.push(anim);
+      // Hidden until its first frame: a round cap on a not-yet-started dash would show as a lone dot.
+      pop(a, start, 1, 1);
     }
   });
   // Variants other than 0 stay hidden, and the boil waits, until the last frame is on screen.

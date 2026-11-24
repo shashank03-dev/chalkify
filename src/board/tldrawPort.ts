@@ -7,7 +7,9 @@ import { layoutHandwriting } from "@/canvas/handwriting/handwriting";
 import { SHAPE_TYPES, shapeForAction } from "@/canvas/shapes/mapping";
 import { placeFormula, toFormulaShape } from "@/layout/formula";
 import { texHasError } from "@/layout/mathjax";
+import { boilMarkup, MOTION } from "@/canvas/animation/motion";
 import { sketchPath } from "@/library/design";
+import { renderDoodle } from "@/library/doodles";
 import { layoutFreeform } from "@/library/miss";
 import { registry } from "@/library/registry";
 import { CAMERA, easeInOutCubic, type CameraFollow } from "./camera";
@@ -95,6 +97,14 @@ export function buildShape(item: Item, seed: string): Built | null {
       // Same box HandwritingText draws into (it pads by one font size wide, 0.3 tall).
       const w = Math.ceil(l.width + fontPx), h = Math.ceil(l.height + fontPx * 0.3);
       return { type: SHAPE_TYPES.hand, props: { text: item.text, w, h, fontPx, fontUrl: "", ai: true, seed }, w, h };
+    }
+    case "doodle": {
+      // Labelled, with the 3 seeded boil variants; size and part boxes are the same in every variant.
+      const v = Array.from({ length: MOTION.boilVariants }, (_, i) => renderDoodle(item.doodle, { seed, variant: i, labels: true }));
+      const d = v[0];
+      if (!d) return null;
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${d.w}" height="${d.h}" viewBox="0 0 ${d.w} ${d.h}" aria-label="${item.title.replace(/[<>&"]/g, "")}">${boilMarkup(v.map((x) => x!.svg))}</svg>`;
+      return { type: SHAPE_TYPES.freeform, props: { svg, w: d.w, h: d.h, ai: true }, w: d.w, h: d.h, parts: d.parts.map(({ id, label, bbox }) => ({ id, label, bbox })) };
     }
   }
 }

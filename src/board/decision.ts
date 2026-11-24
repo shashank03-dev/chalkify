@@ -1,6 +1,7 @@
 // Parses and validates the model's JSON into a Decision. Anything off-spec becomes "none":
 // a wrong drawing on a live board is worse than no drawing.
 import { z } from "zod";
+import { findDoodle } from "@/library/doodles";
 import { resolveComponent } from "./catalog";
 import { DECISION_MAX_ITEMS, DECISION_MAX_OPS, NONE, type BoardItem, type Decision, type Item, type Op, type Target } from "./types";
 
@@ -59,7 +60,8 @@ const Diagram = z.object({
   edges: z.array(z.object({ from: str(32), to: str(32), label: z.string().trim().max(LIMITS.label).optional() })).max(LIMITS.edges).catch([]).optional(),
 });
 const Note = z.object({ kind: z.literal("note"), style: z.enum(["heading", "text"]).catch("text"), text: str(LIMITS.note) });
-const AnyItem = z.discriminatedUnion("kind", [Component, Formula, Diagram, Note]);
+const Doodle = z.object({ kind: z.literal("doodle"), doodle: str(60), title: str(LIMITS.title).optional() });
+const AnyItem = z.discriminatedUnion("kind", [Component, Formula, Diagram, Note, Doodle]);
 
 function toItem(raw: unknown): Item | null {
   const p = AnyItem.safeParse(raw);
@@ -82,6 +84,11 @@ function toItem(raw: unknown): Item | null {
     }
     case "note":
       return { kind: "note", style: i.style, text: i.text };
+    case "doodle": {
+      // Model ids are sometimes slightly off ("plant cell" for "plant-cell"): match loosely, never invent one.
+      const d = findDoodle(i.doodle);
+      return d ? { kind: "doodle", doodle: d.id, title: i.title ?? d.title } : null;
+    }
   }
 }
 

@@ -4,7 +4,9 @@ export type Item =
   | { kind: "component"; component: string; version: string; params: Record<string, unknown>; title: string }
   | { kind: "formula"; tex: string; variables: { symbol: string; meaning: string }[]; title: string }
   | { kind: "diagram"; title: string; nodes: { id: string; label: string }[]; edges: { from: string; to: string; label?: string }[] }
-  | { kind: "note"; style: "heading" | "text"; text: string };
+  | { kind: "note"; style: "heading" | "text"; text: string }
+  /** A labelled illustration from the doodle library (src/library/doodles). */
+  | { kind: "doodle"; doodle: string; title: string };
 
 export type Action = "none" | "draw" | "undo" | "replace_last" | "command";
 
@@ -89,5 +91,6 @@ export function itemKey(item: Item): string {
     case "component": return `component:${item.component}:${JSON.stringify(item.params)}`;
     case "note": return `note:${normText(item.text)}`;
     case "diagram": return `diagram:${item.nodes.map((n) => normText(n.label)).join("|")}`;
+    case "doodle": return `doodle:${item.doodle}`;
   }
 }

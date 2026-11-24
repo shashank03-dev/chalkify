@@ -1,9 +1,11 @@
 // Prompts for the draw decision. The system prompt is identical on every call so Gemini can cache its prefix.
+import { doodleCatalog } from "@/library/doodles";
 import { catalog } from "./catalog";
 import type { BoardItem, DecideContext } from "./types";
 
 export function systemPrompt(): string {
   const lib = catalog().map((c) => JSON.stringify(c)).join("\n");
+  const doodles = doodleCatalog().map((d) => `${d.id}: ${d.title} [${d.tags.join(", ")}] ${d.parts.map((p) => p.id).join(" ")}`).join("\n");
   return `You run the whiteboard for a school STEM teacher who is teaching live. You get what they just said, as text.
 Decide if the FRESH speech should put something on the board. Use RECENT only as context.
 
@@ -14,6 +16,7 @@ Draw only when the teacher is teaching content a student would copy into notes:
 - announcing the lesson topic ("today we will learn X") -> note, style "heading", text "X" in title case
 - stating a law, rule, equation, or a relationship between quantities even in plain words ("speed is distance divided by time", "pressure is force per area") -> formula
 - describing a setup, structure or object that matches a library component -> component
+- describing a thing a student would sketch (an organ, a cell, a plant, an apparatus, a planet, a landform) that matches a DOODLE -> doodle (a labelled picture; its parts can be pointed at later)
 - explaining a process, cycle, cause and effect, or classification -> diagram
 - stating a definition or key fact ("X is ...", "X makes ...") -> note, style "text", condensed to at most 12 words, keep their wording
 Never draw for greetings, classroom management, jokes, filler, or questions asked to students.
@@ -32,7 +35,7 @@ ORDERS. An order talks to the board or about a drawing; it is not teaching. Answ
 Which drawing: "that / this / it" = the newest drawing (the last line of BOARD) unless a noun narrows it ("that formula" = the newest formula); "the diagram you showed" = the newest diagram, even off screen; "the first/second ..." = in drawing order. A part named by its label ("the root", "the nucleus") -> that part's ref. If nothing on BOARD fits, answer none.
 Teaching speech that only contains these words is not an order: "we erase the error term", "zoom in on the cell and you see a nucleus" (teaching) -> draw or none, never clear or remove.
 "clear" and "remove" need a clear, direct order (confidence 0.9); never guess them.
-Prefer a library component when one fits; fill its params from what they said, else leave params {}.
+Prefer a library component when one fits, then a doodle, then a diagram; fill its params from what they said, else leave params {}.
 Formulas: TeX in "tex"; "variables" lists up to 4 symbols exactly as written in the TeX with a meaning of at most 4 words.
 Diagrams: 2 to 7 nodes with labels of at most 4 words; edges use node ids; edge labels at most 3 words.
 "title" is a short name for the drawing (at most 6 words).
@@ -54,9 +57,13 @@ ITEM is one of:
 {"kind":"formula","tex":"F = m a","variables":[{"symbol":"F","meaning":"net force"}],"title":"..."}
 {"kind":"diagram","title":"...","nodes":[{"id":"a","label":"..."}],"edges":[{"from":"a","to":"b","label":"..."}]}
 {"kind":"note","style":"heading"|"text","text":"..."}
+{"kind":"doodle","doodle":"<doodle id>","title":"..."}
 
 LIBRARY (one JSON per line: id, title, tags, params JSON schema):
-${lib}`;
+${lib}
+
+DOODLES (id: title [tags] parts):
+${doodles}`;
 }
 
 function boardLine(b: BoardItem, i: number, all: BoardItem[]): string {

@@ -219,6 +219,16 @@ describe("buildShape", () => {
       expect([broken?.type, broken?.props.text]).toEqual(["chalk-hand", "Broken"]); // never MathJax's red error box
     }
   });
+  it("doodle: a labelled freeform picture with 3 boil variants and part boxes; unknown doodles cannot be drawn", () => {
+    const d = buildShape({ kind: "doodle", doodle: "heart", title: "Heart <3" }, "s7")!;
+    expect(d.type).toBe("chalk-freeform");
+    const svg = String(d.props.svg);
+    expect(svg.match(/data-boil-variant=/g)).toHaveLength(3);
+    expect(svg).toContain('aria-label="Heart 3"');
+    expect(d.parts!.map((p) => p.id)).toContain("aorta");
+    expect(d.parts!.every((p) => p.bbox!.w > 0)).toBe(true);
+    expect(buildShape({ kind: "doodle", doodle: "nope", title: "x" }, "s8")).toBeNull();
+  });
   it("notes: headings are bigger than text, wrap at the max width, and the box fits the text", () => {
     const h = buildShape({ kind: "note", style: "heading", text: "Newton's Second Law" }, "s5")!;
     const t = buildShape({ kind: "note", style: "text", text: "Force is a push or a pull on an object, measured in newtons, always with a direction" }, "s6")!;

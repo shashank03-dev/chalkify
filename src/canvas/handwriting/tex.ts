@@ -225,7 +225,11 @@ export function handTex(tex: string, symbols: string[], fontPx: number): HandTex
     const shear = Math.tan(((2 + lay() * 3) * Math.PI) / 180);
     return items.flatMap((it) => {
       const jitterPx = HAND.jitter * it.size;
-      if (it.k === "glyph") return writeGlyph(it.ch, it.x, it.y, it.size, shear, glyphLook(lay), pen, jitterPx);
+      if (it.k === "glyph") {
+        // Dots (i, j, full stop) after the rest of their letter.
+        const st = writeGlyph(it.ch, it.x, it.y, it.size, shear, glyphLook(lay), pen, jitterPx), dot = HAND.dot * it.size;
+        return [...st.filter((s) => s.len >= dot), ...st.filter((s) => s.len < dot)];
+      }
       const pts = it.pts.map((v) => v + (pen() - 0.5) * 2 * jitterPx);
       let len = 0;
       for (let i = 2; i < pts.length; i += 2) len += Math.hypot(pts[i] - pts[i - 2], pts[i + 1] - pts[i - 1]);

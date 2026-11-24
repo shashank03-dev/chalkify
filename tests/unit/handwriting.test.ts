@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { fontCredit, parseSvgFont, pathToPolylines, splitRetraces } from "@/canvas/handwriting/svgFont";
+import { fontCredit, MAX_LEFT_BEARING, parseSvgFont, pathToPolylines, splitRetraces } from "@/canvas/handwriting/svgFont";
 import { EMS_TECH } from "@/canvas/handwriting/emsTech";
 import { HAND_GLYPHS } from "@/canvas/handwriting/handGlyphs";
 import {
@@ -61,6 +61,8 @@ describe("SVG font parsing", () => {
     expect(t["β"]).toEqual([100, [[0, 0, 100, 0]]]); // ink past the advance is centred in it
     expect(t["'"][0]).toBe(300); // ink wider than the advance widens it
     expect(t[" "]).toEqual([378, []]);
+    // A narrow glyph set far right in its box loses the extra left bearing, and the same from its advance.
+    expect(parseSvgFont(font('<glyph unicode="i" horiz-adv-x="250" d="M 200 0 L 230 400" />')).i).toEqual([150, [[MAX_LEFT_BEARING, 0, MAX_LEFT_BEARING + 30, -400]]]);
     expect(Object.keys(t)).toHaveLength(5);
     expect(parseSvgFont('<glyph unicode="x" d="M 0 0 L 9 0" />').x[0]).toBe(500);
   });
@@ -283,6 +285,21 @@ describe("handwritten formulas", () => {
     expect(root.markup(1).match(/<path /g)!.length).toBe(1 + EMS_TECH["2"][1].length);
     const sub = handTex("x_1", [], 48)!;
     expect(sub.height).toBeGreaterThan(line.height); // dropped below the baseline
+  });
+
+  it("writes the dot of an i or j after its stem", () => {
+    const lens = (tex: string) => [...handTex(tex, [], 100)!.markup(1).matchAll(/d="([^"]+)"/g)].map(([, d]) => {
+      const n = d.match(/-?[\d.]+/g)!.map(Number);
+      let len = 0;
+      for (let i = 2; i < n.length; i += 2) len += Math.hypot(n[i] - n[i - 2], n[i + 1] - n[i - 1]);
+      return len;
+    });
+    expect(EMS_TECH.i[1][0].length).toBe(4); // the font draws the dot first
+    for (const tex of ["i", "\\text{i}", "x_j"]) {
+      const l = lens(tex);
+      expect(l.at(-1), tex).toBeLessThan(HAND.dot * 100);
+      expect(l[l.length - 2], tex).toBeGreaterThan(HAND.dot * 100);
+    }
   });
 
   it("spaces relations and binary operators, but not a sign", () => {

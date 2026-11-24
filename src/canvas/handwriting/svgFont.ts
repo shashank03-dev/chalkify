@@ -96,7 +96,13 @@ export function splitRetraces(pts: Pt[], tol = 30): Pt[][] {
 
 const r = (v: number) => Math.round(v) + 0; // + 0 turns -0 into 0
 
-/** Parses every <glyph> with a unicode of one character. Glyphs whose ink overhangs the advance are recentred. */
+/** Widest left side bearing kept: the font sets narrow glyphs (i, l, 1) far right in their box, which reads as a gap. */
+export const MAX_LEFT_BEARING = 100;
+
+/**
+ * Parses every <glyph> with a unicode of one character. Glyphs whose ink overhangs the advance are recentred,
+ * and left bearings above MAX_LEFT_BEARING are trimmed (kerning-light spacing).
+ */
 export function parseSvgFont(src: string): GlyphTable {
   const defAdv = Number(attr(/<font\b[^>]*>/.exec(src)?.[0] ?? "", "horiz-adv-x") ?? 500);
   const table: GlyphTable = {};
@@ -111,6 +117,9 @@ export function parseSvgFont(src: string): GlyphTable {
     let shift = 0;
     if (hi > adv && hi - lo > adv) [shift, adv] = [-lo, hi - lo]; // wider than its advance: widen it
     else if (hi > adv) shift = (adv - lo - hi) / 2; // hangs past its advance: centre it
+    const trim = xs.length ? Math.max(0, lo + shift - MAX_LEFT_BEARING) : 0; // a space has no ink to measure
+    shift -= trim;
+    adv -= trim;
     table[ch] = [r(adv), strokes.map((s) => s.flatMap(([x, y]) => [r(x + shift), r(y)]))];
   }
   return table;

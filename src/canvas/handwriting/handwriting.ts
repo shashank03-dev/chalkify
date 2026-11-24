@@ -28,7 +28,7 @@ export function aiInkTint(teacherInk: string): string {
  * Page metrics in em. The ink of n lines fits in (width + 1 em) x (n·lineHeight + 0.3 em), the note box,
  * from ² above to y/g/j below (accented capitals such as À poke ~0.06 em above the first line).
  */
-export const HAND = { lineHeight: 1.3, baseline: 1.08, padLeft: 0.25, space: 0.4, stroke: 0.07, minStrokePx: 1.5, jitter: 0.012, dot: 0.06 } as const;
+export const HAND = { lineHeight: 1.3, baseline: 1.08, padLeft: 0.25, space: 0.4, stroke: 0.07, minStrokePx: 1.8, jitter: 0.012, dot: 0.06 } as const;
 
 /** Typographic look-alikes the model writes that the font spells differently. */
 const ALIAS: Record<string, string> = { "∆": "Δ", "‘": "'", "’": "'", "‐": "-", "‑": "-", "∗": "*", "⋅": "·", "∙": "·" };
@@ -51,8 +51,15 @@ export function prng(seed: string) {
 export interface HandStroke { pts: number[]; len: number }
 
 /** Per-glyph look, drawn from the layout seed so all boil variants agree. */
-export interface GlyphLook { scale: number; tilt: number; dx: number; dy: number }
-export const glyphLook = (r: () => number): GlyphLook => ({ scale: 1 + (r() - 0.5) * 0.06, tilt: (r() - 0.5) * 0.07, dx: (r() - 0.5) * 0.03, dy: (r() - 0.5) * 0.03 });
+export interface GlyphLook { scale: number; wide: number; lean: number; tilt: number; dx: number; dy: number }
+export const glyphLook = (r: () => number): GlyphLook => ({
+  scale: 1 + (r() - 0.5) * 0.06, // size: kept small so ² and descenders stay in the note box
+  wide: 1 + (r() - 0.5) * 0.1, // narrower or wider letter
+  lean: (r() - 0.5) * 0.08, // slant on top of the note's lean
+  tilt: (r() - 0.5) * 0.07,
+  dx: (r() - 0.5) * 0.03,
+  dy: (r() - 0.5) * 0.03,
+});
 
 /**
  * Strokes of one glyph with its left edge at penX and its baseline at baseY (px), sized fontPx.
@@ -68,7 +75,7 @@ export function writeGlyph(ch: string, penX: number, baseY: number, fontPx: numb
     for (let i = 0; i < st.length; i += 2) {
       const gx = st[i] - cx, gy = st[i + 1] - cy;
       const ly = (gx * sin + gy * cos + cy) * s;
-      const x = penX + (gx * cos - gy * sin + cx) * s - ly * shear + look.dx * fontPx + (jitter() - 0.5) * 2 * jitterPx;
+      const x = penX + ((gx * cos - gy * sin) * look.wide + cx) * s - ly * (shear + look.lean) + look.dx * fontPx + (jitter() - 0.5) * 2 * jitterPx;
       const y = baseY + ly + look.dy * fontPx + (jitter() - 0.5) * 2 * jitterPx;
       if (i) len += Math.hypot(x - pts[pts.length - 2], y - pts[pts.length - 1]);
       pts.push(x, y);
@@ -139,7 +146,7 @@ export function handStrokes(text: string, o: HandOptions): HandLayout {
 export const layoutHandwriting = (text: string, o: Omit<HandOptions, "variant">) => handStrokes(text, o);
 
 /** Marker width for a size: heavier for headings, never thinner than a readable hairline. */
-export const strokeWidthFor = (fontPx: number, bold = false) => Math.max(HAND.minStrokePx, fontPx * HAND.stroke * (bold ? 1.2 : 1));
+export const strokeWidthFor = (fontPx: number, bold = false) => Math.max(HAND.minStrokePx, fontPx * HAND.stroke * (bold ? 1.3 : 1));
 
 const f = (v: number) => (Math.round(v * 10) / 10).toString();
 

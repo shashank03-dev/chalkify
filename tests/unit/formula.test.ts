@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { placeFormula, segmentsCross, CARD } from "@/layout/formula";
-import { renderTex, wrapVariables } from "@/layout/mathjax";
+import { placeFormula, renderFormula, segmentsCross, toFormulaShape, CARD, DEFAULT_FORMULA_FONT_PX } from "@/layout/formula";
+import { renderTex, texHasError, wrapVariables } from "@/layout/mathjax";
 import { rectsOverlap } from "@/layout/freeSpace";
 import { safeFrameFor, DEFAULT_PROJECTOR, rectInside } from "@/canvas/safeFrame";
 
@@ -81,6 +81,29 @@ describe("placeFormula", () => {
     const miss = placeFormula({ tex: "E = mc^2", variables: [{ symbol: "q", meaning: "charge" }, { symbol: "E", meaning: "energy" }] }, { bounds: [], lastStroke: null, safeFrame: frame });
     expect(miss.cards.map((c) => c.symbol)).toEqual(["E", "q"]);
     expect(miss.cards[0].rect.w).toBe(CARD.w);
+  });
+
+  it("writes simple TeX by hand and keeps MathJax for the rest", () => {
+    const hand = renderFormula("F = m \\cdot a", ["F", "m", "a"]);
+    expect(hand.hand).toBe(true);
+    expect(hand.svg).toMatch(/^<svg xmlns="http:\/\/www.w3.org\/2000\/svg" width="[\d.]+" height="[\d.]+" viewBox="0 0 [\d.]+ [\d.]+"><g stroke-width/);
+    expect(hand.svg).not.toContain("data-boil"); // the stored svg is the finished drawing
+    expect(hand.varX.F).toBeLessThan(hand.varX.m);
+    expect(hand.varX.m).toBeLessThan(hand.varX.a);
+    expect(renderFormula("F = m a").width).toBeGreaterThan(0); // default symbols and size
+    const mj = renderFormula("\\int_0^1 x\\,dx", ["x"], 48);
+    expect(mj.hand).toBeUndefined();
+    expect(mj.svg).toContain("data-mml-node");
+    // Broken TeX is outside the subset, so it still reaches MathJax and still reads as an error.
+    for (const tex of ["\\frac{", "\\undefinedmacro x", "x^^2"]) expect(texHasError(renderFormula(tex).svg), tex).toBe(true);
+  });
+
+  it("stores tex and fontPx only for handwritten formulas, so the shape can re-draw its boil variants", () => {
+    const a = JSON.parse(toFormulaShape(placeFormula(FMA, { bounds: [], lastStroke: null, safeFrame: frame })).payload);
+    expect(a.formula).toMatchObject({ tex: FMA.tex, fontPx: DEFAULT_FORMULA_FONT_PX });
+    const b = JSON.parse(toFormulaShape(placeFormula({ tex: "\\int x\\,dx", variables: [] }, { bounds: [], lastStroke: null, safeFrame: frame })).payload);
+    expect(b.formula.tex).toBeUndefined();
+    expect(b.formula.fontPx).toBeUndefined();
   });
 
   it("uses an explicit sticker when given, null when unknown", () => {

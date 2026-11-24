@@ -1,10 +1,12 @@
-// Formula placement (spec 4.7): free space near the last stroke, inside the safe frame, MathJax SVG,
-// one meaning card per variable ordered by the variable's x so arrows never cross.
+// Formula placement (spec 4.7): free space near the last stroke, inside the safe frame, the formula
+// handwritten (MathJax SVG for TeX outside the handwritten subset), one meaning card per variable ordered
+// by the variable's x so arrows never cross.
 // Doesn't fit -> shrink to the minimum readable size -> else fresh space + morph focus + link arrow back.
 import type { Rect, SafeFrame, Subject, StickerEntry } from "@contracts/types";
 import { minScaleFor } from "../canvas/safeFrame";
 import { getSticker, searchStickers } from "../library/stickers";
 import { DEFAULT_GAP, findFreeSpace, largestFit, type Point } from "./freeSpace";
+import { handTex } from "../canvas/handwriting/tex";
 import { renderTex, type RenderedTex } from "./mathjax";
 
 export interface FormulaVariable { symbol: string; meaning: string; sticker?: string | null }
@@ -14,7 +16,7 @@ export interface FormulaPlacement {
   mode: "placed" | "shrunk" | "fresh";
   scale: number;
   group: Rect;
-  formula: Rect & { svg: string };
+  formula: Rect & { svg: string; tex?: string; fontPx?: number };
   cards: MeaningCard[]; // left to right, same order as the variables appear in the formula
   arrows: { symbol: string; from: Point; to: Point }[];
   linkArrow: { from: Point; to: Point } | null; // fresh space only: back to where the teacher was
@@ -25,11 +27,22 @@ export interface FormulaPlacement {
 export const CARD = { w: 300, h: 130, gap: 20, arrowSpace: 70, fontPx: 32 } as const;
 export const DEFAULT_FORMULA_FONT_PX = 48;
 
+/** A rendered formula; `hand` when it is handwritten (the shape re-draws it from tex + fontPx). */
+export type RenderedFormula = RenderedTex & { hand?: boolean };
+
+/** Handwritten when the TeX is in the simple subset the board writes, else MathJax. */
+export function renderFormula(tex: string, symbols: string[] = [], fontPx = DEFAULT_FORMULA_FONT_PX): RenderedFormula {
+  const h = handTex(tex, symbols, fontPx);
+  if (!h) return renderTex(tex, symbols, fontPx);
+  const w = h.width.toFixed(1), ht = h.height.toFixed(1);
+  return { svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${ht}" viewBox="0 0 ${w} ${ht}">${h.markup(1)}</svg>`, width: h.width, height: h.height, varX: h.varX, hand: true };
+}
+
 export interface PlaceFormulaArgs {
   bounds: Rect[];
   lastStroke: Point | null;
   safeFrame: SafeFrame;
-  render?: (tex: string, symbols: string[], fontPx: number) => RenderedTex;
+  render?: (tex: string, symbols: string[], fontPx: number) => RenderedFormula;
   gap?: number;
 }
 
@@ -65,7 +78,7 @@ export function placeFormula(req: FormulaRequest, args: PlaceFormulaArgs): Formu
   const fontPx = req.fontPx ?? DEFAULT_FORMULA_FONT_PX;
   const gap = args.gap ?? DEFAULT_GAP;
   const frame = args.safeFrame;
-  const rendered = (args.render ?? renderTex)(req.tex, req.variables.map((v) => v.symbol), fontPx);
+  const rendered = (args.render ?? renderFormula)(req.tex, req.variables.map((v) => v.symbol), fontPx);
   const L = layoutAtOrigin(rendered, req.variables);
   const size = { w: L.w, h: L.h };
   const near = args.lastStroke ?? { x: frame.x + frame.w / 2, y: frame.y + frame.h / 2 };
@@ -94,7 +107,7 @@ export function placeFormula(req: FormulaRequest, args: PlaceFormulaArgs): Formu
   }
 
   const ox = spot.x, oy = spot.y;
-  const formula = { ...place(L.formula, ox, oy, scale), svg: rendered.svg };
+  const formula = { ...place(L.formula, ox, oy, scale), svg: rendered.svg, ...(rendered.hand ? { tex: req.tex, fontPx } : {}) };
   const cards: MeaningCard[] = L.cards.map((c) => ({ symbol: c.v.symbol, meaning: c.v.meaning, sticker: resolveSticker(c.v, req.subject), rect: place(c.rect, ox, oy, scale), fontPx: Math.max(CARD.fontPx * scale, Math.min(frame.minFontPx, CARD.fontPx)) }));
   const arrows = L.cards.map((c, k) => ({
     symbol: c.v.symbol,

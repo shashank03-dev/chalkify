@@ -137,7 +137,11 @@ export class BoardSession {
     const t = text.trim();
     if (!t) return;
     // A short order to the board runs here, without the model. Already run from the interim? Then just drop it.
-    const cmd = matchCommand(t);
+    // A final can be the tail of an unfinished sentence ("... and then we" + "go back"): only camera orders,
+    // which are harmless, may run then; anything that changes the board waits for a clean start.
+    const midSentence = this.pending.length > 0 && !this.ready;
+    const found = matchCommand(t);
+    const cmd = found && (!midSentence || INTERIM_SAFE.has(found)) ? found : null;
     const fired = this.firedCmd;
     this.interimCmd = this.firedCmd = null;
     if (cmd) {

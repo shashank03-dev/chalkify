@@ -190,7 +190,8 @@ function HandBody({ shape }: { shape: HandShape }) {
 
 function FreeformBody({ shape }: { shape: FreeformShape }) {
   const drawRef = useDrawIn<HTMLDivElement>(shape.meta?.appear_at);
-  return <div ref={drawRef} style={{ width: shape.props.w, height: shape.props.h, color: inkVar(shape.props.ai) }} dangerouslySetInnerHTML={{ __html: shape.props.svg }} />;
+  // The stored svg has its own size; stretch it to the shape so a resize ("make it bigger") scales the picture.
+  return <div ref={drawRef} className="[&>svg]:size-full" style={{ width: shape.props.w, height: shape.props.h, color: inkVar(shape.props.ai) }} dangerouslySetInnerHTML={{ __html: shape.props.svg }} />;
 }
 
 export class FreeformShapeUtil extends BoxUtil<FreeformShape> {

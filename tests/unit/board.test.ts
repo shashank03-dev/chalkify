@@ -268,6 +268,7 @@ describe("TldrawBoardPort", () => {
       screenToPage: (p: { x: number; y: number }) => ({ x: p.x / 2, y: p.y / 2 }),
       run: vi.fn((fn: () => void) => fn()),
       resizeShape: vi.fn(),
+      updateShape: vi.fn(),
     };
   }
   const heading: Item = { kind: "note", style: "heading", text: "Forces" };
@@ -443,11 +444,13 @@ describe("TldrawBoardPort", () => {
     expect(rings()[0]).toMatchObject({ type: "chalk-freeform", isLocked: true, meta: { origin: "highlight", appear_at: 7 } });
     expect(String(rings()[0]!.props.svg)).toContain(HIGHLIGHT.color);
     expect(ed.run).toHaveBeenCalledWith(expect.any(Function), { history: "ignore" });
+    port.highlight({ id: d, part: "root" }); // replacing a locked ring must be allowed to delete it
     expect(show).not.toHaveBeenCalled(); // already in view
     expect(port.items().map((i) => i.id)).toEqual([d]); // the ring is not a lesson drawing
     port.highlight({ id: d, part: "kid" });
     expect(rings()).toHaveLength(1);
-    expect(cleared).toEqual([1]);
+    expect(ed.run).toHaveBeenCalledWith(expect.any(Function), { history: "ignore", ignoreShapeLock: true });
+    expect(cleared).toEqual([1, 2]);
     ed.viewport = { x: 1e6, y: 1e6, w: 10, h: 10 };
     port.highlight({ id: d });
     expect(show).toHaveBeenCalledTimes(1); // off screen: brought into view
@@ -480,10 +483,18 @@ describe("TldrawBoardPort", () => {
   it("scale resizes about the centre", () => {
     const ed = fakeEditor();
     const port = new TldrawBoardPort(ed as never, null);
-    const d = port.create(heading)!;
+    const d = port.create({ kind: "diagram", title: "T", nodes: [{ id: "a", label: "A" }, { id: "b", label: "B" }], edges: [] })!;
+    const hand = port.create(heading)!;
     const s = ed.shapes.find((x) => x.id === d)!;
     expect(port.scale({ id: d }, 1.5)).toBe(true);
     expect(ed.resizeShape).toHaveBeenCalledWith(d, { x: 1.5, y: 1.5 }, { scaleOrigin: { x: s.x + Number(s.props.w) / 2, y: s.y + Number(s.props.h) / 2 } });
     expect(port.scale({ id: "nope" }, 2)).toBe(false);
+    // Handwriting: bigger letters, not just a wider box; stays centred.
+    const h = ed.shapes.find((x) => x.id === hand)!;
+    const p = h.props as Record<string, number>, x0 = h.x, y0 = h.y;
+    ed.resizeShape.mockClear();
+    expect(port.scale({ id: hand }, 2)).toBe(true);
+    expect(ed.resizeShape).not.toHaveBeenCalled();
+    expect(ed.updateShape).toHaveBeenCalledWith({ id: hand, type: "chalk-hand", x: x0 - p.w! / 2, y: y0 - p.h! / 2, props: { fontPx: p.fontPx! * 2, w: p.w! * 2, h: p.h! * 2 } });
   });
 });

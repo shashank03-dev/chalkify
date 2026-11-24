@@ -127,12 +127,14 @@ export interface PortDeps {
   partScreenRect?: (shapeId: string, part: string) => Rect | null;
 }
 
-/** Looks a part up in the rendered shape: `[data-part]` groups inside the shape's DOM node. */
+/** Looks a part up in the rendered shape: the visible `[data-part]` group (hidden boil variants measure 0×0). */
 export function domPartRect(shapeId: string, part: string): Rect | null {
   const root = document.querySelector(`[data-shape-id="${CSS.escape(shapeId)}"]`);
-  const el = root?.querySelector(`[data-part="${CSS.escape(part)}"]`);
-  const r = el?.getBoundingClientRect();
-  return r && r.width > 0 && r.height > 0 ? { x: r.left, y: r.top, w: r.width, h: r.height } : null;
+  for (const el of root?.querySelectorAll(`[data-part="${CSS.escape(part)}"]`) ?? []) {
+    const r = el.getBoundingClientRect();
+    if (r.width > 0 && r.height > 0) return { x: r.left, y: r.top, w: r.width, h: r.height };
+  }
+  return null;
 }
 
 export class TldrawBoardPort implements BoardPort {
@@ -277,7 +279,8 @@ export class TldrawBoardPort implements BoardPort {
   private unring() {
     if (!this.ring) return;
     (this.d.clearTimeout ?? clearTimeout)(this.ring.timer as ReturnType<typeof setTimeout>);
-    if (this.editor.getShape(this.ring.id)) this.editor.run(() => this.editor.deleteShape(this.ring!.id), { history: "ignore" });
+    // The ring is locked (so the teacher can't grab it), and tldraw skips locked shapes unless told otherwise.
+    if (this.editor.getShape(this.ring.id)) this.editor.run(() => this.editor.deleteShape(this.ring!.id), { history: "ignore", ignoreShapeLock: true });
     this.ring = null;
   }
 
@@ -299,6 +302,13 @@ export class TldrawBoardPort implements BoardPort {
     const shape = this.editor.getShape(t.id as TLShapeId);
     const b = shape && this.rect(shape);
     if (!shape || !b) return false;
+    if (shape.type === SHAPE_TYPES.hand) {
+      // A box resize only re-wraps handwriting; "bigger" means bigger letters, so scale the pen size too.
+      const p = shape.props as unknown as { fontPx: number; w: number; h: number };
+      const w = p.w * factor, h = p.h * factor;
+      this.editor.updateShape({ id: shape.id, type: shape.type, x: b.x + (b.w - w) / 2, y: b.y + (b.h - h) / 2, props: { fontPx: p.fontPx * factor, w, h } } as TLShapePartial);
+      return true;
+    }
     this.editor.resizeShape(shape.id, { x: factor, y: factor }, { scaleOrigin: { x: b.x + b.w / 2, y: b.y + b.h / 2 } });
     return true;
   }

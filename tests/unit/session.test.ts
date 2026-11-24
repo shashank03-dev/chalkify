@@ -487,6 +487,20 @@ describe("BoardSession: orders to the board", () => {
     expect(r.board.ops).toEqual(["zoom_in", "zoom_in"]);
   });
 
+  it("an order-like final that ends an unfinished sentence is speech, not an order (camera orders excepted)", async () => {
+    const r = rig([ok(draw(0.9, note("A")))]);
+    r.s.onFinal("a.", true);
+    await settle();
+    r.s.onFinal("and if it doesn't work we just", false);
+    r.s.onFinal("erase the board.", true);
+    await settle();
+    expect(r.board.list).toHaveLength(1);
+    expect(r.calls.at(-1)!.fresh).toBe("and if it doesn't work we just erase the board.");
+    r.s.onFinal("so let me", false);
+    r.s.onFinal("zoom in.", true);
+    expect(r.board.ops).toEqual(["zoom_in"]);
+  });
+
   it("destructive orders never run from interims", () => {
     const r = rig();
     r.s.onSpeech("erase the board");

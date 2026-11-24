@@ -146,6 +146,38 @@ test.describe("with a working mic", () => {
     await say("Now point out the root in that diagram.");
     await expect.poll(rings).toBe(1);
     expect(await aiShapes(page)).toEqual(["chalk-freeform"]); // the ring is not a lesson drawing
+    await say("And the root again.");
+    await page.waitForTimeout(300);
+    expect(await rings()).toBe(1); // a new ring replaces the old one (it is locked, so this needs the lock bypass)
+    await expect.poll(rings, { timeout: 9000 }).toBe(0); // and it goes away by itself
+  });
+
+  test("pointing at a part of a library component rings that part, not the whole drawing", async ({ page }) => {
+    await fakeDeepgram(page);
+    const tree = { action: "draw", confidence: 0.95, items: [{ kind: "component", component: "cmp_binary_tree", version: "1.0.0", params: {}, title: "BST" }] };
+    await page.route("**/api/asr/token", (r) => r.fulfill({ json: { token: "t", expiresIn: 30 } }));
+    await page.route("**/api/board/decide", (r) => {
+      const ctx = r.request().postDataJSON() as { board: { id: string; parts?: { id: string }[] }[] };
+      const b = ctx.board[0];
+      const decision = b ? { action: "command", confidence: 0.95, items: [], ops: [{ op: "highlight", target: { id: b.id, part: b.parts!.find((p) => p.id === "root")!.id } }] } : tree;
+      return r.fulfill({ json: { decision, ms: 5 } });
+    });
+    await startListening(page);
+    const say = (t: string) => page.evaluate((x) => (window as unknown as { __dg: { say(t: string): void } }).__dg.say(x), t);
+    await say("Here is a binary search tree.");
+    await expect.poll(() => aiShapes(page)).toEqual(["chalk-component"]);
+    await page.waitForTimeout(3000); // drawn on and boiling: variants swap while we measure
+    for (let i = 0; i < 3; i++) {
+      await say(`Point out that node ${i}.`);
+      const sizes = await page.waitForFunction(() => {
+        const ed = (window as unknown as { __chalkEditor: { getCurrentPageShapes(): { type: string; meta: Record<string, unknown>; props: { w: number; h: number } }[] } }).__chalkEditor;
+        const all = ed.getCurrentPageShapes();
+        const ring = all.find((s) => s.meta.origin === "highlight"), tree = all.find((s) => s.meta.origin === "ai");
+        return ring && tree ? [ring.props.w, tree.props.w] : null;
+      }).then((h) => h.jsonValue() as Promise<number[]>);
+      expect(sizes[0]).toBeLessThan(sizes[1]! / 2);
+      await page.waitForTimeout(150);
+    }
   });
 
   test("drawings animate in once, the camera frames them, and a reload keeps the board without replaying", async ({ page }) => {

@@ -50,7 +50,7 @@ if "taught" is not "nothing", the action is draw (or undo / replace_last when th
 {"taught":"order: ...","action":"command","confidence":0.9,"ops":[{"op":"highlight","target":"s2.root"}]}
 {"taught":"nothing","action":"undo","confidence":0.9}
 {"taught":"nothing","action":"none","confidence":0.9}
-"target" only for replace_last. "ops" holds at most 3 orders, run in order; a draw may also carry ops (e.g. draw and then highlight).
+"target" only for replace_last. "ops" holds at most 3 orders, run in order, before any items are drawn (so ops can only name drawings already on BOARD).
 "items" has one ITEM per distinct thing taught in FRESH, in the order it was said, at most 3 (a law stated and then a setup described = 2 items).
 ITEM is one of:
 {"kind":"component","component":"<id>","params":{},"title":"..."}

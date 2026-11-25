@@ -4,8 +4,10 @@ import { MODELS, POOL, Pool, lanesFromEnv, pacificDay, type Lane } from "@/serve
 import type { DecideContext } from "@/board/types";
 
 const CTX: DecideContext = { recent: "Speed is distance over time.", fresh: "Speed is distance over time.", board: [] };
-const DRAW = { action: "draw", confidence: 0.9, items: [{ kind: "formula", tex: "v = d / t", title: "Speed" }] };
-const answer = (obj: unknown) => new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(obj) }] } }] }), { status: 200 });
+/** The model's tool calls: analyze, then write a formula. */
+const DRAW = [{ name: "analyze", args: { heard: "speed is distance over time", plan: "write the formula", sure: 0.9 } }, { name: "write", args: { style: "formula", text: "v = d / t", title: "Speed" } }];
+const PLAN = { heard: "speed is distance over time", plan: "write the formula", sure: 0.9, steps: [{ do: "draw", item: { kind: "formula", tex: "v = d / t", variables: [], title: "Speed" } }] };
+const answer = (calls: { name: string; args: unknown }[]) => new Response(JSON.stringify({ candidates: [{ content: { role: "model", parts: calls.map((functionCall) => ({ functionCall })) } }] }), { status: 200 });
 const keyOf = (init?: RequestInit) => (init?.headers as Record<string, string>)["x-goog-api-key"];
 const modelOf = (url: string) => url.split("/models/")[1]!.split(":")[0]!;
 const hang = (_u: string, init?: RequestInit) => new Promise<Response>((_, rej) => init!.signal!.addEventListener("abort", () => rej(new Error("aborted"))));
@@ -164,7 +166,7 @@ describe("decideWithPool", () => {
       return answer(DRAW);
     });
     const r = await decideWithPool(CTX, two(), { fetchFn: ff(f), now: () => t });
-    expect(r).toEqual({ ok: true, decision: { action: "draw", confidence: 0.9, items: [{ kind: "formula", tex: "v = d / t", variables: [], title: "Speed" }] }, ms: 1200, via: "k1/gemini-3.5-flash-lite" });
+    expect(r).toEqual({ ok: true, plan: PLAN, ms: 1200, via: "k1/gemini-3.5-flash-lite", raw: JSON.stringify(DRAW) });
   });
 
   it("a 503 hedges at once to another model, and the busy lane is cooled for the next decision", async () => {
@@ -194,9 +196,9 @@ describe("decideWithPool", () => {
     expect(p.pick(p.lanes.filter((l) => l.id !== first))!.id).toBe(first); // the cancelled lane was not blamed (not cooling)
   });
 
-  it("broken or empty JSON counts against the lane and the next lane answers", async () => {
+  it("an answer with no tool call, or cut off, counts against the lane and the next lane answers", async () => {
     const seq = [
-      new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: '{"action":' }] } }] })),
+      new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: "I would draw a formula." }] } }] })),
       new Response(JSON.stringify({ candidates: [{ content: { parts: [{}] } }] })),
       new Response(JSON.stringify({ candidates: [] })),
       answer(DRAW),

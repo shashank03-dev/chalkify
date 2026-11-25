@@ -1,0 +1,188 @@
+import { describe, expect, it } from "vitest";
+import { grounded, isDestructive, NOTHING, parsePlan, PLAN, type ToolCall } from "@/board/plan";
+import type { BoardItem } from "@/board/types";
+
+const BOARD: BoardItem[] = [
+  { id: "shape:a", kind: "diagram", title: "App flow", parts: [{ id: "u", label: "user" }, { id: "s", label: "server" }] },
+  { id: "shape:b", kind: "shape", title: "circle" },
+];
+const call = (name: string, args: unknown): ToolCall => ({ name, args });
+const steps = (calls: ToolCall[], said?: { text: string; unfinished?: boolean }) => parsePlan(calls, BOARD, said).steps;
+
+describe("parsePlan: analyze and nothing", () => {
+  it("analyze sets what was heard, the plan and a clamped sureness; nothing adds no step", () => {
+    expect(parsePlan([call("analyze", { heard: "h", plan: "p", sure: 3 }), call("nothing", { why: "filler" })], BOARD)).toEqual({ heard: "h", plan: "p", sure: 1, steps: [] });
+    expect(parsePlan([call("analyze", { heard: 1, plan: null, sure: "x" })], BOARD)).toEqual({ heard: "", plan: "", sure: 0, steps: [] });
+    expect(parsePlan([call("analyze", { sure: -2 })], BOARD).sure).toBe(0);
+    expect(parsePlan([call("analyze", null)], BOARD).sure).toBe(0.8); // unreadable analyze: the default stands
+    expect(parsePlan([], BOARD)).toEqual({ heard: "", plan: "", sure: 0.8, steps: [] });
+    expect(NOTHING.steps).toEqual([]);
+  });
+
+  it("ignores unknown tools and caps the steps", () => {
+    expect(steps([call("explode", {})])).toEqual([]);
+    const many = Array.from({ length: PLAN.maxSteps + 3 }, () => call("camera", { op: "zoom_in" }));
+    expect(steps(many)).toHaveLength(PLAN.maxSteps);
+  });
+});
+
+describe("parsePlan: drawing", () => {
+  it("shapes, with a label only when given, a meaning colour (ink means none) and a placement", () => {
+    expect(steps([call("draw_shape", { shape: "circle", ref: "c1" }), call("draw_shape", { shape: "square", label: " in ", color: "ink", at: { relation: "inside", of: "c1" } })])).toEqual([
+      { do: "draw", ref: "c1", item: { kind: "shape", shape: "circle", title: "circle" } },
+      { do: "draw", item: { kind: "shape", shape: "square", title: "in", label: "in" }, at: { relation: "inside", of: { ref: "c1" } } },
+    ]);
+    expect(steps([call("draw_shape", { shape: "star", color: "red", label: "" })])).toEqual([{ do: "draw", item: { kind: "shape", shape: "star", title: "star", color: "red" } }]);
+    expect(steps([call("draw_shape", { shape: "blob" })])).toEqual([]);
+  });
+
+  it("refs: a name that looks like a board ref or is taken is dropped, the drawing is kept", () => {
+    expect(steps([call("draw_shape", { shape: "circle", ref: "s1" }), call("draw_shape", { shape: "circle", ref: "n1" }), call("draw_shape", { shape: "circle", ref: "n1" }), call("draw_shape", { shape: "circle", ref: "bad ref!" })]).map((s) => ("ref" in s ? s.ref : undefined))).toEqual([undefined, "n1", undefined, undefined]);
+  });
+
+  it("a placement next to nothing drops the step; board refs and parts resolve", () => {
+    expect(steps([call("draw_shape", { shape: "circle", at: { relation: "inside", of: "s9" } })])).toEqual([]);
+    expect(steps([call("draw_shape", { shape: "circle", at: { relation: "around", of: "s1.s" } })])[0]).toMatchObject({ at: { relation: "around", of: { id: "shape:a", part: "s" } } });
+    expect(steps([call("draw_shape", { shape: "circle", at: { relation: "around", of: "s1.nope" } })])[0]).toMatchObject({ at: { of: { id: "shape:a" } } }); // unknown part: the whole drawing
+    expect(steps([call("draw_shape", { shape: "circle", at: { relation: "sideways", of: "s1" } })])[0]).not.toHaveProperty("at"); // unreadable placement: ignored
+    expect(steps([call("draw_shape", { shape: "circle", ref: "c" }), call("draw_shape", { shape: "dot", at: { relation: "inside", of: "c.part" } }), call("animate", { target: "c.rim", motion: "pulse" })])[1]).toEqual({ do: "animate", target: { ref: "c", part: "rim" }, motion: "pulse" });
+  });
+
+  it("pictures: a doodle when one exists, else that one icon, else nothing", () => {
+    expect(steps([call("draw_picture", { picture: "Plant Cell" })])).toEqual([{ do: "draw", item: { kind: "doodle", doodle: "plant-cell", title: "Plant cell" } }]);
+    expect(steps([call("draw_picture", { picture: "heart", title: "The heart" })])[0]).toMatchObject({ item: { kind: "doodle", doodle: "heart", title: "The heart" } });
+    expect(steps([call("draw_picture", { picture: "book", label: "notes" })])).toEqual([{ do: "draw", item: { kind: "diagram", title: "notes", nodes: [{ id: "a", label: "notes", icon: "book" }], edges: [] } }]);
+    expect(steps([call("draw_picture", { picture: "book" })])[0]).toMatchObject({ item: { title: "book", nodes: [{ label: "book" }] } });
+    expect(steps([call("draw_picture", { picture: "spaceship" })])).toEqual([]);
+  });
+
+  it("diagrams: duplicate ids dropped, arrows only between real different nodes, wrong icons dropped", () => {
+    const [d] = steps([call("draw_diagram", { title: "Flow", color: "blue", nodes: [{ id: "a", label: "app", icon: "computer" }, { id: "a", label: "again" }, { id: "b", label: "server", icon: "Unicorn", color: "red" }], edges: [{ from: "a", to: "b", label: "sends" }, { from: "a", to: "a" }, { from: "a", to: "z" }, { from: "b", to: "a", label: "" }] })]);
+    expect(d).toEqual({ do: "draw", item: { kind: "diagram", title: "Flow", color: "blue", nodes: [{ id: "a", label: "app", icon: "computer" }, { id: "b", label: "server", color: "red" }], edges: [{ from: "a", to: "b", label: "sends" }, { from: "b", to: "a" }] } });
+    expect(steps([call("draw_diagram", { title: "x", nodes: [] })])).toEqual([]);
+    expect(steps([call("draw_diagram", { title: "x", nodes: [{ id: "a", label: "a" }], edges: "bad" })])[0]).toMatchObject({ item: { edges: [] } });
+  });
+
+  it("half a sentence: diagram nodes nobody said are dropped (and a diagram of only those is nothing)", () => {
+    const said = { text: "and then the server", unfinished: true };
+    expect(steps([call("draw_diagram", { title: "x", nodes: [{ id: "s", label: "Server" }, { id: "d", label: "Database" }] })], said)[0]).toMatchObject({ item: { nodes: [{ id: "s", label: "Server" }] } });
+    expect(steps([call("draw_diagram", { title: "x", nodes: [{ id: "d", label: "Database" }] })], said)).toEqual([]);
+    expect(steps([call("draw_diagram", { title: "x", nodes: [{ id: "d", label: "Database" }] })], { text: "and then the server" })).toHaveLength(1); // a finished sentence may name things in its own words
+  });
+
+  it("write: headings, short notes and formulas with only their own symbols", () => {
+    expect(steps([call("write", { style: "heading", text: "Forces", color: "green" })])).toEqual([{ do: "draw", item: { kind: "note", style: "heading", text: "Forces", color: "green" } }]);
+    expect(steps([call("write", { style: "note", text: "x".repeat(200) })])[0]).toMatchObject({ item: { kind: "note", style: "text", text: "x".repeat(140) } });
+    expect(steps([call("write", { style: "formula", text: "F = m a", title: "Newton", color: "red", variables: [{ symbol: "F", meaning: "force" }, { symbol: "q", meaning: "charge" }] })])).toEqual([{ do: "draw", item: { kind: "formula", tex: "F = m a", variables: [{ symbol: "F", meaning: "force" }], title: "Newton", color: "red" } }]);
+    expect(steps([call("write", { style: "formula", text: "v = d/t", variables: "bad" })])[0]).toMatchObject({ item: { kind: "formula", variables: [], title: "v = d/t" } });
+    expect(steps([call("write", { style: "poem", text: "x" })])).toEqual([]);
+  });
+
+  it("components: params from JSON, defaults when the JSON is broken or the params are wrong, nothing when unknown", () => {
+    expect(steps([call("draw_component", { component: "cmp_binary_tree", params_json: '{"values":[1,2,3]}', title: "Tree" })])[0]).toMatchObject({ item: { kind: "component", component: "cmp_binary_tree", params: { values: [1, 2, 3] }, title: "Tree" } });
+    expect(steps([call("draw_component", { component: "cmp_binary_tree", params_json: "{oops" })])[0]).toMatchObject({ item: { component: "cmp_binary_tree", title: "cmp_binary_tree" } });
+    expect(steps([call("draw_component", { component: "cmp_binary_tree", params_json: '{"values":"no"}' })])[0]).toMatchObject({ item: { params: { values: [8, 4, 12, 2, 6, 10, 14] } } });
+    expect(steps([call("draw_component", { component: "cmp_binary_tree" })])).toHaveLength(1);
+    expect(steps([call("draw_component", { component: "cmp_nope" })])).toEqual([]);
+  });
+});
+
+describe("parsePlan: editing the board", () => {
+  it("add_to keeps only said nodes, strips board refs from arrow ends, drops arrows to dropped nodes", () => {
+    const said = { text: "and the server checks the user in the database" };
+    expect(steps([call("add_to", { target: "s1", nodes: [{ id: "d", label: "Database" }, { id: "x", label: "Cache" }], edges: [{ from: "s1.s", to: "d" }, { from: "s", to: "x" }, { from: "d", to: "d" }] })], said)).toEqual([
+      { do: "add_to", target: { id: "shape:a" }, nodes: [{ id: "d", label: "Database" }], edges: [{ from: "s", to: "d" }] },
+    ]);
+    expect(steps([call("add_to", { target: "s1", edges: [{ from: "u", to: "s", label: "asks" }] })], said)).toEqual([{ do: "add_to", target: { id: "shape:a" }, nodes: [], edges: [{ from: "u", to: "s", label: "asks" }] }]);
+    expect(steps([call("add_to", { target: "s1", nodes: [{ id: "x", label: "Cache" }] })], said)).toEqual([]); // nothing said is left
+    expect(steps([call("add_to", { target: "s9", nodes: [{ id: "d", label: "database" }] })], said)).toEqual([]);
+    expect(steps([call("add_to", { target: "s1", nodes: "bad", edges: "bad" })], said)).toEqual([]);
+    expect(steps([call("add_to", { nodes: [] })])).toEqual([]);
+    expect(steps([call("add_to", { target: "s1", nodes: [{ id: "d", label: "Database" }] })])).toHaveLength(1); // no transcript given: not checked
+  });
+
+  it("connect needs two different, real ends", () => {
+    expect(steps([call("connect", { from: "s1", to: "s2", label: "uses" })])).toEqual([{ do: "connect", from: { id: "shape:a" }, to: { id: "shape:b" }, label: "uses" }]);
+    expect(steps([call("connect", { from: "s1", to: "s2" })])).toEqual([{ do: "connect", from: { id: "shape:a" }, to: { id: "shape:b" } }]);
+    expect(steps([call("connect", { from: "s1", to: "s1" })])).toEqual([]);
+    expect(steps([call("connect", { from: "s1", to: "s7" })])).toEqual([]);
+    expect(steps([call("connect", { from: "s1" })])).toEqual([]);
+  });
+
+  it("change: move, size, colour, words; something must change and the target and placement must exist", () => {
+    expect(steps([call("change", { target: "s2", move: { relation: "inside", of: "s1" }, size: "bigger", color: "teal", label: "Sun" })])).toEqual([
+      { do: "change", target: { id: "shape:b" }, at: { relation: "inside", of: { id: "shape:a" } }, size: "bigger", color: "teal", label: "Sun" },
+    ]);
+    expect(steps([call("change", { target: "s1.u", label: "customer" })])).toEqual([{ do: "change", target: { id: "shape:a", part: "u" }, label: "customer" }]);
+    expect(steps([call("change", { target: "s2", size: "huge" })])).toEqual([]);
+    expect(steps([call("change", { target: "s2" })])).toEqual([]);
+    expect(steps([call("change", { target: "s2", move: { relation: "inside", of: "s5" } })])).toEqual([]);
+    expect(steps([call("change", { target: "s9", size: "smaller" })])).toEqual([]);
+    expect(steps([call("change", {})])).toEqual([]);
+  });
+
+  it("animate, camera and erase", () => {
+    expect(steps([call("animate", { target: "s1", motion: "flow" }), call("animate", { target: "s1", motion: "dance" }), call("animate", { target: "s8", motion: "spin" })])).toEqual([{ do: "animate", target: { id: "shape:a" }, motion: "flow" }]);
+    expect(steps([call("camera", { op: "zoom_to", target: "s1.u" }), call("camera", { op: "zoom_to" }), call("camera", { op: "zoom_fit", target: "s1" }), call("camera", { op: "fly" })])).toEqual([
+      { do: "camera", op: "zoom_to", target: { id: "shape:a", part: "u" } }, { do: "camera", op: "zoom_fit" },
+    ]);
+    expect(steps([call("erase", { what: "it", target: "s2" }), call("erase", { what: "it" }), call("erase", { what: "all" }), call("erase", { what: "last" }), call("erase", { what: "some" })])).toEqual([
+      { do: "erase", what: "it", target: { id: "shape:b" } }, { do: "erase", what: "all" }, { do: "erase", what: "last" },
+    ]);
+  });
+
+  it("only erasing one drawing or the whole board counts as destructive", () => {
+    expect([{ do: "erase", what: "it" }, { do: "erase", what: "all" }, { do: "erase", what: "last" }, { do: "camera", op: "zoom_in" }].map((s) => isDestructive(s as never))).toEqual([true, true, false, false]);
+  });
+});
+
+describe("grounded", () => {
+  it("a label counts as said when one of its words (3+ letters) shares its first 4 letters with a said word", () => {
+    expect(grounded("Database", "checks the user in the database")).toBe(true);
+    expect(grounded("Checks", "the server checked it")).toBe(true);
+    expect(grounded("Servers", "our server")).toBe(true);
+    expect(grounded("Database", "and then the server")).toBe(false);
+    expect(grounded("the and", "the and the")).toBe(false); // only filler words: never "said"
+    expect(grounded("", "anything")).toBe(false);
+  });
+});
+
+describe("parsePlan: malformed calls", () => {
+  it("a picture or component call without its id is dropped; a change with no move keeps only what it asks", () => {
+    expect(steps([call("draw_picture", { label: "x" }), call("draw_component", { title: "x" })])).toEqual([]);
+    expect(steps([call("change", { target: "s2", color: "red" })])).toEqual([{ do: "change", target: { id: "shape:b" }, color: "red" }]);
+  });
+});
+
+describe("parsePlan: add_to arrow ends", () => {
+  const said = { text: "and the server sends the answer back to the phone" };
+  const edgesOf = (args: unknown) => {
+    const s = steps([call("add_to", args)], said)[0];
+    return s?.do === "add_to" ? s.edges : null;
+  };
+  it("garbled ids the model really sent are read as the node they start with (measured 2026-11-25)", () => {
+    for (const from of ["s/s", 's",label:', "sেই", "s1.s", "S", "server", " Server "]) {
+      expect(edgesOf({ target: "s1", nodes: [{ id: "ph", label: "phone" }], edges: [{ from, to: "ph" }] })).toEqual([{ from: "s", to: "ph" }]);
+    }
+  });
+  it("labels and ids of new nodes resolve too; ends nobody knows are left for the board to drop", () => {
+    expect(edgesOf({ target: "s1", nodes: [{ id: "ph", label: "phone" }], edges: [{ from: "server", to: "Phone" }] })).toEqual([{ from: "s", to: "ph" }]);
+    expect(edgesOf({ target: "s1", edges: [{ from: "s", to: "queue" }] })).toEqual([{ from: "s", to: "queue" }]);
+    expect(edgesOf({ target: "s1", edges: [{ from: "s", to: "/s" }] })).toEqual([{ from: "s", to: "/s" }]);
+    // A drawing with no parts (a circle): only the new nodes are known.
+    expect(steps([call("add_to", { target: "s2", nodes: [{ id: "ph", label: "phone" }], edges: [{ from: "ph!", to: "x" }] })], said)[0]).toMatchObject({ edges: [{ from: "ph", to: "x" }] });
+  });
+  it("a diagram drawn earlier in the same plan: its own nodes are the known ends", () => {
+    const p = parsePlan([
+      call("draw_diagram", { ref: "f", title: "Flow", nodes: [{ id: "app", label: "app" }] }),
+      call("add_to", { target: "f", nodes: [{ id: "srv", label: "server" }], edges: [{ from: "app!", to: "server" }] }),
+    ], BOARD, { text: "the app talks to the server" }).steps;
+    expect(p[1]).toMatchObject({ do: "add_to", edges: [{ from: "app", to: "srv" }] });
+    // A ref that is not a diagram has no known nodes.
+    const q = parsePlan([
+      call("draw_shape", { ref: "c", shape: "circle" }),
+      call("add_to", { target: "c", nodes: [{ id: "srv", label: "server" }], edges: [{ from: "x", to: "srv" }] }),
+    ], BOARD, { text: "the server" }).steps;
+    expect(q[1]).toMatchObject({ do: "add_to", edges: [{ from: "x", to: "srv" }] });
+  });
+});

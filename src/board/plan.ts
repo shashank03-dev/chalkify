@@ -1,0 +1,274 @@
+// The board AI answers with tool calls (Gemini function calling): first `analyze` (what was said, the plan, how
+// sure it is), then the steps. parsePlan turns those calls into a typed, checked Plan. Anything off-spec is
+// dropped step by step: an unknown picture, a target that is not on the board, a broken formula card. A wrong
+// action on a live board is worse than no action, so a step is only kept when every part of it checks out.
+import { z } from "zod";
+import { TONE_NAMES } from "@/library/design";
+import { doodleCatalog } from "@/library/doodles";
+import { ICON_IDS } from "@/library/icons";
+import { SHAPE_KINDS } from "@/library/shapes";
+import { resolveComponent } from "./catalog";
+import { LIMITS, resolveRef } from "./decision";
+import type { BoardItem, Item, Target } from "./types";
+import type { Tone } from "@/library/design";
+
+export const RELATIONS = ["inside", "around", "left_of", "right_of", "above", "below"] as const;
+export type Relation = (typeof RELATIONS)[number];
+/** point = ring it; flow = a dot travels its arrows; the rest move the drawing itself, in stop motion. */
+export const MOTIONS = ["point", "flow", "pulse", "shake", "spin", "grow"] as const;
+export type Motion = (typeof MOTIONS)[number];
+export const CAMERA_OPS = ["zoom_to", "zoom_in", "zoom_out", "zoom_fit", "back"] as const;
+export type CameraOp = (typeof CAMERA_OPS)[number];
+export const ERASE = ["it", "all", "last"] as const;
+export const SIZES = ["bigger", "smaller"] as const;
+
+/** Steps kept per answer, nodes per add_to, nodes per diagram. */
+export const PLAN = { maxSteps: 8, maxAddNodes: 6, maxNodes: 8 } as const;
+
+/** A drawing already on the board ({ id, part? }) or one made earlier in the same plan ({ ref, part? }). */
+export type PlanTarget = Target | { ref: string; part?: string };
+export interface Placement { relation: Relation; of: PlanTarget }
+export interface DiagramNode { id: string; label: string; icon?: string; color?: Tone }
+export interface DiagramEdge { from: string; to: string; label?: string }
+
+export type Step =
+  | { do: "draw"; ref?: string; item: Item; at?: Placement }
+  | { do: "add_to"; target: PlanTarget; nodes: DiagramNode[]; edges: DiagramEdge[] }
+  | { do: "connect"; from: PlanTarget; to: PlanTarget; label?: string }
+  | { do: "change"; target: PlanTarget; at?: Placement; size?: (typeof SIZES)[number]; color?: Tone; label?: string }
+  | { do: "animate"; target: PlanTarget; motion: Motion }
+  | { do: "camera"; op: CameraOp; target?: PlanTarget }
+  | { do: "erase"; what: (typeof ERASE)[number]; target?: PlanTarget };
+
+export interface Plan {
+  /** What the AI heard and what it decided, in its words (for the log; the board shows what actually ran). */
+  heard: string;
+  plan: string;
+  /** 0..1. Not trusted on its own: every step is still checked. */
+  sure: number;
+  steps: Step[];
+}
+
+export interface ToolCall { name: string; args: unknown }
+
+export const NOTHING: Plan = { heard: "", plan: "", sure: 0, steps: [] };
+
+const str = (max: number) => z.string().trim().min(1).max(max);
+const opt = (max: number) => z.string().trim().max(max).optional().catch(undefined).transform((s) => s || undefined);
+const color = z.enum(TONE_NAMES).optional().catch(undefined).transform((c) => (c === "ink" ? undefined : c));
+const ref = z.string().trim().regex(/^[a-z][a-z0-9_]{0,15}$/i).optional().catch(undefined);
+const at = z.object({ relation: z.enum(RELATIONS), of: z.string() }).optional().catch(undefined);
+const node = z.object({ id: str(32), label: str(LIMITS.label), icon: z.string().optional().catch(undefined), color });
+const edge = z.object({ from: str(32), to: str(32), label: opt(LIMITS.label) });
+
+const DOODLES = new Map(doodleCatalog().map((d) => [d.id, d]));
+const slug = (s: string) => s.trim().toLowerCase().replace(/[\s_]+/g, "-");
+/** An icon id kept only when it is a real icon: a wrong picture is worse than words. */
+const iconOf = (s: string | undefined) => (s && ICON_IDS.has(slug(s)) ? slug(s) : undefined);
+const cleanNode = (n: z.infer<typeof node>): DiagramNode => ({ id: n.id, label: n.label, ...(iconOf(n.icon) ? { icon: iconOf(n.icon) } : {}), ...(n.color ? { color: n.color } : {}) });
+const cleanEdge = (e: z.infer<typeof edge>): DiagramEdge => (e.label ? { from: e.from, to: e.to, label: e.label } : { from: e.from, to: e.to });
+
+const Analyze = z.object({ heard: z.string().catch(""), plan: z.string().catch(""), sure: z.number().catch(0) });
+const DrawShape = z.object({ ref, shape: z.enum(SHAPE_KINDS), label: opt(LIMITS.label), color, at });
+const DrawPicture = z.object({ ref, picture: z.string(), label: opt(LIMITS.label), title: opt(LIMITS.title), at });
+const DrawDiagram = z.object({ ref, title: str(LIMITS.title), nodes: z.array(node).min(1).max(PLAN.maxNodes), edges: z.array(edge).max(LIMITS.edges).catch([]).optional(), color, at });
+const Write = z.object({
+  ref, style: z.enum(["heading", "note", "formula"]), text: str(LIMITS.tex), title: opt(LIMITS.title), color, at,
+  variables: z.array(z.object({ symbol: str(LIMITS.symbol), meaning: str(LIMITS.meaning) })).max(LIMITS.variables).catch([]).optional(),
+});
+const DrawComponent = z.object({ ref, component: z.string(), params_json: z.string().optional().catch(undefined), title: opt(LIMITS.title), at });
+const AddTo = z.object({ target: z.string(), nodes: z.array(node).max(PLAN.maxAddNodes).catch([]).optional(), edges: z.array(edge).max(LIMITS.edges).catch([]).optional() });
+const Connect = z.object({ from: z.string(), to: z.string(), label: opt(LIMITS.label) });
+const Change = z.object({ target: z.string(), move: at, size: z.enum(SIZES).optional().catch(undefined), color, label: opt(LIMITS.note) });
+const Animate = z.object({ target: z.string(), motion: z.enum(MOTIONS) });
+const Camera = z.object({ op: z.enum(CAMERA_OPS), target: z.string().optional().catch(undefined) });
+const Erase = z.object({ what: z.enum(ERASE), target: z.string().optional().catch(undefined) });
+
+const STOP = new Set(["the", "and", "for", "with", "from", "into", "that", "this", "then", "our", "their", "its", "back", "out", "off", "over"]);
+const words = (s: string) => s.toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter((w) => w.length >= 3 && !STOP.has(w));
+/**
+ * Was this label actually said? True when one of its words (3+ letters) matches a word in `said` on its first
+ * 4 letters ("checks" ~ "check", "servers" ~ "server"). Used where invention is most likely: growing a diagram,
+ * and anything drawn from half a sentence (seen live: "and then the server" grew a "Database" node).
+ */
+export function grounded(label: string, said: string): boolean {
+  const heard = new Set(words(said).map((w) => w.slice(0, 4)));
+  return words(label).some((w) => heard.has(w.slice(0, 4)));
+}
+
+/** Diagram from nodes and edges: duplicate node ids dropped (first wins), edges only between real, different nodes. */
+function diagramItem(title: string, rawNodes: z.infer<typeof node>[], rawEdges: z.infer<typeof edge>[], c: Tone | undefined): Item {
+  const seen = new Set<string>();
+  const nodes = rawNodes.filter((n) => !seen.has(n.id) && seen.add(n.id)).map(cleanNode);
+  const edges = rawEdges.filter((e) => seen.has(e.from) && seen.has(e.to) && e.from !== e.to).map(cleanEdge);
+  return { kind: "diagram", title, nodes, edges, ...(c ? { color: c } : {}) };
+}
+
+/** A doodle (labelled illustration) when one exists, else that one icon picture, else nothing. */
+function pictureItem(picture: string, label: string | undefined, title: string | undefined): Item | null {
+  const id = slug(picture);
+  const d = DOODLES.get(id);
+  if (d) return { kind: "doodle", doodle: d.id, title: title ?? d.title };
+  if (!ICON_IDS.has(id)) return null;
+  const name = label ?? id.replace(/-/g, " ");
+  return { kind: "diagram", title: title ?? name, nodes: [{ id: "a", label: name, icon: id }], edges: [] };
+}
+
+function writeItem(w: z.infer<typeof Write>): Item {
+  if (w.style === "formula") {
+    const variables = (w.variables ?? []).filter((v) => w.text.includes(v.symbol)); // cards only for symbols in it
+    return { kind: "formula", tex: w.text, variables, title: w.title ?? w.text, ...(w.color ? { color: w.color } : {}) };
+  }
+  return { kind: "note", style: w.style === "heading" ? "heading" : "text", text: w.text.slice(0, LIMITS.note), ...(w.color ? { color: w.color } : {}) };
+}
+
+function componentItem(c: z.infer<typeof DrawComponent>): Item | null {
+  let params: unknown = {};
+  try {
+    params = c.params_json ? JSON.parse(c.params_json) : {};
+  } catch {
+    params = {}; // bad params: the component's defaults, never no drawing
+  }
+  const r = resolveComponent(c.component, params) ?? resolveComponent(c.component, {});
+  return r ? { kind: "component", ...r, title: c.title ?? c.component } : null;
+}
+
+/**
+ * Calls -> Plan. `board` is the list the prompt showed (s1 = board[0]), so "s3" and "s3.root" resolve to real
+ * drawings. New drawings may name themselves (`ref`) so later steps in the same answer can use them
+ * ("a square inside the circle": draw circle ref c1, then draw square at inside c1).
+ */
+export function parsePlan(calls: ToolCall[], board: BoardItem[], said?: { text: string; unfinished?: boolean }): Plan {
+  const plan: Plan = { heard: "", plan: "", sure: 0.8, steps: [] };
+  /** Nodes kept only when said: always for add_to, for every diagram when FRESH is half a sentence. */
+  const keepSaid = <T extends { label: string }>(nodes: T[], strict: boolean) => (said && strict ? nodes.filter((n) => grounded(n.label, said.text)) : nodes);
+  const half = !!said?.unfinished;
+  const refs = new Set<string>();
+  const target = (s: string | undefined): PlanTarget | null => {
+    if (!s) return null;
+    const onBoard = resolveRef(s, board);
+    if (onBoard) return onBoard;
+    const m = /^([a-z][a-z0-9_]{0,15})(?:\.(.+))?$/i.exec(s.trim());
+    if (!m || !refs.has(m[1]!)) return null;
+    return m[2] ? { ref: m[1]!, part: m[2] } : { ref: m[1]! };
+  };
+  const place = (a: { relation: Relation; of: string } | undefined): Placement | undefined | null => {
+    if (!a) return undefined;
+    const of = target(a.of);
+    return of ? { relation: a.relation, of } : null; // a placement next to nothing: drop the step
+  };
+  const draw = (item: Item | null, r: string | undefined, a: { relation: Relation; of: string } | undefined): Step | null => {
+    const where = place(a);
+    if (!item || where === null) return null;
+    // A new name must not look like a board ref (s3) or reuse one: it would shadow a real drawing.
+    const name = r && !/^s\d+$/i.test(r) && !refs.has(r) ? r : undefined;
+    if (name) refs.add(name);
+    return { do: "draw", item, ...(name ? { ref: name } : {}), ...(where ? { at: where } : {}) };
+  };
+
+  for (const call of calls) {
+    if (plan.steps.length >= PLAN.maxSteps) break;
+    const a = call.args;
+    let step: Step | null = null;
+    switch (call.name) {
+      case "analyze": {
+        const p = Analyze.safeParse(a);
+        if (p.success) Object.assign(plan, { heard: p.data.heard, plan: p.data.plan, sure: Math.min(1, Math.max(0, p.data.sure)) });
+        continue;
+      }
+      case "nothing": continue;
+      case "draw_shape": {
+        const p = DrawShape.safeParse(a);
+        if (p.success) step = draw({ kind: "shape", shape: p.data.shape, title: p.data.label ?? p.data.shape, ...(p.data.label ? { label: p.data.label } : {}), ...(p.data.color ? { color: p.data.color } : {}) }, p.data.ref, p.data.at);
+        break;
+      }
+      case "draw_picture": {
+        const p = DrawPicture.safeParse(a);
+        if (p.success) step = draw(pictureItem(p.data.picture, p.data.label, p.data.title), p.data.ref, p.data.at);
+        break;
+      }
+      case "draw_diagram": {
+        const p = DrawDiagram.safeParse(a);
+        const nodes = p.success ? keepSaid(p.data.nodes, half) : [];
+        if (p.success && nodes.length) step = draw(diagramItem(p.data.title, nodes, p.data.edges ?? [], p.data.color), p.data.ref, p.data.at);
+        break;
+      }
+      case "write": {
+        const p = Write.safeParse(a);
+        if (p.success) step = draw(writeItem(p.data), p.data.ref, p.data.at);
+        break;
+      }
+      case "draw_component": {
+        const p = DrawComponent.safeParse(a);
+        if (p.success) step = draw(componentItem(p.data), p.data.ref, p.data.at);
+        break;
+      }
+      case "add_to": {
+        const p = AddTo.safeParse(a);
+        const t = p.success ? target(p.data.target) : null;
+        if (!p.success || !t) break;
+        const nodes = keepSaid(p.data.nodes ?? [], true).map(cleanNode);
+        // The diagram's nodes as the model saw them (on the board, or drawn earlier in this plan), and the new ones.
+        const drawn = "ref" in t ? plan.steps.find((x) => x.do === "draw" && x.ref === t.ref) : undefined;
+        const have = "id" in t ? board.find((b) => b.id === t.id)?.parts ?? [] : drawn?.do === "draw" && drawn.item.kind === "diagram" ? drawn.item.nodes : [];
+        const known = new Map([...have, ...nodes].flatMap((n) => [[n.id.toLowerCase(), n.id], [n.label.toLowerCase(), n.id]] as [string, string][]));
+        // An arrow end as the model wrote it, made into a node id. Measured: "s1.server" (the board ref), the label,
+        // and garbled ids ("s/s", "s\",label:", "s" plus stray letters). Exact id or label first, else the id it starts
+        // with. Still unknown: kept as written, and the board drops that arrow.
+        const end = (raw: string) => {
+          const id = raw.replace(/^s\d+\./i, "").trim(), low = id.toLowerCase();
+          const lead = /^[a-z0-9_]+/i.exec(id)?.[0]?.toLowerCase();
+          return known.get(low) ?? (lead ? known.get(lead) : undefined) ?? id;
+        };
+        const dropped = new Set((p.data.nodes ?? []).map((n) => n.id).filter((id) => !nodes.some((n) => n.id === id)));
+        const edges = (p.data.edges ?? []).map((e) => cleanEdge({ ...e, from: end(e.from), to: end(e.to) })).filter((e) => !dropped.has(e.from) && !dropped.has(e.to) && e.from !== e.to);
+        if (nodes.length || edges.length) step = { do: "add_to", target: t, nodes, edges };
+        break;
+      }
+      case "connect": {
+        const p = Connect.safeParse(a);
+        const from = p.success ? target(p.data.from) : null, to = p.success ? target(p.data.to) : null;
+        if (p.success && from && to && JSON.stringify(from) !== JSON.stringify(to)) step = { do: "connect", from, to, ...(p.data.label ? { label: p.data.label } : {}) };
+        break;
+      }
+      case "change": {
+        const p = Change.safeParse(a);
+        const t = p.success ? target(p.data.target) : null;
+        const where = p.success ? place(p.data.move) : null;
+        if (p.success && t && where !== null && (where || p.data.size || p.data.color || p.data.label)) {
+          step = { do: "change", target: t, ...(where ? { at: where } : {}), ...(p.data.size ? { size: p.data.size } : {}), ...(p.data.color ? { color: p.data.color } : {}), ...(p.data.label ? { label: p.data.label } : {}) };
+        }
+        break;
+      }
+      case "animate": {
+        const p = Animate.safeParse(a);
+        const t = p.success ? target(p.data.target) : null;
+        if (p.success && t) step = { do: "animate", target: t, motion: p.data.motion };
+        break;
+      }
+      case "camera": {
+        const p = Camera.safeParse(a);
+        if (!p.success) break;
+        if (p.data.op === "zoom_to") {
+          const t = target(p.data.target);
+          if (t) step = { do: "camera", op: "zoom_to", target: t };
+        } else step = { do: "camera", op: p.data.op };
+        break;
+      }
+      case "erase": {
+        const p = Erase.safeParse(a);
+        if (!p.success) break;
+        if (p.data.what === "it") {
+          const t = target(p.data.target);
+          if (t) step = { do: "erase", what: "it", target: t };
+        } else step = { do: "erase", what: p.data.what };
+        break;
+      }
+    }
+    if (step) plan.steps.push(step);
+  }
+  return plan;
+}
+
+/** Steps that can lose work: only on a confident, direct order. */
+export const isDestructive = (s: Step) => s.do === "erase" && s.what !== "last";

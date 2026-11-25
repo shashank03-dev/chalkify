@@ -8,7 +8,7 @@ import { registry } from "../../library/registry";
 import { getSticker } from "../../library/stickers";
 import { restyle } from "../../library/svg";
 import { BOIL_FAR, BOIL_MIN_ZOOM, boilCss, staticMarkup } from "../animation/boil";
-import { useDrawIn } from "../animation/drawIn";
+import { animatePartsIn, drawInMode, useDrawIn } from "../animation/drawIn";
 import { aiInkTint, handMarkup, writeMs } from "../handwriting/handwriting";
 import { texToText } from "../handwriting/tex";
 import { exportInk, formulaExportSvg, formulaMarkup, freeformExportSvg, handExportSvg, type FormulaPayloadLike } from "../../export/shapeSvg";
@@ -192,8 +192,19 @@ function HandBody({ shape }: { shape: HandShape }) {
 
 function FreeformBody({ shape }: { shape: FreeformShape }) {
   const drawRef = useDrawIn<HTMLDivElement>(shape.meta?.appear_at);
+  useGrowIn(drawRef, shape.meta?.grow, shape.props.svg);
   // The stored svg has its own size; stretch it to the shape so a resize ("make it bigger") scales the picture.
   return <div ref={drawRef} className="[&>svg]:size-full" style={{ width: shape.props.w, height: shape.props.h, color: inkOf(shape) }} dangerouslySetInnerHTML={{ __html: shape.props.svg }} />;
+}
+
+/** A diagram that grew (add_to) or got new words: draw in just those parts, once, right after it changed. */
+function useGrowIn(ref: { current: HTMLDivElement | null }, grow: unknown, svg: string) {
+  useEffect(() => {
+    const g = grow as { at?: unknown; parts?: unknown } | undefined;
+    if (!ref.current || !g || !Array.isArray(g.parts)) return;
+    const mode = drawInMode(g.at, Date.now(), window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false);
+    return animatePartsIn(ref.current, g.parts.filter((p): p is string => typeof p === "string"), mode);
+  }, [ref, grow, svg]);
 }
 
 export class FreeformShapeUtil extends BoxUtil<FreeformShape> {

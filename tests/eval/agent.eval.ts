@@ -1,0 +1,128 @@
+// Tool-calling decision eval: real Gemini with the board tools (tools.ts), labelled sentences (teaching, orders,
+// shapes and composition, growing a diagram, motion, half sentences, no invention).
+// Run: npm run eval:agent   (RUNS=2 to repeat, ONLY=<regex> for a subset; report in test-results/eval-agent.txt)
+import { it } from "vitest";
+import fs from "node:fs";
+import { parsePlan, type Plan, type PlanTarget, type Step } from "@/board/plan";
+import type { BoardItem, Item } from "@/board/types";
+import { askAgent } from "@/server/agent";
+
+type Row = [string, string] | [string, string, [string, string][]];
+interface Case { say: string; board?: Row[]; want: string; recent?: string; unfinished?: boolean; check?: (p: Plan) => string | null }
+
+const TREE: Row = ["diagram", "Binary tree", [["root", "Root"], ["left", "Left child"], ["right", "Right child"]]];
+const FMA: Row = ["formula", "F = ma", [["v1", "F: net force"], ["v2", "m: mass"]]];
+const LESSON: Row[] = [["note", "Forces"], TREE, FMA];
+const FLOW: Row[] = [["diagram", "App request flow", [["u", "user"], ["p", "phone"], ["s", "server"]]]];
+const noLabel = (p: Plan) => (p.steps.some((s) => s.do === "draw" && s.item.kind === "shape" && s.item.label) ? "shape got a label nobody said" : null);
+
+const CASES: Case[] = [
+  // Teaching
+  { say: "Good morning everyone, please settle down.", want: "nothing" },
+  { say: "Today we will learn Newton's second law.", want: "heading" },
+  { say: "The net force on an object equals its mass times its acceleration, F equals m a.", board: [["note", "Newton's Second Law"]], want: "formula(@below)?" },
+  { say: "Now picture a block resting on an inclined plane at thirty degrees, with gravity pulling it down.", board: [["note", "Newton's Second Law"]], want: "component(@below)?" },
+  { say: "Okay, does anyone have a question?", board: [["note", "Newton's Second Law"]], want: "nothing" },
+  { say: "Speed is distance divided by time.", want: "formula" },
+  { say: "A binary tree has a root, and every node has at most two children.", want: "component|picture|diagram" },
+  { say: "A plant cell has a cell wall, a membrane, a nucleus and chloroplasts.", want: "doodle|component" },
+  { say: "The heart has four chambers: two atria and two ventricles.", want: "doodle" },
+  { say: "The sun heats the sea, the water rises and forms clouds, and then it falls back down as rain.", want: "doodle|picture|component" },
+  { say: "Alright, open your notebooks to page forty.", want: "nothing" },
+  { say: "So, um, yeah, okay.", want: "nothing" },
+  { say: "By the way, did any of you watch the cricket match last night?", board: LESSON, want: "nothing" },
+  // Orders
+  { say: "Okay class, let me clean the whole board off before we move on to waves.", board: LESSON, want: "erase:all" },
+  { say: "Can you point out the root node in the tree diagram?", board: LESSON, want: "animate:point:s2\\.root" },
+  { say: "Zoom in on the formula please.", board: LESSON, want: "camera:zoom_to:s3(\\.v\\d)?" },
+  { say: "Remove the tree diagram from the board.", board: LESSON, want: "erase:it:s2" },
+  { say: "Make the tree a bit bigger so the back row can see it.", board: LESSON, want: "change:bigger:s2" },
+  { say: "Scratch that, remove the last drawing.", board: [["formula", "Speed"]], want: "erase:last" },
+  { say: "Now we erase the error term from both sides of the equation.", board: LESSON, want: "nothing|formula|note" },
+  { say: "Focus on the tree diagram.", board: LESSON, want: "camera:zoom_to:s2(\\.\\w+)?" },
+  // Shapes and one picture, not two
+  { say: "Draw a circle.", want: "shape", check: noLabel },
+  { say: "Draw a square inside a circle.", want: "shape\\+shape@inside", check: noLabel },
+  { say: "Now put a star inside it.", board: [["shape", "circle"]], want: "shape@inside|change:move", check: noLabel },
+  { say: "Draw a triangle with the word roof under it.", want: "shape", check: (p) => (p.steps.some((s) => s.do === "draw" && s.item.kind === "shape" && /roof/i.test(s.item.label ?? "")) ? null : "label roof missing") },
+  { say: "Draw a book.", want: "picture|doodle" },
+  { say: "Make the circle red.", board: [["shape", "circle"]], want: "change:color:s1" },
+  // Product demo: no invention, build up one flow
+  { say: "Today I want to show you how our app works.", want: "heading" },
+  { say: "The user opens the app on their phone and the phone sends the request to our server.", want: "picture|diagram" },
+  { say: "And then the server checks the user in the database.", board: FLOW, want: "add_to:s1" },
+  { say: "And the server sends the answer back to the phone.", board: FLOW, want: "add_to:s1(\\+animate:flow:s1)?|animate:flow:s1|connect" },
+  { say: "and then the server", board: FLOW, unfinished: true, want: "nothing" },
+  { say: "So the request travels from the phone to the server and back again.", board: FLOW, want: "animate:flow:s1" },
+  // Motion and connections
+  { say: "And the earth keeps spinning on its axis, once every day.", board: [["doodle", "Earth"]], want: "animate:spin:s1" },
+  { say: "Draw an arrow from the sun to the flower.", board: [["doodle", "Sun"], ["doodle", "Flower"]], want: "connect" },
+  { say: "Put that on the board.", recent: "Ohm's law says voltage equals current times resistance. Put that on the board.", want: "formula" },
+];
+
+const kindOf = (i: Item) => (i.kind === "diagram" && i.nodes.filter((n) => n.icon).length * 2 >= i.nodes.length ? "picture" : i.kind === "note" && i.style === "heading" ? "heading" : i.kind);
+const refOf = (t: PlanTarget | undefined, board: BoardItem[]) => (!t ? "" : "ref" in t ? t.ref : `s${board.findIndex((b) => b.id === t.id) + 1}${t.part ? "." + t.part : ""}`);
+
+/** An add_to arrow the board would drop: one end is neither a node of that diagram nor a node the step adds. */
+function badEdge(p: Plan, board: BoardItem[]): string | null {
+  for (const s of p.steps) {
+    if (s.do !== "add_to" || !("id" in s.target)) continue;
+    const id = s.target.id;
+    const ids = new Set([...(board.find((b) => b.id === id)?.parts ?? []), ...s.nodes].map((n) => n.id));
+    const e = s.edges.find((x) => !ids.has(x.from) || !ids.has(x.to));
+    if (e) return `arrow to an unknown node: ${e.from} -> ${e.to}`;
+  }
+  return null;
+}
+
+function summary(p: Plan, board: BoardItem[]): string {
+  if (!p.steps.length) return "nothing";
+  return p.steps.map((s: Step) => {
+    switch (s.do) {
+      case "draw": return `${kindOf(s.item)}${s.at ? `@${s.at.relation}` : ""}`;
+      case "add_to": return `add_to:${refOf(s.target, board)}`;
+      case "connect": return "connect";
+      case "change": return `change:${s.at ? "move" : s.size ?? (s.color ? "color" : "label")}:${refOf(s.target, board)}`;
+      case "animate": return `animate:${s.motion}:${refOf(s.target, board)}`;
+      case "camera": return `camera:${s.op}${s.target ? `:${refOf(s.target, board)}` : ""}`;
+      case "erase": return `erase:${s.what}${s.target ? `:${refOf(s.target, board)}` : ""}`;
+    }
+  }).join("+");
+}
+
+it("agent decision quality", async () => {
+  const env = Object.fromEntries(fs.readFileSync(".env.local", "utf8").split("\n").filter((l) => l.includes("=") && !l.startsWith("#")).map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
+  const keys = (env.GEMINI_API_KEYS ?? env.GEMINI_API_KEY ?? "").split(",").map((k) => k.trim()).filter(Boolean);
+  const model = process.env.MODEL ?? "gemini-3.5-flash-lite";
+  const runs = Number(process.env.RUNS ?? 1);
+  const only = process.env.ONLY ? new RegExp(process.env.ONLY, "i") : null;
+  const out: string[] = [];
+  let call = 0;
+  for (let run = 1; run <= runs; run++) {
+    let pass = 0, n = 0, ms = 0;
+    for (const c of CASES.filter((x) => !only || only.test(x.say))) {
+      const board: BoardItem[] = (c.board ?? []).map(([kind, title, parts], i) => ({ id: `shape:${i}`, kind: kind as never, title, ...(kind === "note" ? { heading: true } : {}), ...(parts ? { parts: parts.map(([id, label]) => ({ id, label })) } : {}) }));
+      const t = Date.now();
+      let calls: { name: string; args: unknown }[] | null = null, turns = 0;
+      const why: string[] = []; // failed attempts, in the pool's terms
+      for (let attempt = 0; attempt < 3 && !calls; attempt++) {
+        const key = keys[call++ % keys.length]!; // spread over the keys (separate projects), like the pool
+        const a = await askAgent({ recent: c.recent ?? c.say, fresh: c.say, board, ...(c.unfinished ? { unfinished: true } : {}) }, { key, model }, fetch, AbortSignal.timeout(20000));
+        if (a.ok) ({ calls, turns } = a);
+        else { why.push(a.kind); await new Promise((res) => setTimeout(res, 1500)); }
+      }
+      const took = Date.now() - t;
+      ms += took; n++;
+      const plan = parsePlan(calls ?? [], board, { text: c.recent ?? c.say, unfinished: c.unfinished });
+      const got = calls ? summary(plan, board) : `(no answer: ${why.join(", ")})`;
+      const extra = calls ? (c.check?.(plan) ?? badEdge(plan, board)) : null;
+      const ok = !!calls && new RegExp(`^(${c.want})$`).test(got) && !extra;
+      if (ok) pass++;
+      out.push(`${ok ? "PASS" : "FAIL"} ${String(took).padStart(5)}ms ${turns}turn want=${c.want.padEnd(12)} got=${got}${extra ? ` (${extra})` : ""} | ${c.say.slice(0, 60)} | plan="${plan.plan.slice(0, 120)}" sure=${plan.sure} calls=${JSON.stringify(calls).slice(0, 500)}`);
+    }
+    out.push(`run ${run} ${model} tools: ${pass}/${n}, avg ${Math.round(ms / n)} ms`);
+  }
+  fs.mkdirSync("test-results", { recursive: true });
+  fs.writeFileSync("test-results/eval-agent.txt", out.join("\n") + "\n");
+  process.stdout.write(out.filter((l) => !l.startsWith("PASS")).join("\n") + "\n");
+}, 1_800_000);

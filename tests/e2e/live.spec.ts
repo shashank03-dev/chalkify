@@ -64,7 +64,7 @@ test("teaching out loud draws the lesson, animates it and follows it with the ca
   await page.waitForTimeout(8000); // let the last sentences ("does anyone have a question?") be decided too
   const p = await probe();
   log(`board: ${JSON.stringify(p.shapes)}`);
-  log(`pill: ${await page.getByTestId("mic-status").getAttribute("data-status")} "${await page.getByTestId("mic-status").textContent()}" preview: ${await page.getByTestId("preview").count()}`);
+  log(`pill: ${await page.getByTestId("mic-status").getAttribute("data-status")} "${await page.getByTestId("mic-status").textContent()}" activity: ${(await page.getByTestId("activity").allTextContents()).join(" ")}`);
   await page.screenshot({ path: "test-results/live-board.png" });
   await page.evaluate(() => (window as unknown as { __chalkEditor: { zoomToFit(): unknown } }).__chalkEditor.zoomToFit() && undefined);
   await page.waitForTimeout(400);

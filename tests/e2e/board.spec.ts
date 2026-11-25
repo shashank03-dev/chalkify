@@ -2,9 +2,15 @@
 // and the two API routes are answered by the test. No network, no keys.
 import { expect, test, type Page } from "@playwright/test";
 
-type Decision = { action: string; confidence: number; items: unknown[] };
-const heading = (text: string, confidence = 0.95): Decision => ({ action: "draw", confidence, items: [{ kind: "note", style: "heading", text }] });
-const block: Decision = { action: "draw", confidence: 0.95, items: [{ kind: "component", component: "cmp_free_body_block", version: "1.0.0", params: { angle_deg: 30 }, title: "Block on incline" }] };
+type Step = Record<string, unknown>;
+type Plan = { heard: string; plan: string; sure: number; steps: Step[] };
+type Ctx = { board: { id: string; title: string; parts?: { id: string }[] }[] };
+const plan = (sure: number, ...steps: Step[]): Plan => ({ heard: "", plan: "", sure, steps });
+const draw = (item: unknown, extra: Step = {}): Step => ({ do: "draw", item, ...extra });
+const heading = (text: string, sure = 0.95): Plan => plan(sure, draw({ kind: "note", style: "heading", text }));
+const blockItem = { kind: "component", component: "cmp_free_body_block", version: "1.0.0", params: { angle_deg: 30 }, title: "Block on incline" };
+const block: Plan = plan(0.95, draw(blockItem));
+const pipeline = { kind: "diagram", title: "Pipeline", nodes: [{ id: "a", label: "App" }, { id: "b", label: "API" }], edges: [{ from: "a", to: "b" }] };
 
 /** Fake Deepgram: opens when asked, and lets the test "say" finished sentences. */
 async function fakeDeepgram(page: Page) {
@@ -41,10 +47,30 @@ async function fakeDeepgram(page: Page) {
   });
 }
 
-async function mockRoutes(page: Page, answers: Decision[]) {
+/** Answers /api/board/decide with plans, in order; a function answer sees the board the session sent. */
+async function mockRoutes(page: Page, answers: (Plan | ((ctx: Ctx) => Plan))[]) {
   await page.route("**/api/asr/token", (r) => r.fulfill({ json: { token: "t", expiresIn: 30 } }));
-  await page.route("**/api/board/decide", (r) => r.fulfill({ json: { decision: answers.shift() ?? { action: "none", confidence: 0, items: [] }, ms: 5 } }));
+  await page.route("**/api/board/decide", (r) => {
+    const a = answers.shift() ?? plan(0);
+    return r.fulfill({ json: { plan: typeof a === "function" ? a(r.request().postDataJSON() as Ctx) : a, ms: 5 } });
+  });
 }
+
+const say = (page: Page, text: string) => page.evaluate((x) => (window as unknown as { __dg: { say(t: string): void } }).__dg.say(x), text);
+
+type Box = { x: number; y: number; w: number; h: number };
+/** Page boxes of the AI drawings, in board order. */
+const boxes = (page: Page) =>
+  page.evaluate(() => {
+    type S = { id: string; type: string; meta: Record<string, unknown>; props: Record<string, unknown> };
+    const ed = (window as unknown as { __chalkEditor: { getCurrentPageShapes(): S[]; getShapePageBounds(s: S): Box } }).__chalkEditor;
+    return ed.getCurrentPageShapes().filter((s) => s.meta.origin === "ai").sort((a, b) => Number(a.meta.order_at ?? a.meta.appear_at) - Number(b.meta.order_at ?? b.meta.appear_at)).map((s) => {
+      const b = ed.getShapePageBounds(s);
+      return { id: s.id, title: String(s.meta.title), x: b.x, y: b.y, w: b.w, h: b.h, svg: String(s.props.svg ?? ""), text: String(s.props.text ?? "") };
+    });
+  });
+const inside = (a: Box, b: Box) => a.x >= b.x && a.y >= b.y && a.x + a.w <= b.x + b.w && a.y + a.h <= b.y + b.h;
+const apart = (a: Box, b: Box) => a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y;
 
 // A fake mic device for every test (the blocked-mic test overrides getUserMedia itself).
 test.use({ launchOptions: { args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream"] } });
@@ -66,28 +92,26 @@ async function startListening(page: Page) {
 test.describe("with a working mic", () => {
   test.use({ permissions: ["microphone"] });
 
-  test("a clear sentence draws at once; an unsure one waits as a preview for Tab, Esc skips, Z undoes", async ({ page }) => {
+  test("a clear sentence draws at once; an unsure one leaves the board alone and says so; Tab only moves focus; Z undoes", async ({ page }) => {
     await fakeDeepgram(page);
-    await mockRoutes(page, [heading("Forces"), heading("Inertia", 0.7), heading("Momentum", 0.7)]);
+    await mockRoutes(page, [heading("Forces"), heading("Inertia", 0.4)]);
     await startListening(page);
 
-    await page.evaluate(() => (window as unknown as { __dg: { say(t: string): void } }).__dg.say("Today we will learn forces."));
+    await say(page, "Today we will learn forces.");
     await expect.poll(() => aiShapes(page)).toEqual(["chalk-hand"]);
+    await expect(page.getByTestId("activity")).toContainText("Drew Forces");
 
-    await page.evaluate(() => (window as unknown as { __dg: { say(t: string): void } }).__dg.say("Maybe inertia."));
-    await expect(page.getByTestId("preview-title")).toHaveText("Inertia");
-    await page.keyboard.press("Tab");
+    await say(page, "Maybe inertia.");
+    await expect(page.getByTestId("activity")).toContainText("Not sure what you meant");
+    expect(await aiShapes(page)).toHaveLength(1);
+    await page.keyboard.press("Tab"); // no preview to accept: Tab is the browser's own focus key again
+    await page.waitForTimeout(300);
+    expect(await aiShapes(page)).toHaveLength(1);
     await expect(page.getByTestId("preview")).toHaveCount(0);
-    await expect.poll(() => aiShapes(page)).toHaveLength(2);
 
-    await page.evaluate(() => (window as unknown as { __dg: { say(t: string): void } }).__dg.say("Or momentum."));
-    await expect(page.getByTestId("preview-title")).toHaveText("Momentum");
-    await page.keyboard.press("Escape");
-    await expect(page.getByTestId("preview")).toHaveCount(0);
-    expect(await aiShapes(page)).toHaveLength(2);
-
+    await page.locator("body").click({ position: { x: 5, y: 400 } });
     await page.keyboard.press("z");
-    await expect.poll(() => aiShapes(page)).toHaveLength(1);
+    await expect.poll(() => aiShapes(page)).toHaveLength(0);
     await expect(page.getByTestId("mic-status")).toHaveText("Undone");
   });
 
@@ -97,22 +121,13 @@ test.describe("with a working mic", () => {
     await page.route("**/api/asr/token", (r) => r.fulfill({ json: { token: "t", expiresIn: 30 } }));
     await page.route("**/api/board/decide", async (r) => {
       await new Promise<void>((res) => (release = res));
-      await r.fulfill({ json: { decision: heading("Forces"), ms: 5 } });
+      await r.fulfill({ json: { plan: heading("Forces"), ms: 5 } });
     });
     await startListening(page);
     await page.evaluate(() => (window as unknown as { __dg: { say(t: string): void } }).__dg.say("Today, forces."));
     await expect(page.getByTestId("thinking-mark")).toBeVisible();
     release();
     await expect(page.getByTestId("thinking-mark")).toHaveCount(0);
-    await expect.poll(() => aiShapes(page)).toEqual(["chalk-hand"]);
-  });
-
-  test("the preview's Add button works without a keyboard", async ({ page }) => {
-    await fakeDeepgram(page);
-    await mockRoutes(page, [heading("Inertia", 0.7)]);
-    await startListening(page);
-    await page.evaluate(() => (window as unknown as { __dg: { say(t: string): void } }).__dg.say("Maybe inertia."));
-    await page.getByRole("button", { name: "Add this drawing (Tab)" }).click();
     await expect.poll(() => aiShapes(page)).toEqual(["chalk-hand"]);
   });
 
@@ -135,16 +150,14 @@ test.describe("with a working mic", () => {
 
   test("spoken orders: erase the board and undo it without the model; highlight a diagram part the model names", async ({ page }) => {
     await fakeDeepgram(page);
-    const tree = { action: "draw", confidence: 0.95, items: [{ kind: "diagram", title: "Tree", nodes: [{ id: "root", label: "Root" }, { id: "kid", label: "Child" }], edges: [{ from: "root", to: "kid" }] }] };
+    const tree = plan(0.95, draw({ kind: "diagram", title: "Tree", nodes: [{ id: "root", label: "Root" }, { id: "kid", label: "Child" }], edges: [{ from: "root", to: "kid" }] }));
     let calls = 0;
     await page.route("**/api/asr/token", (r) => r.fulfill({ json: { token: "t", expiresIn: 30 } }));
     await page.route("**/api/board/decide", (r) => {
       calls++;
       const ctx = r.request().postDataJSON() as { board: { id: string; parts?: { id: string }[] }[] };
-      const decision = ctx.board.length
-        ? { action: "command", confidence: 0.95, items: [], ops: [{ op: "highlight", target: { id: ctx.board[0]!.id, part: ctx.board[0]!.parts![0]!.id } }] }
-        : tree;
-      return r.fulfill({ json: { decision, ms: 5 } });
+      const answer = ctx.board.length ? plan(0.95, { do: "animate", motion: "point", target: { id: ctx.board[0]!.id, part: ctx.board[0]!.parts![0]!.id } }) : tree;
+      return r.fulfill({ json: { plan: answer, ms: 5 } });
     });
     await startListening(page);
     const say = (t: string) => page.evaluate((x) => (window as unknown as { __dg: { say(t: string): void } }).__dg.say(x), t);
@@ -170,13 +183,13 @@ test.describe("with a working mic", () => {
 
   test("pointing at a part of a library component rings that part, not the whole drawing", async ({ page }) => {
     await fakeDeepgram(page);
-    const tree = { action: "draw", confidence: 0.95, items: [{ kind: "component", component: "cmp_binary_tree", version: "1.0.0", params: {}, title: "BST" }] };
+    const tree = plan(0.95, draw({ kind: "component", component: "cmp_binary_tree", version: "1.0.0", params: {}, title: "BST" }));
     await page.route("**/api/asr/token", (r) => r.fulfill({ json: { token: "t", expiresIn: 30 } }));
     await page.route("**/api/board/decide", (r) => {
       const ctx = r.request().postDataJSON() as { board: { id: string; parts?: { id: string }[] }[] };
       const b = ctx.board[0];
-      const decision = b ? { action: "command", confidence: 0.95, items: [], ops: [{ op: "highlight", target: { id: b.id, part: b.parts!.find((p) => p.id === "root")!.id } }] } : tree;
-      return r.fulfill({ json: { decision, ms: 5 } });
+      const answer = b ? plan(0.95, { do: "animate", motion: "point", target: { id: b.id, part: b.parts!.find((p) => p.id === "root")!.id } }) : tree;
+      return r.fulfill({ json: { plan: answer, ms: 5 } });
     });
     await startListening(page);
     const say = (t: string) => page.evaluate((x) => (window as unknown as { __dg: { say(t: string): void } }).__dg.say(x), t);
@@ -296,7 +309,7 @@ test.describe("with a working mic", () => {
 
   test("a topic announcement draws the heading and a picture diagram: icons and arrows, no boxes", async ({ page }) => {
     // The answer Gemini gave for this sentence in the decision eval (2026-11-25).
-    const plassey: Decision = { action: "draw", confidence: 0.9, items: [{ kind: "note", style: "heading", text: "The Battle of Plassey" }, { kind: "diagram", title: "Forces at Plassey", nodes: [{ id: "b", label: "British", icon: "soldier", color: "red" }, { id: "n", label: "Nawab Siraj", icon: "crown", color: "purple" }, { id: "f", label: "Battle", icon: "swords" }], edges: [{ from: "b", to: "f" }, { from: "n", to: "f" }] }] };
+    const plassey = plan(0.9, draw({ kind: "note", style: "heading", text: "The Battle of Plassey" }), draw({ kind: "diagram", title: "Forces at Plassey", nodes: [{ id: "b", label: "British", icon: "soldier", color: "red" }, { id: "n", label: "Nawab Siraj", icon: "crown", color: "purple" }, { id: "f", label: "Battle", icon: "swords" }], edges: [{ from: "b", to: "f" }, { from: "n", to: "f" }] }));
     await fakeDeepgram(page);
     await mockRoutes(page, [plassey]);
     await startListening(page);
@@ -313,7 +326,7 @@ test.describe("with a working mic", () => {
   });
 
   test("one sentence with a law and a setup: both drawn, and the camera frames both", async ({ page }) => {
-    const two: Decision = { action: "draw", confidence: 0.95, items: [{ kind: "formula", tex: "F = m a", variables: [{ symbol: "F", meaning: "net force" }, { symbol: "m", meaning: "mass" }, { symbol: "a", meaning: "acceleration" }], title: "F = ma" }, (block.items[0] as object)] };
+    const two = plan(0.95, draw({ kind: "formula", tex: "F = m a", variables: [{ symbol: "F", meaning: "net force" }, { symbol: "m", meaning: "mass" }, { symbol: "a", meaning: "acceleration" }], title: "F = ma" }), draw(blockItem));
     await fakeDeepgram(page);
     await mockRoutes(page, [two]);
     await startListening(page);
@@ -331,6 +344,121 @@ test.describe("with a working mic", () => {
       });
     });
     expect(inView).toEqual([true, true]);
+  });
+
+  test("a square inside a circle is one drawing on the real board: inside it, reported, one undo takes both", async ({ page }) => {
+    await fakeDeepgram(page);
+    await mockRoutes(page, [plan(0.95, draw({ kind: "shape", shape: "circle", title: "circle" }, { ref: "c" }), draw({ kind: "shape", shape: "square", title: "square" }, { at: { relation: "inside", of: { ref: "c" } } }))]);
+    await startListening(page);
+    await say(page, "Draw a square inside a circle.");
+    await expect.poll(() => aiShapes(page)).toEqual(["chalk-freeform", "chalk-freeform"]);
+    const [c, sq] = await boxes(page);
+    expect(inside(sq!, c!)).toBe(true);
+    expect(Math.abs(sq!.x + sq!.w / 2 - (c!.x + c!.w / 2))).toBeLessThan(1); // centred
+    await expect(page.getByTestId("activity")).toContainText("Drew circle · Drew square");
+    await page.waitForTimeout(2600);
+    await page.screenshot({ path: "test-results/square-in-circle.png" });
+    await page.keyboard.press("z");
+    await expect.poll(() => aiShapes(page)).toEqual([]);
+  });
+
+  test("growing a diagram draws in only the new parts; undo puts the old diagram back", async ({ page }) => {
+    await page.addInitScript(() => {
+      const w = window as unknown as { __grow: { fresh: number; old: number } };
+      w.__grow = { fresh: 0, old: 0 };
+      const orig = Element.prototype.animate;
+      Element.prototype.animate = function (k, o) {
+        if (o && typeof o === "object" && String(o.easing).startsWith("steps(") && this.closest("[data-shape-type]")) {
+          if (this.closest('[data-part="q"], [data-part="edge:b:q"]')) w.__grow.fresh++;
+          else w.__grow.old++;
+        }
+        return orig.call(this, k, o);
+      };
+    });
+    await fakeDeepgram(page);
+    await mockRoutes(page, [plan(0.95, draw(pipeline)), (ctx) => plan(0.95, { do: "add_to", target: { id: ctx.board[0]!.id }, nodes: [{ id: "q", label: "Queue" }], edges: [{ from: "b", to: "q" }] })]);
+    await startListening(page);
+    await say(page, "The app calls the API.");
+    await expect.poll(() => aiShapes(page)).toEqual(["chalk-freeform"]);
+    await page.waitForTimeout(3000); // the first draw-on is over
+    await page.evaluate(() => Object.assign((window as unknown as { __grow: object }).__grow, { fresh: 0, old: 0 }));
+    const before = (await boxes(page))[0]!;
+    await say(page, "The API puts jobs on a queue.");
+    await expect.poll(async () => (await boxes(page))[0]!.svg).toContain("Queue");
+    await expect(page.getByTestId("activity")).toContainText("Added to Pipeline");
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __grow: { fresh: number } }).__grow.fresh)).toBeGreaterThan(0);
+    expect(await page.evaluate(() => (window as unknown as { __grow: { old: number } }).__grow.old)).toBe(0); // the old nodes stay still
+    const after = (await boxes(page))[0]!;
+    expect([after.x, after.y]).toEqual([before.x, before.y]); // grew in place
+    await page.waitForTimeout(2600);
+    await page.screenshot({ path: "test-results/diagram-grown.png" });
+    await page.keyboard.press("z");
+    await expect.poll(async () => (await boxes(page))[0]!.svg).not.toContain("Queue");
+    expect(await aiShapes(page)).toHaveLength(1);
+  });
+
+  test("motion plays on the rendered drawing: a pulse moves the shape itself; flow runs a dot along the arrows, then clears", async ({ page }) => {
+    await page.addInitScript(() => {
+      const w = window as unknown as { __moves: string[] };
+      w.__moves = [];
+      const orig = Element.prototype.animate;
+      Element.prototype.animate = function (k, o) {
+        if (Array.isArray(k) && k.some((f) => String((f as Keyframe).transform ?? "").includes("scale(1.12)")) && this.matches("[data-shape-id] .tl-html-container > *")) w.__moves.push("pulse");
+        return orig.call(this, k, o);
+      };
+    });
+    await fakeDeepgram(page);
+    await mockRoutes(page, [plan(0.95, draw(pipeline)), (ctx) => plan(0.95, { do: "animate", motion: "pulse", target: { id: ctx.board[0]!.id } }), (ctx) => plan(0.95, { do: "animate", motion: "flow", target: { id: ctx.board[0]!.id } })]);
+    await startListening(page);
+    await say(page, "The app calls the API.");
+    await expect.poll(() => aiShapes(page)).toEqual(["chalk-freeform"]);
+    await page.waitForTimeout(2600);
+    await say(page, "This is the important part.");
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __moves: string[] }).__moves)).toEqual(["pulse"]);
+    await expect(page.getByTestId("activity")).toContainText("Pulsed Pipeline");
+    const dots = () => page.evaluate(() => (window as unknown as { __chalkEditor: { getCurrentPageShapes(): { meta: Record<string, unknown> }[] } }).__chalkEditor.getCurrentPageShapes().filter((s) => s.meta.origin === "motion").length);
+    await say(page, "Watch the request travel from the app to the API.");
+    await expect.poll(dots).toBe(1);
+    await expect(page.locator("animateMotion")).not.toHaveCount(0);
+    expect(await aiShapes(page)).toHaveLength(1); // the dot is not a lesson drawing
+    await expect.poll(dots, { timeout: 5000 }).toBe(0);
+  });
+
+  test("an arrow between two drawings follows a move and goes when one is erased; bigger really resizes; undo brings it back", async ({ page }) => {
+    await fakeDeepgram(page);
+    const find = (ctx: Ctx, t: string) => ctx.board.find((b) => b.title === t)!.id;
+    await mockRoutes(page, [
+      plan(0.95, draw({ kind: "note", style: "text", text: "Browser" }, { ref: "a" }), draw({ kind: "note", style: "text", text: "Server" }, { ref: "b" }), { do: "connect", from: { ref: "a" }, to: { ref: "b" }, label: "HTTPS" }),
+      (ctx) => plan(0.95, { do: "change", target: { id: find(ctx, "Server") }, at: { relation: "right_of", of: { id: find(ctx, "Browser") } } }, { do: "change", target: { id: find(ctx, "Browser") }, size: "bigger" }),
+      (ctx) => plan(0.95, { do: "change", target: { id: find(ctx, "Server") }, at: { relation: "right_of", of: { id: find(ctx, "Browser") } } }, { do: "change", target: { id: find(ctx, "Browser") }, size: "bigger" }),
+      (ctx) => plan(0.95, { do: "erase", what: "it", target: { id: find(ctx, "Server") } }),
+    ]);
+    await startListening(page);
+    await say(page, "The browser talks to the server over HTTPS.");
+    await expect.poll(() => aiShapes(page)).toHaveLength(3);
+    await expect(page.getByTestId("activity")).toContainText("Arrow Browser → Server");
+    const start = await boxes(page);
+    const [a0, , arrow0] = start;
+    expect(arrow0!.svg).toContain("HTTPS");
+    await say(page, "Put the server to the right of the browser, and make the browser bigger.");
+    await expect(page.getByTestId("activity")).toContainText("Moved Server");
+    const [a1, b1, arrow1] = await boxes(page);
+    expect(a1!.w).toBeCloseTo(a0!.w * 1.5, 0); // tldraw resized the chalk shape
+    expect(b1!.x).toBeGreaterThan(a1!.x); // to the right now
+    expect(apart(a1!, b1!)).toBe(true);
+    expect(arrow1).not.toEqual(arrow0); // re-routed to the new spot
+    await page.waitForTimeout(1500);
+    await page.screenshot({ path: "test-results/arrow-follows.png" });
+    // Z takes back the move and the resize: all three drawings exactly where they were.
+    await page.locator("body").click({ position: { x: 5, y: 400 } });
+    await page.keyboard.press("z");
+    await expect.poll(async () => (await boxes(page)).map(({ x, y, w, h }) => [x, y, w, h])).toEqual(start.map(({ x, y, w, h }) => [x, y, w, h]));
+    await say(page, "Put the server to the right of the browser, and make the browser bigger.");
+    await expect.poll(async () => (await boxes(page))[0]!.w).toBeGreaterThan(a0!.w);
+    await say(page, "Remove the server.");
+    await expect.poll(() => aiShapes(page)).toHaveLength(1); // the arrow went with it
+    await page.keyboard.press("z");
+    await expect.poll(() => aiShapes(page)).toHaveLength(3);
   });
 
   test("AI busy shows a notice and keeps listening; stop turns everything off", async ({ page }) => {

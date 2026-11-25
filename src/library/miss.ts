@@ -6,7 +6,7 @@ import { graphlib, layout } from "@dagrejs/dagre";
 import type { FreeformDiagram, Rect } from "@contracts/types";
 import { boiled, DIAGRAM } from "./design";
 import { iconSvg } from "./icons";
-import { arrow, esc, path, text } from "./svg";
+import { arrow, esc, group, path, text } from "./svg";
 
 export interface FreeformLayout {
   nodes: (Rect & { id: string; label: string; color?: string; icon?: string })[];
@@ -132,13 +132,17 @@ export function renderFreeformSvg(l: FreeformLayout): string {
 
 const f1 = (v: number) => v.toFixed(1);
 
+/** Part id of an arrow, so a diagram that grows can draw in just its new arrows. */
+export const edgePart = (e: { from: string; to: string }) => `edge:${e.from}:${e.to}`;
+
+/** Each node is its own `data-part` group (pointing, and drawing in only what was added). */
 function nodeSvg(n: FreeformLayout["nodes"][number]): string {
   const cx = n.x + n.w / 2;
   const art = n.icon ? iconSvg(n.icon) : null;
-  if (!art) return text(cx, n.y + n.h / 2 + 7, n.label, 22, "middle", n.color);
+  if (!art) return group(n.id, text(cx, n.y + n.h / 2 + 7, n.label, 22, "middle", n.color));
   const s = PICTURE.icon / 100;
-  return `<g transform="translate(${f1(cx - PICTURE.icon / 2)} ${f1(n.y)}) scale(${s})">${art}</g>` +
-    text(cx, n.y + PICTURE.icon + PICTURE.gap + PICTURE.label - 2, n.label, PICTURE.label, "middle", n.color);
+  return group(n.id, `<g transform="translate(${f1(cx - PICTURE.icon / 2)} ${f1(n.y)}) scale(${s})">${art}</g>` +
+    text(cx, n.y + PICTURE.icon + PICTURE.gap + PICTURE.label - 2, n.label, PICTURE.label, "middle", n.color));
 }
 
 function freeformBody(l: FreeformLayout): string {
@@ -149,7 +153,7 @@ function freeformBody(l: FreeformLayout): string {
     const a = p[p.length - 2], b = p[p.length - 1];
     const poly = p.slice(0, -1).map((q, i) => `${i ? "L" : "M"}${f1(q.x)} ${f1(q.y)}`).join(" ");
     const mid = p[Math.floor(p.length / 2)];
-    return path(`${poly} L${f1(a.x)} ${f1(a.y)}`, "none", DIAGRAM.stroke.thin) + arrow(a.x, a.y, b.x, b.y, 2) + (e.label ? text(mid.x + 8, mid.y, e.label, 16, "start") : "");
+    return group(edgePart(e), path(`${poly} L${f1(a.x)} ${f1(a.y)}`, "none", DIAGRAM.stroke.thin) + arrow(a.x, a.y, b.x, b.y, 2) + (e.label ? text(mid.x + 8, mid.y, e.label, 16, "start") : ""));
   }).join("");
   return edges + nodes;
 }

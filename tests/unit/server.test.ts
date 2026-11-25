@@ -1,15 +1,18 @@
 import { describe, expect, it, vi } from "vitest";
 import { Pool, lanesFromEnv } from "@/server/pool";
 import { guard, GUARD, RateLimiter, readJson } from "@/server/guard";
-import { decideHandler, tokenHandler, type Deps } from "@/server/handlers";
+import { decideHandler, tokenHandler, type DecideLogEntry, type Deps } from "@/server/handlers";
+import { ITEM_KINDS } from "@/board/types";
 import type { DecideContext } from "@/board/types";
 
 const CTX: DecideContext = { recent: "Speed is distance over time.", fresh: "Speed is distance over time.", board: [] };
 const URL_ = "http://localhost:3000/api/x";
 const req = (body: unknown, headers: Record<string, string> = {}) =>
   new Request(URL_, { method: "POST", headers: { "content-type": "application/json", origin: "http://localhost:3000", ...headers }, body: typeof body === "string" ? body : JSON.stringify(body) });
-const gemini = (obj: unknown) => new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(obj) }] } }] }), { status: 200 });
-const DRAW = { action: "draw", confidence: 0.9, items: [{ kind: "formula", tex: "v = d / t", title: "Speed" }] };
+const gemini = (calls: { name: string; args: unknown }[]) => new Response(JSON.stringify({ candidates: [{ content: { role: "model", parts: calls.map((functionCall) => ({ functionCall })) } }] }), { status: 200 });
+/** The model's tool calls: analyze, then write a formula. */
+const DRAW = [{ name: "analyze", args: { heard: "speed is distance over time", plan: "write the formula", sure: 0.9 } }, { name: "write", args: { style: "formula", text: "v = d / t", title: "Speed" } }];
+const PLAN = { heard: "speed is distance over time", plan: "write the formula", sure: 0.9, steps: [{ do: "draw", item: { kind: "formula", tex: "v = d / t", variables: [], title: "Speed" } }] };
 
 describe("guard", () => {
   it("allows same-origin and origin-less requests", () => {
@@ -72,6 +75,31 @@ describe("handlers", () => {
     expect(await noTtl.json()).toEqual({ token: "jwt", expiresIn: 30 });
   });
 
+  it("decide accepts a board holding every kind of drawing (a shape on the board once broke every later call)", async () => {
+    const board = ITEM_KINDS.map((kind, i) => ({ id: `shape:${i}`, kind, title: kind }));
+    const r = await decideHandler(req({ recent: "Draw a circle.", fresh: "Draw a circle.", board }), deps({ GEMINI_API_KEY: "k" }, vi.fn(async () => gemini(DRAW))));
+    expect(r.status).toBe(200);
+    expect((await decideHandler(req({ recent: "x", fresh: "x", board: [{ id: "s", kind: "video", title: "v" }] }), deps({ GEMINI_API_KEY: "k" }, vi.fn()))).status).toBe(400);
+  });
+
+  it("decide writes one dev log entry per call: what was heard, the raw answer, the decision, or the error", async () => {
+    const entries: DecideLogEntry[] = [];
+    const d = (fetchFn: unknown) => ({ ...deps({ GEMINI_API_KEY: "k" }, fetchFn), log: (e: DecideLogEntry) => entries.push(e) });
+    const board = [{ id: "shape:1", kind: "shape", title: "circle" }];
+    // The unfinished flag must survive the request check and reach the model's prompt (an unknown key is stripped).
+    const seen = vi.fn(async (_u: string, init?: RequestInit) => {
+      expect(String(init?.body)).toContain("UNFINISHED");
+      return gemini(DRAW);
+    });
+    await decideHandler(req({ recent: "so the block", fresh: "so the block", board, unfinished: true }), d(seen));
+    expect(seen).toHaveBeenCalledTimes(1);
+    await decideHandler(req({ recent: "x", fresh: "Speed is distance over time.", board: [] }), d(vi.fn(async () => new Response("{}", { status: 400 }))));
+    expect(entries[0]).toMatchObject({ fresh: "so the block", midSentence: true, board: ["shape: circle"], status: 200, via: "k1/gemini-3.5-flash-lite", raw: JSON.stringify(DRAW), plan: PLAN });
+    expect(entries[1]).toMatchObject({ midSentence: false, status: 502, error: "failed" });
+    expect(entries[1]!.raw).toBeUndefined();
+    expect(Number.isNaN(Date.parse(entries[0]!.at))).toBe(false);
+  });
+
   it("token and decide are guarded", async () => {
     expect((await tokenHandler(req({}, { origin: "https://x.example" }), deps({ DEEPGRAM_API_KEY: "k" }, vi.fn()))).status).toBe(403);
     expect((await decideHandler(req(CTX, { origin: "https://x.example" }), deps({ GEMINI_API_KEY: "k" }, vi.fn()))).status).toBe(403);
@@ -86,7 +114,7 @@ describe("handlers", () => {
     const ok = await decideHandler(req(CTX), d(vi.fn(async () => gemini(DRAW)), { GEMINI_API_KEY: "k", GEMINI_MODEL: "" }));
     expect(ok.status).toBe(200);
     const body = await ok.json();
-    expect([body.decision.action, body.via]).toEqual(["draw", "k1/gemini-3.5-flash-lite"]);
+    expect([body.plan, body.via]).toEqual([PLAN, "k1/gemini-3.5-flash-lite"]);
     const failed = await decideHandler(req(CTX), d(vi.fn(async () => new Response("{}", { status: 400 }))));
     expect([failed.status, await failed.json()]).toEqual([502, { error: "failed" }]);
   });

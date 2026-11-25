@@ -8,14 +8,17 @@ Right now the app is only the board. Sign-in, the class list and new-class setup
 
 1. **Speech to text.** Press **Start listening**. The browser streams the mic to Deepgram (nova-3) over a WebSocket, using a 30-second token from `POST /api/asr/token`. The Deepgram key never reaches the browser.
 2. **Deciding what to draw.** At each sentence end, or when the teacher pauses, `BoardSession` sends what was just said, the last 30 s of context and the last 8 drawings to `POST /api/board/decide`.
-   - The server asks Gemini and validates the answer.
-   - The answer is `none`, `undo`, `replace_last`, `draw` or `command`. A draw has up to 3 items: a library component, a labelled doodle (50 in `src/library/doodles`), a formula with meaning cards, a picture diagram (small icons such as sea, cloud, king or swords joined by arrows, never boxes; a cycle is drawn as a ring), or a handwritten heading or note.
+   - The server asks Gemini with function calling (`src/server/agent.ts`, tools in `src/board/tools.ts`). The model first calls `analyze` (what it heard, its plan, how sure it is), then the board tools: `draw_shape`, `draw_picture`, `draw_diagram`, `write`, `draw_component`, `add_to`, `connect`, `change`, `animate`, `camera`, `erase`, or `nothing`. If it stops after `analyze`, a second turn asks it to carry the plan out.
+   - `parsePlan` (`src/board/plan.ts`) turns the calls into a checked plan. A step that doesn't check out is dropped on its own: an unknown picture, a target not on the board, or diagram nodes the speaker never said.
+   - Steps can build on each other: "a square inside a circle" is a circle with a name, then a square placed `inside` it. They come out as one drawing.
    - **Drawing skill** (`src/board/skill.ts`): the rulebook in every prompt. Pictures first, words last; when the teacher announces a topic, a heading plus a picture of the 2–4 things everyone thinks of first (no dates or numbers the teacher did not say); never redraw what is already on the board; nothing off the lesson.
-   - The model sees the board as a numbered list, newest first, with each drawing's parts (`s2.root`, `s4.aorta`), so "that", "the diagram you showed" and "the root" resolve to real drawings. Orders come back as ops: `clear`, `remove`, `zoom_to`, `highlight`, `enlarge`, `shrink`, or `replace_last` with a target.
+   - The model sees the board as a numbered list, newest first, with each drawing's parts (`s2.root`, `s4.aorta`), so "that", "the diagram you showed" and "the root" resolve to real drawings. Orders become tool calls aimed at those refs (`change`, `animate`, `camera`, `erase`).
 3. **Short orders skip the model.** "Zoom in", "zoom out", "show everything", "go back", "undo" / "scratch that" and "erase the board" are matched in the browser by a strict whole-sentence grammar (`src/board/commands.ts`), so teaching like "we erase the error term" never matches. Zoom orders run from the interim transcript, before the sentence ends.
 4. **On the board.**
-   - **Clear answers** (confidence ≥ 0.8) draw at once. **Unsure ones** (≥ 0.55) show as a dashed preview: **Tab** adds it, **Esc** skips it, and it fades after 6 s.
-   - **Z** (or saying "undo" / "scratch that") takes back the last step: a drawing, a removal, or a cleared board.
+   - **Sure plans** (≥ 0.5) run step by step; erasing needs ≥ 0.8. An unsure plan leaves the board alone. A line under the mic pill says what was heard and what the board did ("Drew circle · Drew square"), or why it did nothing.
+   - **Composing:** a drawing can go inside, around, beside, above or below another. Inside and around join it to that drawing, so they move, resize and erase together. Diagrams grow in place (`add_to`) and only the new parts draw in. Arrows (`connect`) follow their two drawings and go when either is erased. Anything a drawing grows or lands onto is pushed out of the way.
+   - **Motion:** `point` rings it in red, `flow` sends a dot along a diagram's arrows, and `pulse`, `shake`, `spin` and `grow` move the drawing in stop motion. Under reduced motion, every motion just rings.
+   - **Z** (or saying "undo" / "scratch that") takes back the whole last plan. That covers drawings, changes, pushed neighbours and erasures, and nothing done by hand since. Tab is the browser's normal focus key.
    - **Highlight:** "point out X" circles the part in red for 6 s and brings it into view.
    - **Placement** follows reading order, down a column and then a new column, stepping around anything drawn by hand.
    - **Look:** ink/marker strokes with varied width and tapered ends, crayon fills with a paper grain, and handwriting from a single-stroke marker font (EMS Tech, SIL OFL) with hand-drawn maths glyphs. Simple TeX (`\frac`, `\sqrt`, powers, Greek) is handwritten too; the rest falls back to MathJax.
@@ -24,7 +27,7 @@ Right now the app is only the board. Sign-in, the class list and new-class setup
    - **Camera:** it glides to each new drawing, unless you moved the board in the last 5 s.
    - **Reload:** the board persists in the browser and does not replay its animations.
 
-Code map: `src/board` (session, order grammar, speech-to-text client, placement, camera, tldraw adapter, decision schema, prompt), `src/server` (route logic, Gemini call, request guard), `src/components/board` (page, mic pill, preview), `src/canvas` (chalk shapes, stop-motion draw-in and boil, handwriting), `src/library` (components, doodles, stickers, the house style in `design.ts`), `src/layout` (formula layout, MathJax).
+Code map: `src/board` (session, order grammar, speech-to-text client, placement and composition, camera, tldraw adapter, plan parser, tools and prompt), `src/server` (route logic, Gemini call, request guard), `src/components/board` (page, mic pill, activity line), `src/canvas` (chalk shapes, stop-motion draw-in and boil, handwriting), `src/library` (components, doodles, stickers, the house style in `design.ts`), `src/layout` (formula layout, MathJax).
 
 ## Setup
 

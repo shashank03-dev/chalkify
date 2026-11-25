@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
 import { render } from "@testing-library/react";
-import { animateDrawIn, DRAW_IN, drawInMode, planReveal, useDrawIn } from "@/canvas/animation/drawIn";
+import { animateDrawIn, animatePartsIn, DRAW_IN, drawInMode, planReveal, useDrawIn } from "@/canvas/animation/drawIn";
 import { DRAWING } from "@/canvas/animation/boil";
 import { MOTION } from "@/canvas/animation/motion";
 
@@ -156,6 +156,45 @@ describe("animateDrawIn", () => {
     const bare = rig(`<svg></svg>`);
     (bare.root as unknown as { animate?: unknown }).animate = undefined;
     expect(() => animateDrawIn(bare.root, "fade")()).not.toThrow();
+  });
+});
+
+describe("animatePartsIn", () => {
+  const grown = `<svg><g data-boil="3">
+    <g data-boil-variant="0"><g data-part="a"><path id="a0" stroke="#000" fill="none"/></g><g data-part="c"><path id="c0" stroke="#000" fill="none"/></g></g>
+    <g data-boil-variant="1"><g data-part="a"><path id="a1" stroke="#000" fill="none"/></g><g data-part="c"><path id="c1" stroke="#000" fill="none"/></g></g>
+  </g><g data-part="plain"><path id="p" stroke="#000" fill="none"/></g></svg>`;
+
+  it("draws on only the new parts, in boil variant 0, and holds the boil until they are drawn", () => {
+    vi.useFakeTimers();
+    const { root, anims } = rig(grown);
+    const cancel = animatePartsIn(root, ["c"], "draw");
+    expect([...new Set(anims.map((a) => a.el.id))]).toEqual(["c0"]); // not the old node, not the hidden variant
+    expect(root.hasAttribute(DRAWING)).toBe(true);
+    vi.advanceTimersByTime(MOTION.maxRevealMs);
+    expect(root.hasAttribute(DRAWING)).toBe(false);
+    cancel();
+    vi.useRealTimers();
+  });
+
+  it("a part outside the boil variants is found too; cancel stops it and lets the boil run", () => {
+    vi.useFakeTimers();
+    const { root, anims } = rig(grown);
+    const cancel = animatePartsIn(root, ["plain"], "draw");
+    expect([...new Set(anims.map((a) => a.el.id))]).toEqual(["p"]);
+    cancel();
+    expect(root.hasAttribute(DRAWING)).toBe(false);
+    for (const a of anims) expect(a.cancel).toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+    vi.useRealTimers();
+  });
+
+  it("nothing to draw: unknown parts or no motion leave the drawing as it is", () => {
+    const { root, anims } = rig(grown);
+    animatePartsIn(root, ["gone"], "draw")();
+    animatePartsIn(root, ["c"], "none")();
+    expect(anims).toHaveLength(0);
+    expect(root.hasAttribute(DRAWING)).toBe(false);
   });
 });
 

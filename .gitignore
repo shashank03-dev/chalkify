@@ -9,3 +9,4 @@ playwright-report/
 *.tsbuildinfo
 .dev.vars
 supabase/.temp/
+logs/

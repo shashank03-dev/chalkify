@@ -134,6 +134,28 @@ export function animateDrawIn(root: Element, mode: DrawInMode): () => void {
   return cancel;
 }
 
+/**
+ * Draws in only some parts of a drawing that is already on screen (a diagram that just grew, a node relabelled):
+ * each `[data-part]` named in `parts`, in boil variant 0, gets the normal draw-on; the rest stays as it is. The
+ * whole drawing holds still (no boil) until the new parts are drawn. Returns a cancel function.
+ */
+export function animatePartsIn(root: Element, parts: string[], mode: DrawInMode): () => void {
+  const els = parts.flatMap((id) => {
+    const all = [...root.querySelectorAll(`[data-part="${CSS.escape(id)}"]`)];
+    const v0 = all.filter((el) => el.closest(`[${BOIL.variant}]`)?.getAttribute(BOIL.variant) === "0");
+    return v0.length ? v0 : all.slice(0, 1);
+  });
+  if (mode === "none" || !els.length) return () => undefined;
+  root.setAttribute(DRAWING, "");
+  const cancels = els.map((el) => animateDrawIn(el, mode));
+  const t = setTimeout(() => root.removeAttribute(DRAWING), MOTION.maxRevealMs);
+  return () => {
+    clearTimeout(t);
+    root.removeAttribute(DRAWING);
+    for (const c of cancels) c();
+  };
+}
+
 const reducedNow = () => typeof window !== "undefined" && !!window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /** Animates the element once, on mount, when the shape appeared just now. */

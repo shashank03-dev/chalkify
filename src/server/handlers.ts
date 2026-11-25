@@ -1,6 +1,6 @@
 // Logic behind /api/asr/token and /api/board/decide, with injectable deps so it is testable outside Next.
 import { z } from "zod";
-import { PARTS_MAX } from "@/board/types";
+import { ITEM_KINDS, PARTS_MAX } from "@/board/types";
 import { decideWithPool } from "./gemini";
 import type { Pool } from "./pool";
 import { guard, RateLimiter, readJson, GUARD } from "./guard";
@@ -18,6 +18,23 @@ export interface Deps {
   limiter: RateLimiter;
   /** Gemini lanes; null when no key is configured. Built once per process so its counters persist. */
   pool?: Pool | null;
+  /** Dev decision log: one entry per decide call (what was heard, the model's raw answer, what it became). */
+  log?: (entry: DecideLogEntry) => void;
+}
+
+export interface DecideLogEntry {
+  at: string;
+  fresh: string;
+  /** FRESH did not end a sentence: a mid-sentence call. */
+  midSentence: boolean;
+  recent: string;
+  board: string[];
+  status: number;
+  ms?: number;
+  via?: string;
+  error?: string;
+  raw?: string;
+  plan?: unknown;
 }
 
 export const TOKEN_TTL_S = 30;
@@ -48,7 +65,8 @@ export async function tokenHandler(req: Request, d: Deps): Promise<Response> {
 const Ctx = z.object({
   recent: z.string().max(4000),
   fresh: z.string().trim().min(1).max(2000),
-  board: z.array(z.object({ id: z.string().max(80), kind: z.enum(["component", "formula", "diagram", "note", "doodle"]), title: z.string().max(200), heading: z.boolean().optional(), key: z.string().max(400).optional(), inView: z.boolean().optional(),
+  unfinished: z.boolean().optional(),
+  board: z.array(z.object({ id: z.string().max(80), kind: z.enum(ITEM_KINDS), title: z.string().max(200), heading: z.boolean().optional(), key: z.string().max(400).optional(), inView: z.boolean().optional(),
     parts: z.array(z.object({ id: z.string().max(40), label: z.string().max(60) })).max(PARTS_MAX).optional() })).max(20),
 });
 
@@ -61,8 +79,18 @@ export async function decideHandler(req: Request, d: Deps): Promise<Response> {
   if (!ctx.success) return json(400, { error: "bad_request" });
   if (!d.pool?.lanes.length) return json(503, { error: "ai_not_configured" });
   const r = await decideWithPool(ctx.data, d.pool, { fetchFn: d.fetchFn });
-  if (!r.ok) return json(r.error === "busy" || r.error === "quota" ? 503 : 502, { error: r.error });
-  return json(200, { decision: r.decision, ms: r.ms, via: r.via });
+  const c = ctx.data;
+  const entry = (status: number, more: Partial<DecideLogEntry>): DecideLogEntry => ({
+    at: new Date().toISOString(), fresh: c.fresh, midSentence: !!c.unfinished, recent: c.recent.slice(-300),
+    board: c.board.map((b) => `${b.kind}: ${b.title}`), status, ...more,
+  });
+  if (!r.ok) {
+    const status = r.error === "busy" || r.error === "quota" ? 503 : 502;
+    d.log?.(entry(status, { error: r.error }));
+    return json(status, { error: r.error });
+  }
+  d.log?.(entry(200, { ms: r.ms, via: r.via, raw: r.raw, plan: r.plan }));
+  return json(200, { plan: r.plan, ms: r.ms, via: r.via });
 }
 
 export { GUARD };

@@ -1,6 +1,7 @@
 // Shared types for the voice board: what the model decides and what the board holds.
 import type { Tone } from "@/library/design";
 import type { ShapeKind } from "@/library/shapes";
+import type { Plan } from "./plan";
 
 export type Item =
   | { kind: "component"; component: string; version: string; params: Record<string, unknown>; title: string }
@@ -13,6 +14,12 @@ export type Item =
   | { kind: "doodle"; doodle: string; title: string }
   /** A plain shape asked for by name ("draw a circle"), optionally labelled (src/library/shapes.ts). */
   | { kind: "shape"; shape: ShapeKind; title: string; label?: string; color?: Tone };
+
+/** Every drawing kind, for checks that must accept all of them (the decide route's board list). */
+export const ITEM_KINDS = ["component", "formula", "diagram", "note", "doodle", "shape"] as const satisfies readonly Item["kind"][];
+// Compile error here when a kind is added to Item but not to ITEM_KINDS.
+const _allKinds: Record<Item["kind"], true> = Object.fromEntries(ITEM_KINDS.map((k) => [k, true])) as Record<(typeof ITEM_KINDS)[number], true>;
+void _allKinds;
 
 export type Action = "none" | "draw" | "undo" | "replace_last" | "command";
 
@@ -73,9 +80,11 @@ export interface DecideContext {
   fresh: string;
   /** Most recent AI drawings, oldest first. */
   board: BoardItem[];
+  /** FRESH is the start of a sentence they are still saying (decided early so a fast talker gets drawings). */
+  unfinished?: boolean;
 }
 
-export type DecideResult = { ok: true; decision: Decision; ms: number } | { ok: false; error: "busy" | "failed" | "limited" | "quota" };
+export type DecideResult = { ok: true; plan: Plan; ms: number } | { ok: false; error: "busy" | "failed" | "limited" | "quota" };
 
 export const NONE: Decision = { action: "none", confidence: 0, items: [] };
 

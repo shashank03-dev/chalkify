@@ -13,6 +13,7 @@
     "test:coverage": "vitest run --coverage",
     "test:e2e": "playwright test",
     "eval:decide": "vitest run -c vitest.eval.config.ts",
+    "eval:agent": "vitest run -c vitest.eval.config.ts tests/eval/agent.eval.ts",
     "sheet:doodles": "vitest run -c vitest.sheet.config.ts"
   },
   "dependencies": {

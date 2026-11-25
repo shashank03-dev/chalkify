@@ -362,6 +362,32 @@ test.describe("with a working mic", () => {
     await expect.poll(() => aiShapes(page)).toEqual([]);
   });
 
+  test("the square inside a circle can be recoloured and erased on its own; the circle stays; Z brings the square back", async ({ page }) => {
+    await fakeDeepgram(page);
+    const sq = (ctx: Ctx) => ctx.board.find((b) => b.title === "square inside circle")!.id;
+    const tone = (title: string) => page.evaluate((t) => (window as unknown as { __chalkEditor: { getCurrentPageShapes(): { meta: Record<string, unknown> }[] } }).__chalkEditor.getCurrentPageShapes().find((s) => s.meta.title === t)?.meta.tone ?? null, title);
+    await mockRoutes(page, [
+      plan(0.95, draw({ kind: "shape", shape: "circle", title: "circle" }, { ref: "c" }), draw({ kind: "shape", shape: "square", title: "square" }, { at: { relation: "inside", of: { ref: "c" } } })),
+      (ctx) => plan(0.95, { do: "change", target: { id: sq(ctx) }, color: "red" }),
+      (ctx) => plan(0.95, { do: "erase", what: "it", target: { id: sq(ctx) } }),
+    ]);
+    await startListening(page);
+    await say(page, "Draw a square inside a circle.");
+    await expect.poll(() => aiShapes(page)).toHaveLength(2);
+    const [c0] = await boxes(page);
+    await say(page, "Make the square red.");
+    await expect(page.getByTestId("activity")).toContainText("Recoloured square");
+    expect(await tone("square")).toBe("red");
+    expect(await tone("circle")).toBeNull();
+    await say(page, "Erase the square.");
+    await expect.poll(async () => (await boxes(page)).map((b) => b.title)).toEqual(["circle"]);
+    expect((await boxes(page))[0]).toEqual(c0);
+    await page.locator("body").click({ position: { x: 5, y: 400 } });
+    await page.keyboard.press("z");
+    await expect.poll(async () => (await boxes(page)).map((b) => b.title)).toEqual(["circle", "square"]);
+    expect(await tone("square")).toBe("red");
+  });
+
   test("growing a diagram draws in only the new parts; undo puts the old diagram back", async ({ page }) => {
     await page.addInitScript(() => {
       const w = window as unknown as { __grow: { fresh: number; old: number } };
@@ -459,6 +485,203 @@ test.describe("with a working mic", () => {
     await expect.poll(() => aiShapes(page)).toHaveLength(1); // the arrow went with it
     await page.keyboard.press("z");
     await expect.poll(() => aiShapes(page)).toHaveLength(3);
+  });
+
+  test("an arrow's label is never cut off: beside a steep arrow and above a level one", async ({ page }) => {
+    await fakeDeepgram(page);
+    await mockRoutes(page, [
+      plan(0.95, draw({ kind: "note", style: "text", text: "Browser" }, { ref: "a" }), draw({ kind: "note", style: "text", text: "Server" }, { ref: "b" }), { do: "connect", from: { ref: "a" }, to: { ref: "b" }, label: "sends the request" }),
+      plan(0.95, draw({ kind: "note", style: "text", text: "Phone" }, { ref: "p" }), draw({ kind: "note", style: "text", text: "Cache" }, { ref: "c", at: { relation: "right_of", of: { ref: "p" } } }), { do: "connect", from: { ref: "p" }, to: { ref: "c" }, label: "asks the cache first" }),
+    ]);
+    await startListening(page);
+    await say(page, "The browser sends the request to the server.");
+    await expect.poll(() => aiShapes(page)).toHaveLength(3);
+    await say(page, "The phone asks the cache first.");
+    await expect.poll(() => aiShapes(page)).toHaveLength(6);
+    await page.evaluate(() => { (window as unknown as { __chalkEditor: { zoomToFit(): void } }).__chalkEditor.zoomToFit(); });
+    await page.waitForTimeout(3000); // past the draw-in
+    await page.screenshot({ path: "test-results/arrow-labels.png" });
+    // Each label's ink must sit inside the arrow's own box: anything past it is clipped off the board.
+    const spill = await page.evaluate(() =>
+      [...document.querySelectorAll("[data-label]")].filter((g) => g.closest("[data-shape-id]")).map((g) => {
+        const box = g.closest("[data-shape-id]")!.querySelector(".tl-html-container > *")!.getBoundingClientRect(), r = g.getBoundingClientRect();
+        return { label: g.getAttribute("data-label"), shown: r.width > 0, over: Math.max(box.left - r.left, r.right - box.right, box.top - r.top, r.bottom - box.bottom) };
+      }).filter((x) => x.shown && x.label && /request|cache/.test(x.label)), // hidden boil variants measure 0 x 0
+    );
+    expect(spill.length).toBeGreaterThanOrEqual(2);
+    for (const s of spill) expect(s.over, s.label!).toBeLessThanOrEqual(1);
+  });
+
+  test("wide words under a shape and on diagram nodes are never cut off or spill onto the next node", async ({ page }) => {
+    await fakeDeepgram(page);
+    await mockRoutes(page, [plan(0.95,
+      draw({ kind: "shape", shape: "circle", title: "WWW MMM GATEWAY", label: "WWW MMM GATEWAY" }),
+      draw({ kind: "diagram", title: "Edge", nodes: [{ id: "a", label: "WWW MMMM" }, { id: "b", label: "API GATEWAY", icon: "computer" }, { id: "c", label: "MMMM WWW" }], edges: [{ from: "a", to: "b" }, { from: "b", to: "c" }] }),
+    )]);
+    await startListening(page);
+    await say(page, "The gateway sits at the edge.");
+    await expect.poll(() => aiShapes(page)).toHaveLength(2);
+    await page.waitForTimeout(3000); // past the draw-in
+    await page.screenshot({ path: "test-results/wide-labels.png" });
+    const labels = await page.evaluate(() =>
+      [...document.querySelectorAll("[data-shape-id] [data-label]")].map((g) => {
+        const r = g.getBoundingClientRect(), box = g.closest("[data-shape-id]")!.querySelector(".tl-html-container > *")!.getBoundingClientRect();
+        return { label: g.getAttribute("data-label")!, x: r.left, w: r.width, y: r.top, h: r.height, over: Math.max(box.left - r.left, r.right - box.right) };
+      }).filter((x) => x.w > 0 && /W|M|API/.test(x.label)),
+    );
+    expect(labels.length).toBeGreaterThanOrEqual(4);
+    for (const l of labels) expect(l.over, l.label).toBeLessThanOrEqual(1);
+    // Diagram node labels never run into each other.
+    const nodes = labels.filter((l) => l.label !== "WWW MMM GATEWAY");
+    for (const a of nodes) for (const b of nodes) if (a !== b) expect(a.x + a.w <= b.x + 1 || b.x + b.w <= a.x + 1 || a.y + a.h <= b.y + 1 || b.y + b.h <= a.y + 1, `${a.label} / ${b.label}`).toBe(true);
+  });
+
+  test("dragging drawings by hand: the arrow follows, the square inside the circle comes along; Z keeps them where they were dropped", async ({ page }) => {
+    await fakeDeepgram(page);
+    await mockRoutes(page, [
+      plan(0.95, draw({ kind: "shape", shape: "circle", title: "circle" }, { ref: "c" }), draw({ kind: "shape", shape: "square", title: "square" }, { at: { relation: "inside", of: { ref: "c" } } }), draw({ kind: "note", style: "text", text: "Server" }, { ref: "s" }), { do: "connect", from: { ref: "c" }, to: { ref: "s" }, label: "calls" }),
+      (ctx) => plan(0.95, { do: "change", target: { id: ctx.board.find((b) => b.title === "circle")!.id }, color: "red" }),
+    ]);
+    await startListening(page);
+    await say(page, "A square inside a circle that calls the server.");
+    await expect.poll(() => aiShapes(page)).toHaveLength(4);
+    await page.evaluate(() => { (window as unknown as { __chalkEditor: { zoomToFit(): void } }).__chalkEditor.zoomToFit(); });
+    await page.waitForTimeout(2500);
+    const before = await boxes(page);
+    const byTitle = (bs: typeof before, t: string) => bs.find((b) => b.title === t)!;
+    await say(page, "Make the circle red.");
+    await expect(page.getByTestId("activity")).toContainText("Recoloured circle");
+    // Grab the circle's ring (its edge, not the square in the middle) and drag it with the mouse.
+    const at = await page.evaluate(() => {
+      type S = { id: string; meta: Record<string, unknown> };
+      const ed = (window as unknown as { __chalkEditor: { getCurrentPageShapes(): S[]; getShapePageBounds(s: S): { x: number; y: number; w: number; h: number }; pageToScreen(p: { x: number; y: number }): { x: number; y: number } } }).__chalkEditor;
+      const c = ed.getCurrentPageShapes().find((s) => s.meta.title === "circle")!;
+      const b = ed.getShapePageBounds(c);
+      return ed.pageToScreen({ x: b.x + b.w / 2, y: b.y + 6 });
+    });
+    await page.mouse.move(at.x, at.y);
+    await page.mouse.down();
+    for (let i = 1; i <= 10; i++) await page.mouse.move(at.x - 15 * i, at.y + 12 * i);
+    await page.mouse.up();
+    await page.waitForTimeout(300);
+    const after = await boxes(page);
+    const dc = { x: byTitle(after, "circle").x - byTitle(before, "circle").x, y: byTitle(after, "circle").y - byTitle(before, "circle").y };
+    expect(Math.abs(dc.x)).toBeGreaterThan(50);
+    expect(byTitle(after, "square").x - byTitle(before, "square").x).toBeCloseTo(dc.x, 0);
+    expect(byTitle(after, "square").y - byTitle(before, "square").y).toBeCloseTo(dc.y, 0);
+    const arrowOf = (bs: typeof before) => bs.find((b) => b.svg.includes("arrow: calls"))!;
+    expect(arrowOf(after)).not.toEqual(arrowOf(before));
+    await page.screenshot({ path: "test-results/hand-drag.png" });
+    // Z takes back the recolour but leaves the drawings where the teacher dropped them.
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("z");
+    await expect(page.getByTestId("mic-status")).toBeVisible();
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __chalkEditor: { getCurrentPageShapes(): { meta: Record<string, unknown> }[] } }).__chalkEditor.getCurrentPageShapes().find((s) => s.meta.title === "circle")!.meta.tone ?? null)).toBeNull();
+    const undone = await boxes(page);
+    expect(byTitle(undone, "circle")).toEqual(byTitle(after, "circle"));
+    expect(byTitle(undone, "square")).toEqual(byTitle(after, "square"));
+  });
+
+  test("a hand drag cancelled with Escape, or undone with Ctrl+Z, leaves the circle, the square inside it and the arrow exactly where they began", async ({ page }) => {
+    await fakeDeepgram(page);
+    await mockRoutes(page, [
+      plan(0.95, draw({ kind: "shape", shape: "circle", title: "circle" }, { ref: "c" }), draw({ kind: "shape", shape: "square", title: "square" }, { at: { relation: "inside", of: { ref: "c" } } }), draw({ kind: "note", style: "text", text: "Server" }, { ref: "s" }), { do: "connect", from: { ref: "c" }, to: { ref: "s" }, label: "calls" }),
+    ]);
+    await startListening(page);
+    await say(page, "A square inside a circle that calls the server.");
+    await expect.poll(() => aiShapes(page)).toHaveLength(4);
+    await page.evaluate(() => { (window as unknown as { __chalkEditor: { zoomToFit(): void } }).__chalkEditor.zoomToFit(); });
+    await page.waitForTimeout(2500);
+    const start = (await boxes(page)).map(({ title, x, y, w, h }) => ({ title, x, y, w, h }));
+    const ring = await page.evaluate(() => {
+      type S = { meta: Record<string, unknown> };
+      const ed = (window as unknown as { __chalkEditor: { getCurrentPageShapes(): S[]; getShapePageBounds(s: S): { x: number; y: number; w: number; h: number }; pageToScreen(p: { x: number; y: number }): { x: number; y: number } } }).__chalkEditor;
+      const b = ed.getShapePageBounds(ed.getCurrentPageShapes().find((s) => s.meta.title === "circle")!);
+      return ed.pageToScreen({ x: b.x + b.w / 2, y: b.y + 6 });
+    });
+    const dragTo = async (release: boolean) => {
+      await page.mouse.move(ring.x, ring.y);
+      await page.mouse.down();
+      for (let i = 1; i <= 8; i++) await page.mouse.move(ring.x - 20 * i, ring.y + 10 * i);
+      if (release) await page.mouse.up();
+    };
+    const now = async () => (await boxes(page)).map(({ title, x, y, w, h }) => ({ title, x, y, w, h }));
+    // Escape mid-drag: tldraw puts the drawing back; nothing it carried along may move twice.
+    await dragTo(false);
+    await page.keyboard.press("Escape");
+    await page.mouse.up();
+    await page.waitForTimeout(300);
+    expect(await now()).toEqual(start);
+    // A finished drag, then tldraw's own undo.
+    await dragTo(true);
+    await page.waitForTimeout(300);
+    expect(await now()).not.toEqual(start);
+    await page.keyboard.press("ControlOrMeta+z");
+    await page.waitForTimeout(300);
+    expect(await now()).toEqual(start);
+  });
+
+  test("the teacher's handwriting under a new drawing is pushed aside in one piece; Z puts it back", async ({ page }) => {
+    await fakeDeepgram(page);
+    const find = (ctx: Ctx, t: string) => ctx.board.find((b) => b.title === t)!.id;
+    await mockRoutes(page, [heading("Server"), (ctx) => plan(0.95, draw({ kind: "note", style: "text", text: "Database server" }, { at: { relation: "below", of: { id: find(ctx, "Server") } } }))]);
+    await startListening(page);
+    await say(page, "Today, the server.");
+    await expect.poll(() => aiShapes(page)).toHaveLength(1);
+    await page.waitForTimeout(1500);
+    type Ed = { getCurrentPageShapes(): { id: string; type: string; meta: Record<string, unknown> }[]; getShapePageBounds(s: unknown): { x: number; y: number; w: number; h: number }; pageToScreen(p: { x: number; y: number }): { x: number; y: number } };
+    const srv = await page.evaluate(() => {
+      const ed = (window as unknown as { __chalkEditor: Ed }).__chalkEditor;
+      const b = ed.getShapePageBounds(ed.getCurrentPageShapes().find((s) => s.meta.title === "Server")!);
+      return { a: ed.pageToScreen({ x: b.x, y: b.y + b.h + 70 }), z: ed.pageToScreen({ x: b.x + b.w, y: b.y + b.h + 70 }) };
+    });
+    // Write a "word" by hand with the pen: five short touching strokes under the heading.
+    await page.keyboard.press("d");
+    for (let i = 0; i < 5; i++) {
+      const x = srv.a.x + i * 22, y = srv.a.y;
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      for (let k = 1; k <= 6; k++) await page.mouse.move(x + k * 4, y + (k % 2 ? 18 : 0));
+      await page.mouse.up();
+    }
+    await page.keyboard.press("v");
+    const ink = () => page.evaluate(() => {
+      const ed = (window as unknown as { __chalkEditor: Ed }).__chalkEditor;
+      return ed.getCurrentPageShapes().filter((s) => s.type === "draw").map((s) => ed.getShapePageBounds(s));
+    });
+    const before = await ink();
+    expect(before).toHaveLength(5);
+    const rel = (bs: { x: number; y: number }[]) => bs.map((b) => [Math.round(b.x - bs[0]!.x), Math.round(b.y - bs[0]!.y)]);
+    await say(page, "The database sits below the server.");
+    await expect.poll(() => aiShapes(page)).toHaveLength(2);
+    const after = await ink();
+    expect(rel(after)).toEqual(rel(before)); // the word kept its shape
+    expect(after[0]!.y).toBeGreaterThan(before[0]!.y); // and moved down, out of the way
+    const db = (await boxes(page)).find((b) => b.title === "Database server")!;
+    for (const s of after) expect(apart(db, s)).toBe(true);
+    await page.screenshot({ path: "test-results/ink-pushed.png" });
+    await page.locator("body").click({ position: { x: 5, y: 400 } });
+    await page.keyboard.press("z");
+    await expect.poll(() => aiShapes(page)).toHaveLength(1);
+    expect(await ink()).toEqual(before);
+  });
+
+  test("a pointing ring still on the board when the page reloads is gone after the reload", async ({ page }) => {
+    await fakeDeepgram(page);
+    const find = (ctx: Ctx, t: string) => ctx.board.find((b) => b.title === t)!.id;
+    await mockRoutes(page, [heading("Forces"), (ctx) => plan(0.95, { do: "animate", target: { id: find(ctx, "Forces") }, motion: "point" })]);
+    await startListening(page);
+    await say(page, "Today we will learn forces.");
+    await expect.poll(() => aiShapes(page)).toHaveLength(1);
+    await say(page, "Look at this heading.");
+    const overlays = () => page.evaluate(() => (window as unknown as { __chalkEditor: { getCurrentPageShapes(): { meta: Record<string, unknown> }[] } }).__chalkEditor.getCurrentPageShapes().filter((s) => s.meta.origin === "highlight").length);
+    await expect.poll(overlays).toBe(1);
+    await page.waitForTimeout(500); // the board saves itself
+    await page.reload();
+    await page.waitForFunction(() => !!(window as unknown as { __chalkEditor?: unknown }).__chalkEditor);
+    await page.waitForTimeout(500);
+    expect(await overlays()).toBe(0);
+    expect(await aiShapes(page)).toHaveLength(1);
   });
 
   test("AI busy shows a notice and keeps listening; stop turns everything off", async ({ page }) => {

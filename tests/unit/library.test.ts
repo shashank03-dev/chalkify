@@ -175,3 +175,36 @@ describe("say-term guard", () => {
     expect(() => defineComponent({ ...base, steps: [{ id: "s", reveal: ["a"], say: ["right here"] }] })).not.toThrow();
   });
 });
+
+describe("component params the model may send", () => {
+  const parts = (id: string, version: string, params: unknown) => {
+    const c = registry.get(id, version)!;
+    return c.render(c.params.parse(params));
+  };
+  it("a number line over a huge range draws a readable number of ticks, fast (a tick per unit would hang the page)", () => {
+    for (const version of ["1.0.0", "2.0.0"]) {
+      const t = Date.now();
+      const axis = parts("cmp_number_line", version, { min: -1_000_000, max: 1_000_000 }).find((p) => p.id === "axis")!.svg;
+      expect(Date.now() - t).toBeLessThan(1000);
+      const ticks = (axis.match(/data-label=/g) ?? []).length;
+      expect(ticks).toBeGreaterThanOrEqual(5);
+      expect(ticks).toBeLessThanOrEqual(25);
+      expect(axis).toContain('data-label="0"');
+    }
+    // A small range keeps one tick per whole number.
+    const small = parts("cmp_number_line", "2.0.0", { min: -3, max: 3 }).find((p) => p.id === "axis")!.svg;
+    expect((small.match(/data-label=/g) ?? []).length).toBe(7);
+    // Points: at most 20 drawn, never a crash.
+    expect(() => parts("cmp_number_line", "2.0.0", { points: Array.from({ length: 500 }, (_, i) => ({ value: i % 5 })) })).not.toThrow();
+  });
+  it("a curve that leaves the grid and comes back is two pieces, not joined by a straight line across", () => {
+    const curve = parts("cmp_coordinate_plane", "1.0.0", { fn: "quadratic", a: 1, b: 0, c: -20 }).find((p) => p.id === "curve")!.svg;
+    const plain = renderComponentSvg({ component: "cmp_coordinate_plane", version: "1.0.0", params: { fn: "quadratic", a: 1, b: 0, c: -20 } })!;
+    expect(plain).not.toContain("NaN");
+    // Two separate strokes: one for each branch inside the grid.
+    expect(curve.length).toBeGreaterThan(0);
+    const one = parts("cmp_coordinate_plane", "1.0.0", { fn: "quadratic", a: 1, b: 0, c: 0 }).find((p) => p.id === "curve")!.svg;
+    expect((curve.match(/data-curve-piece/g) ?? []).length).toBe(2);
+    expect((one.match(/data-curve-piece/g) ?? []).length).toBe(1);
+  });
+});

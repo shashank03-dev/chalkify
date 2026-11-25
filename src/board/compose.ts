@@ -3,6 +3,7 @@
 import type { Rect } from "@contracts/types";
 import { DIAGRAM, boiled, esc } from "@/library/design";
 import { arrow, text } from "@/library/svg";
+import { HAND, handStrokes } from "@/canvas/handwriting/handwriting";
 import type { DiagramEdge, DiagramNode, Relation } from "./plan";
 
 export const COMPOSE = {
@@ -92,6 +93,8 @@ export function growDiagram(old: { nodes: DiagramNode[]; edges: DiagramEdge[] },
 }
 
 const f1 = (v: number) => Number(v.toFixed(1));
+/** Arrow labels are hand lettering at this size. */
+const LABEL_PX = 18;
 
 /** Where the segment from the centre of `r` towards `to` leaves `r`, plus a small gap. */
 export function exitPoint(r: Rect, to: { x: number; y: number }, gap = 10): { x: number; y: number } {
@@ -109,15 +112,21 @@ export function connector(a: Rect, b: Rect, label?: string): { x: number; y: num
   const p = exitPoint(a, cb), q = exitPoint(b, ca);
   // The points crossed over: the drawings overlap, there is no room for an arrow between them.
   if ((q.x - p.x) * (cb.x - ca.x) + (q.y - p.y) * (cb.y - ca.y) <= 0) return null;
-  const pad = 40;
-  const x = Math.min(p.x, q.x) - pad, y = Math.min(p.y, q.y) - pad;
-  const w = Math.ceil(Math.abs(q.x - p.x) + 2 * pad), h = Math.ceil(Math.abs(q.y - p.y) + 2 * pad);
-  const s = { x: f1(p.x - x), y: f1(p.y - y) }, e = { x: f1(q.x - x), y: f1(q.y - y) };
   const words = label?.trim();
   // The label sits above a level arrow, centred on it; beside a steep one. Never over either end.
-  const level = Math.abs(e.x - s.x) >= Math.abs(e.y - s.y), mx = (s.x + e.x) / 2, my = (s.y + e.y) / 2;
-  const caption = () => (!words ? "" : level ? text(mx, my - 14, words, 18, "middle") : text(mx + 14, my + 6, words, 18, "start"));
+  const level = Math.abs(q.x - p.x) >= Math.abs(q.y - p.y), mx = (p.x + q.x) / 2, my = (p.y + q.y) / 2;
+  const at = level ? { x: mx, y: my - 14, anchor: "middle" as const } : { x: mx + 14, y: my + 6, anchor: "start" as const };
+  // The box holds the arrow and all of its label: the svg clips whatever lies outside it.
+  const lw = words ? handStrokes(words, { fontPx: LABEL_PX, seed: "w" }).width + HAND.padLeft * LABEL_PX * 2 : 0;
+  const lx = level ? at.x - lw / 2 : at.x - HAND.padLeft * LABEL_PX;
+  const pad = 40, m = 8;
+  const x = Math.min(p.x, q.x) - pad, y = Math.min(p.y, q.y) - pad;
+  const x2 = Math.max(Math.max(p.x, q.x) + pad, words ? lx + lw + m : -Infinity), y2 = Math.max(p.y, q.y) + pad;
+  const left = Math.min(x, words ? lx - m : Infinity), top = Math.min(y, words ? at.y - LABEL_PX * 1.3 - m : Infinity);
+  const w = Math.ceil(x2 - left), h = Math.ceil(y2 - top);
+  const s = { x: f1(p.x - left), y: f1(p.y - top) }, e = { x: f1(q.x - left), y: f1(q.y - top) };
+  const caption = () => (words ? text(f1(at.x - left), f1(at.y - top), words, LABEL_PX, at.anchor) : "");
   const body = () => arrow(s.x, s.y, e.x, e.y, DIAGRAM.stroke.normal) + caption();
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-label="${esc(words ? `arrow: ${words}` : "arrow")}">${boiled(body)}</svg>`;
-  return { x, y, w, h, svg, points: [s, e] };
+  return { x: left, y: top, w, h, svg, points: [s, e] };
 }

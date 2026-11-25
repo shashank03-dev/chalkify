@@ -33,8 +33,15 @@ export const HAND = { lineHeight: 1.3, baseline: 1.08, padLeft: 0.25, space: 0.4
 /** Typographic look-alikes the model writes that the font spells differently. */
 const ALIAS: Record<string, string> = { "∆": "Δ", "‘": "'", "’": "'", "‐": "-", "‑": "-", "∗": "*", "⋅": "·", "∙": "·" };
 
-/** Glyph for a character: hand-drawn table, then the font, then its accent-free form, else "?". Never throws. */
+/** Nothing to write: a lone accent mark or an invisible format character (zero-width space, joiner, BOM). */
+const INVISIBLE = /^[\p{M}\p{Cf}]+$/u;
+
+/**
+ * Glyph for a character: hand-drawn table, then the font, then its accent-free form, else "?". A mark or an
+ * invisible character takes no room and draws nothing. Never throws.
+ */
 export function glyphOf(ch: string): [number, number[][]] {
+  if (INVISIBLE.test(ch)) return [0, []];
   const k = ALIAS[ch] ?? ch;
   const base = k.normalize("NFKD").replace(/\p{M}/gu, "");
   return HAND_GLYPHS[k] ?? EMS_TECH[k] ?? HAND_GLYPHS[base] ?? EMS_TECH[base] ?? EMS_TECH["?"];
@@ -116,8 +123,10 @@ function wrap(text: string, fontPx: number, maxW: number): { lines: string[][]; 
  * Lays text out as ordered pen strokes. Deterministic per (seed, variant); width and height depend only on
  * text, fontPx and maxWidth. Whitespace collapses; unknown characters are written as "?".
  */
-export function handStrokes(text: string, o: HandOptions): HandLayout {
-  const px = o.fontPx, seed = o.seed ?? text;
+export function handStrokes(raw: string, o: HandOptions): HandLayout {
+  // Composed form ("e" + a separate accent mark is "é", one letter), without invisible format characters (a byte-
+  // order mark would otherwise count as a space).
+  const text = raw.normalize("NFC").replace(/\p{Cf}/gu, ""), px = o.fontPx, seed = o.seed ?? raw;
   const { lines, width } = wrap(text, px, o.maxWidth ?? Infinity);
   const lay = prng(seed), pen = prng(`${variantSeed(seed, o.variant ?? 0)}:pen`);
   const shear = Math.tan(((2 + lay() * 5) * Math.PI) / 180); // one steady right lean per note, 2–7°

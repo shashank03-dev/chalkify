@@ -6,20 +6,25 @@ import fs from "node:fs";
 import { parsePlan, type Plan, type PlanTarget, type Step } from "@/board/plan";
 import type { BoardItem, Item } from "@/board/types";
 import { askAgent } from "@/server/agent";
+import { SESSION } from "@/board/session";
 
 type Row = [string, string] | [string, string, [string, string][]];
-interface Case { say: string; board?: Row[]; want: string; recent?: string; unfinished?: boolean; check?: (p: Plan) => string | null }
+interface Case { say: string; board?: Row[]; want: string; recent?: string; earlier?: string; unfinished?: boolean; check?: (p: Plan) => string | null }
 
 const TREE: Row = ["diagram", "Binary tree", [["root", "Root"], ["left", "Left child"], ["right", "Right child"]]];
 const FMA: Row = ["formula", "F = ma", [["v1", "F: net force"], ["v2", "m: mass"]]];
 const LESSON: Row[] = [["note", "Forces"], TREE, FMA];
 const FLOW: Row[] = [["diagram", "App request flow", [["u", "user"], ["p", "phone"], ["s", "server"]]]];
+const COMPOSED: Row[] = [["shape", "circle"], ["shape", "square inside circle"]];
 const noLabel = (p: Plan) => (p.steps.some((s) => s.do === "draw" && s.item.kind === "shape" && s.item.label) ? "shape got a label nobody said" : null);
 
 const CASES: Case[] = [
   // Teaching
   { say: "Good morning everyone, please settle down.", want: "nothing" },
-  { say: "Today we will learn Newton's second law.", want: "heading" },
+  // A topic announced: the heading and one picture of its core (a formula for a law); never more than that.
+  { say: "Today we will learn Newton's second law.", want: "heading(\\+(formula|picture|diagram|component|doodle)(@below)?)?" },
+  { say: "Today we will talk about the French Revolution.", want: "heading\\+(picture|diagram)(@below)?" },
+  { say: "Let's learn about the water cycle today.", want: "heading\\+(doodle|picture|component)(@below)?" },
   { say: "The net force on an object equals its mass times its acceleration, F equals m a.", board: [["note", "Newton's Second Law"]], want: "formula(@below)?" },
   { say: "Now picture a block resting on an inclined plane at thirty degrees, with gravity pulling it down.", board: [["note", "Newton's Second Law"]], want: "component(@below)?" },
   { say: "Okay, does anyone have a question?", board: [["note", "Newton's Second Law"]], want: "nothing" },
@@ -47,10 +52,13 @@ const CASES: Case[] = [
   { say: "Draw a triangle with the word roof under it.", want: "shape", check: (p) => (p.steps.some((s) => s.do === "draw" && s.item.kind === "shape" && /roof/i.test(s.item.label ?? "")) ? null : "label roof missing") },
   { say: "Draw a book.", want: "picture|doodle" },
   { say: "Make the circle red.", board: [["shape", "circle"]], want: "change:color:s1" },
+  { say: "Draw another circle.", board: [["shape", "circle"]], want: "shape(@(right_of|left_of|above|below))?", check: noLabel },
   // Product demo: no invention, build up one flow
   { say: "Today I want to show you how our app works.", want: "heading" },
   { say: "The user opens the app on their phone and the phone sends the request to our server.", want: "picture|diagram" },
   { say: "And then the server checks the user in the database.", board: FLOW, want: "add_to:s1" },
+  // EARLIER gives the whole story: "it" is the water from before RECENT.
+  { say: "And then it falls back down as rain.", earlier: "Today we learn the water cycle. The sun heats the sea and the water evaporates and rises into the clouds.", board: [["diagram", "Water cycle", [["s", "sun"], ["e", "evaporation"], ["c", "clouds"]]]], want: "add_to:s1(\\+animate:\\w+:s1)?" },
   { say: "And the server sends the answer back to the phone.", board: FLOW, want: "add_to:s1(\\+animate:flow:s1)?|animate:flow:s1|connect" },
   { say: "and then the server", board: FLOW, unfinished: true, want: "nothing" },
   { say: "So the request travels from the phone to the server and back again.", board: FLOW, want: "animate:flow:s1" },
@@ -58,6 +66,14 @@ const CASES: Case[] = [
   { say: "And the earth keeps spinning on its axis, once every day.", board: [["doodle", "Earth"]], want: "animate:spin:s1" },
   { say: "Draw an arrow from the sun to the flower.", board: [["doodle", "Sun"], ["doodle", "Flower"]], want: "connect" },
   { say: "Put that on the board.", recent: "Ohm's law says voltage equals current times resistance. Put that on the board.", want: "formula" },
+  // A drawing inside another is its own line; a part is never widened to the whole drawing
+  { say: "Make the square red.", board: COMPOSED, want: "change:color:s2" },
+  { say: "Erase the square.", board: COMPOSED, want: "erase:it:s2" },
+  { say: "Make the circle bigger.", board: COMPOSED, want: "change:bigger:s1" },
+  // "it" is the newest line: the square, which is what was just drawn
+  { say: "Make it bigger.", board: COMPOSED, want: "change:bigger:s2" },
+  { say: "Make the server blue.", board: FLOW, want: "change:color:s1\\.s" },
+  { say: "Remove the server from the diagram.", board: FLOW, want: "erase:it:s1\\.s" },
 ];
 
 const kindOf = (i: Item) => (i.kind === "diagram" && i.nodes.filter((n) => n.icon).length * 2 >= i.nodes.length ? "picture" : i.kind === "note" && i.style === "heading" ? "heading" : i.kind);
@@ -74,6 +90,9 @@ function badEdge(p: Plan, board: BoardItem[]): string | null {
   }
   return null;
 }
+
+/** An erase the session would skip: not sure enough to run (SESSION.commitAt), so a real order would do nothing. */
+const unsureErase = (p: Plan) => (p.steps.some((s) => s.do === "erase" && s.what !== "last") && p.sure < SESSION.commitAt ? `erase not sure enough to run (sure ${p.sure})` : null);
 
 function summary(p: Plan, board: BoardItem[]): string {
   if (!p.steps.length) return "nothing";
@@ -107,7 +126,7 @@ it("agent decision quality", async () => {
       const why: string[] = []; // failed attempts, in the pool's terms
       for (let attempt = 0; attempt < 3 && !calls; attempt++) {
         const key = keys[call++ % keys.length]!; // spread over the keys (separate projects), like the pool
-        const a = await askAgent({ recent: c.recent ?? c.say, fresh: c.say, board, ...(c.unfinished ? { unfinished: true } : {}) }, { key, model }, fetch, AbortSignal.timeout(20000));
+        const a = await askAgent({ recent: c.recent ?? c.say, fresh: c.say, board, ...(c.earlier ? { earlier: c.earlier } : {}), ...(c.unfinished ? { unfinished: true } : {}) }, { key, model }, fetch, AbortSignal.timeout(20000));
         if (a.ok) ({ calls, turns } = a);
         else { why.push(a.kind); await new Promise((res) => setTimeout(res, 1500)); }
       }
@@ -115,7 +134,7 @@ it("agent decision quality", async () => {
       ms += took; n++;
       const plan = parsePlan(calls ?? [], board, { text: c.recent ?? c.say, unfinished: c.unfinished });
       const got = calls ? summary(plan, board) : `(no answer: ${why.join(", ")})`;
-      const extra = calls ? (c.check?.(plan) ?? badEdge(plan, board)) : null;
+      const extra = calls ? (c.check?.(plan) ?? badEdge(plan, board) ?? unsureErase(plan)) : null;
       const ok = !!calls && new RegExp(`^(${c.want})$`).test(got) && !extra;
       if (ok) pass++;
       out.push(`${ok ? "PASS" : "FAIL"} ${String(took).padStart(5)}ms ${turns}turn want=${c.want.padEnd(12)} got=${got}${extra ? ` (${extra})` : ""} | ${c.say.slice(0, 60)} | plan="${plan.plan.slice(0, 120)}" sure=${plan.sure} calls=${JSON.stringify(calls).slice(0, 500)}`);

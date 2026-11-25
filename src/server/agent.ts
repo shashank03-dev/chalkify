@@ -41,22 +41,37 @@ async function turn(lane: { key: string; model: string }, contents: unknown[], a
   return { ok: true, body };
 }
 
+/** The answer wrote only a heading although its analyze plan says it will also draw something. */
+function stoppedAfterHeading(calls: ToolCall[]): boolean {
+  const acts = calls.filter((c) => c.name !== "analyze");
+  const plan = String((calls.find((c) => c.name === "analyze")?.args as { plan?: unknown } | undefined)?.plan ?? "");
+  return acts.length === 1 && acts[0]!.name === "write" && (acts[0]!.args as { style?: unknown }).style === "heading" && /\b(draw|picture|diagram|doodle|component|icon)/i.test(plan);
+}
+
 const callsOf = (b: Body): ToolCall[] => (b.candidates?.[0]?.content?.parts ?? []).flatMap((p) => (p.functionCall ? [{ name: p.functionCall.name, args: p.functionCall.args ?? {} }] : []));
 
-export async function askAgent(ctx: DecideContext, lane: { key: string; model: string }, fetchFn: typeof fetch, signal: AbortSignal): Promise<AgentAnswer> {
+/** `onSecondCall`: the answer needs a second request (the pool counts it against the lane's limits). */
+export async function askAgent(ctx: DecideContext, lane: { key: string; model: string }, fetchFn: typeof fetch, signal: AbortSignal, onSecondCall: () => void = () => undefined): Promise<AgentAnswer> {
   try {
     const user = { role: "user", parts: [{ text: agentUserPrompt(ctx) }] };
     const first = await turn(lane, [user], null, fetchFn, signal);
     if (!first.ok) return first;
     const calls = callsOf(first.body);
-    if (calls.some((c) => c.name !== "analyze")) return { ok: true, calls, turns: 1 };
+    const acts = calls.filter((c) => c.name !== "analyze");
+    const stopped = stoppedAfterHeading(calls);
+    if (acts.length && !stopped) return { ok: true, calls, turns: 1 };
     const model = first.body.candidates?.[0]?.content;
     if (!calls.length || !model?.parts) return { ok: false, kind: "busy" }; // no tool call at all: let another lane try
-    // Only analyzed: hand its calls back (with their thought signatures) and ask for the actions.
-    const responses = model.parts.filter((p) => p.functionCall).map((p) => ({ functionResponse: { name: p.functionCall!.name, ...(p.functionCall!.id ? { id: p.functionCall!.id } : {}), response: { ok: true, next: "Now make the tool calls that carry out this plan (or call nothing)." } } }));
+    // Only analyzed, or wrote the heading and stopped before the picture its plan names (measured 2026-11-25 on a
+    // topic announced): hand its calls back (with their thought signatures) and ask for the rest.
+    const next = stopped ? "The heading is written. Now make the rest of the calls your plan names (or call nothing)." : "Now make the tool calls that carry out this plan (or call nothing).";
+    const responses = model.parts.filter((p) => p.functionCall).map((p) => ({ functionResponse: { name: p.functionCall!.name, ...(p.functionCall!.id ? { id: p.functionCall!.id } : {}), response: { ok: true, next } } }));
+    onSecondCall();
     const second = await turn(lane, [user, { role: "model", parts: model.parts }, { role: "user", parts: responses }], ACTIONS(), fetchFn, signal);
     if (!second.ok) return second;
-    return { ok: true, calls: [...calls, ...callsOf(second.body)], turns: 2 };
+    // A call it already made (the heading again) is not made twice.
+    const seen = new Set(calls.map((c) => JSON.stringify(c)));
+    return { ok: true, calls: [...calls, ...callsOf(second.body).filter((c) => !seen.has(JSON.stringify(c)))], turns: 2 };
   } catch {
     return { ok: false, kind: "busy" }; // timeout or network error
   }

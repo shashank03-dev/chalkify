@@ -22,8 +22,11 @@ export type CameraOp = (typeof CAMERA_OPS)[number];
 export const ERASE = ["it", "all", "last"] as const;
 export const SIZES = ["bigger", "smaller"] as const;
 
-/** Steps kept per answer, nodes per add_to, nodes per diagram. */
-export const PLAN = { maxSteps: 8, maxAddNodes: 6, maxNodes: 8 } as const;
+/**
+ * Steps kept per answer, nodes per add_to, nodes per diagram. `unanalyzed`: how sure an answer counts as when it
+ * skipped analyze: enough to draw (SESSION.minSure), never enough to erase (SESSION.commitAt).
+ */
+export const PLAN = { maxSteps: 8, maxAddNodes: 6, maxNodes: 8, unanalyzed: 0.7 } as const;
 
 /** A drawing already on the board ({ id, part? }) or one made earlier in the same plan ({ ref, part? }). */
 export type PlanTarget = Target | { ref: string; part?: string };
@@ -122,7 +125,7 @@ function writeItem(w: z.infer<typeof Write>): Item {
   return { kind: "note", style: w.style === "heading" ? "heading" : "text", text: w.text.slice(0, LIMITS.note), ...(w.color ? { color: w.color } : {}) };
 }
 
-function componentItem(c: z.infer<typeof DrawComponent>): Item | null {
+function componentItem(c: { component: string; params_json?: string; title?: string }): Item | null {
   let params: unknown = {};
   try {
     params = c.params_json ? JSON.parse(c.params_json) : {};
@@ -139,15 +142,16 @@ function componentItem(c: z.infer<typeof DrawComponent>): Item | null {
  * ("a square inside the circle": draw circle ref c1, then draw square at inside c1).
  */
 export function parsePlan(calls: ToolCall[], board: BoardItem[], said?: { text: string; unfinished?: boolean }): Plan {
-  const plan: Plan = { heard: "", plan: "", sure: 0.8, steps: [] };
+  const plan: Plan = { heard: "", plan: "", sure: PLAN.unanalyzed, steps: [] };
   /** Nodes kept only when said: always for add_to, for every diagram when FRESH is half a sentence. */
   const keepSaid = <T extends { label: string }>(nodes: T[], strict: boolean) => (said && strict ? nodes.filter((n) => grounded(n.label, said.text)) : nodes);
   const half = !!said?.unfinished;
   const refs = new Set<string>();
-  const target = (s: string | undefined): PlanTarget | null => {
+  /** `exact`: a part that is not on the board fails, instead of meaning the whole drawing (erase and change). */
+  const target = (s: string | undefined, exact = false): PlanTarget | null => {
     if (!s) return null;
     const onBoard = resolveRef(s, board);
-    if (onBoard) return onBoard;
+    if (onBoard) return exact && /^s\d+\./i.test(s.trim()) && !("part" in onBoard) ? null : onBoard;
     const m = /^([a-z][a-z0-9_]{0,15})(?:\.(.+))?$/i.exec(s.trim());
     if (!m || !refs.has(m[1]!)) return null;
     return m[2] ? { ref: m[1]!, part: m[2] } : { ref: m[1]! };
@@ -184,7 +188,8 @@ export function parsePlan(calls: ToolCall[], board: BoardItem[], said?: { text: 
       }
       case "draw_picture": {
         const p = DrawPicture.safeParse(a);
-        if (p.success) step = draw(pictureItem(p.data.picture, p.data.label, p.data.title), p.data.ref, p.data.at);
+        // A LIBRARY id under the picture tool is still the right drawing (seen live both ways round).
+        if (p.success) step = draw(pictureItem(p.data.picture, p.data.label, p.data.title) ?? componentItem({ component: p.data.picture, title: p.data.title }), p.data.ref, p.data.at);
         break;
       }
       case "draw_diagram": {
@@ -200,7 +205,8 @@ export function parsePlan(calls: ToolCall[], board: BoardItem[], said?: { text: 
       }
       case "draw_component": {
         const p = DrawComponent.safeParse(a);
-        if (p.success) step = draw(componentItem(p.data), p.data.ref, p.data.at);
+        // A DOODLE or ICON id under the library tool ("plant-cell", seen live): draw that picture.
+        if (p.success) step = draw(componentItem(p.data) ?? pictureItem(p.data.component, undefined, p.data.title), p.data.ref, p.data.at);
         break;
       }
       case "add_to": {
@@ -233,7 +239,7 @@ export function parsePlan(calls: ToolCall[], board: BoardItem[], said?: { text: 
       }
       case "change": {
         const p = Change.safeParse(a);
-        const t = p.success ? target(p.data.target) : null;
+        const t = p.success ? target(p.data.target, true) : null;
         const where = p.success ? place(p.data.move) : null;
         if (p.success && t && where !== null && (where || p.data.size || p.data.color || p.data.label)) {
           step = { do: "change", target: t, ...(where ? { at: where } : {}), ...(p.data.size ? { size: p.data.size } : {}), ...(p.data.color ? { color: p.data.color } : {}), ...(p.data.label ? { label: p.data.label } : {}) };
@@ -259,7 +265,7 @@ export function parsePlan(calls: ToolCall[], board: BoardItem[], said?: { text: 
         const p = Erase.safeParse(a);
         if (!p.success) break;
         if (p.data.what === "it") {
-          const t = target(p.data.target);
+          const t = target(p.data.target, true);
           if (t) step = { do: "erase", what: "it", target: t };
         } else step = { do: "erase", what: p.data.what };
         break;

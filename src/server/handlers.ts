@@ -1,6 +1,6 @@
 // Logic behind /api/asr/token and /api/board/decide, with injectable deps so it is testable outside Next.
 import { z } from "zod";
-import { ITEM_KINDS, PARTS_MAX } from "@/board/types";
+import { ITEM_KINDS, PARTS_MAX, SENT } from "@/board/types";
 import { decideWithPool } from "./gemini";
 import type { Pool } from "./pool";
 import { guard, RateLimiter, readJson, GUARD } from "./guard";
@@ -66,8 +66,9 @@ const Ctx = z.object({
   recent: z.string().max(4000),
   fresh: z.string().trim().min(1).max(2000),
   unfinished: z.boolean().optional(),
-  board: z.array(z.object({ id: z.string().max(80), kind: z.enum(ITEM_KINDS), title: z.string().max(200), heading: z.boolean().optional(), key: z.string().max(400).optional(), inView: z.boolean().optional(),
-    parts: z.array(z.object({ id: z.string().max(40), label: z.string().max(60) })).max(PARTS_MAX).optional() })).max(20),
+  earlier: z.string().max(2000).optional(),
+  board: z.array(z.object({ id: z.string().max(SENT.id), kind: z.enum(ITEM_KINDS), title: z.string().max(SENT.title), heading: z.boolean().optional(), inView: z.boolean().optional(),
+    parts: z.array(z.object({ id: z.string().max(SENT.partId), label: z.string().max(SENT.partLabel) })).max(PARTS_MAX).optional() })).max(20),
 });
 
 export async function decideHandler(req: Request, d: Deps): Promise<Response> {

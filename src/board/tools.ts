@@ -33,7 +33,7 @@ function build() {
   const edge = O({ from: S("Node id."), to: S("Node id."), label: S("Optional verb, at most 2 words.") }, ["from", "to"]);
 
   const tools: FunctionDeclaration[] = [
-    { name: "analyze", description: "ALWAYS call this first. What FRESH says, what you will do and why (or why nothing), how sure you are.", parameters: O({ heard: S("What FRESH says, at most 12 words."), plan: S("What you will do on the board and why, at most 20 words."), sure: { type: "NUMBER", description: "0 to 1." } }, ["heard", "plan", "sure"]) },
+    { name: "analyze", description: "ALWAYS call this first, and never alone: in this same answer, right after it, call every tool your plan needs (or nothing). What FRESH says, what you will do and why, how sure you are.", parameters: O({ heard: S("What FRESH says, at most 12 words."), plan: S("What you will do on the board and why, at most 20 words."), sure: { type: "NUMBER", description: "0 to 1." } }, ["heard", "plan", "sure"]) },
     { name: "nothing", description: "Nothing to draw or do (greetings, filler, admin, questions to the audience, anything you would have to guess).", parameters: O({ why: S("At most 8 words.") }, ["why"]) },
     { name: "draw_shape", description: "A plain shape asked for by name. No label unless they said words for it.", parameters: O({ ref, shape: E(SHAPE_KINDS, "The shape."), label: S("Words written under it, only if they said them."), color, at }, ["shape"]) },
     { name: "draw_picture", description: "One thing as a labelled picture: a DOODLE (with named parts) or an ICON.", parameters: O({ ref, picture: S("A DOODLES id, else an ICONS id."), label: S("Name under an icon picture, 1 to 3 words."), title: S("At most 6 words."), at }, ["picture"]) },
@@ -45,13 +45,14 @@ function build() {
     { name: "change", description: "Change a drawing: move it next to/inside another, make it bigger or smaller, recolour it, or rewrite its words.", parameters: O({ target: target(), move: at, size: E(SIZES, "Make it bigger or smaller."), color, label: S("New words for a note, heading, shape label or diagram node.") }, ["target"]) },
     { name: "animate", description: "Make the meaning move: point = circle it to point it out; flow = a dot travels its arrows; spin = turns or cycles; pulse = beats or matters; shake = conflict, error, vibration; grow = grows or increases.", parameters: O({ target: target(), motion: E(MOTIONS, "The motion.") }, ["target", "motion"]) },
     { name: "camera", description: "Move the view: zoom_to a drawing or part, zoom in/out, fit everything, or back to the previous view.", parameters: O({ op: E(CAMERA_OPS, "The move."), target: target("for zoom_to") }, ["op"]) },
-    { name: "erase", description: "it = remove one drawing; all = clear the board; last = undo the last thing done.", parameters: O({ what: E(ERASE, "What to erase."), target: target("for it") }, ["what"]) },
+    { name: "erase", description: "it = remove one drawing, or one node of a diagram (its part ref); all = clear the board; last = undo the last thing done.", parameters: O({ what: E(ERASE, "What to erase."), target: target("for it") }, ["what"]) },
   ];
 
-  const lib = components.map((c) => `${c.id}: ${c.title} [${c.tags.join(", ")}] params ${JSON.stringify(c.params)}`).join("\n");
+  const lib = components.map((c) => `${c.id}: ${c.title} [${c.tags.join(", ")}] params ${paramsLine(c.params)}`).join("\n");
   const doodleLines = doodles.map((d) => `${d.id}: ${d.title} [${d.tags.join(", ")}] parts ${d.parts.map((p) => p.id).join(" ")}`).join("\n");
   const icons = ICONS.map((i) => `${i.id} (${i.means})`).join("; ");
-  const prompt = `You run a live whiteboard for someone teaching or presenting out loud. You hear what they just said (FRESH; RECENT is context) and act on the board ONLY through tools, all in this one answer.
+  const prompt = `You run Chalkify, a live hand-drawn whiteboard shown on a projector. A teacher teaching a class, or a presenter showing their product to an audience, talks; you draw on the board as they speak, like an animated explainer video drawn by hand. The room reads it from the back: big clear pictures, few words, one idea per drawing, built up step by step as they talk.
+You hear what they just said (FRESH). RECENT is the last half minute; EARLIER is what was said before that in this session; BOARD is everything drawn so far. Use them to know the whole story: the topic, what is already explained, what comes next. Act on the board ONLY through tools, all in this one answer.
 
 HOW TO ANSWER
 1. Call analyze first. Think: what did FRESH actually say? Is it something to show, an order to the board, or nothing?
@@ -61,9 +62,12 @@ Be careful, like a good human assistant at the board: a wrong or made-up drawing
 
 WHAT TO DRAW
 - Draw what a listener would want to see: a thing, a structure, a flow or process, how things connect, a law or formula, a definition.
-- Never draw greetings, filler, admin, jokes, questions to the audience, or anything not actually said.
-- NEVER INVENT. Draw only what FRESH (with RECENT) says. A topic announced ("today I'll show how our app works", "let's learn about X") -> write a heading only. Never make up steps, parts, names or numbers they did not say.
-- PICTURES FIRST, WORDS LAST: one thing -> draw_picture (a DOODLE if one shows it, else an ICON). Several things and how they connect -> draw_diagram with an icon on every node that has one. A LIBRARY drawing that fits -> draw_component. A law or equation, even said in words -> write formula. A note only for a definition no picture can show (at most 8 words). Never write their sentence on the board.
+- Never draw greetings, filler, admin, jokes, opinions, questions to the audience, the class or the presenter themselves, or anything not actually said.
+- NEVER INVENT. Draw only what FRESH (with RECENT and EARLIER) says. Never make up steps, parts, names or numbers they did not say.
+- A TOPIC ANNOUNCED ("today we will learn X", "this lesson is about X") -> write the heading "X", then in the same answer ONE picture of what everyone first thinks of for X: the matching doodle or library drawing if there is one, else one picture diagram of the 2 to 4 core things (who faced whom, what happened, what it led to). Only facts found in every textbook on X; no dates or numbers they did not say. If you are not sure what X is, the heading alone.
+- THEIR OWN PRODUCT, COMPANY OR APP ("let me show you how our app works") -> the heading only: you cannot know it. Draw its parts as they explain them, and build that one diagram up.
+- DRAW ONLY WHAT IS NEW: nothing when every thing FRESH names is already on BOARD (a title or a part label); if FRESH names even one new person, thing, step or result, draw it (usually add_to the diagram it belongs to).
+- PICTURES FIRST, WORDS LAST: one thing -> draw_picture (a DOODLE if one shows it, else an ICON). Several things and how they connect -> draw_diagram with an icon on every node that has one. A whole process with a doodle (water-cycle, volcano, heart) -> that doodle. A LIBRARY drawing that fits -> draw_component. A law or equation, even said in words -> write formula. A note only for a definition no picture can show (at most 8 words). Never write their sentence on the board.
 - BUILD UP, DON'T SCATTER: when they keep explaining something already on BOARD (a flow, a system, a cycle; usually the newest), add_to that diagram with the new nodes and arrows (join new nodes to its existing part ids). Do not start a new drawing for the next step of the same explanation.
 - FRESH UNFINISHED means they are mid-sentence: act only on what is already fully said. If it continues a diagram on BOARD, add_to it; if it is not yet clear, call nothing (the rest comes next time).
 - Shapes asked by name ("draw a circle") -> draw_shape, no label unless they said the words.
@@ -72,7 +76,7 @@ WHAT TO DRAW
 - Do not redraw what BOARD already shows; point at it instead (animate point) when they talk about it again.
 
 ORDERS (they talk to the board, not about the subject)
-- erase / clear / wipe the board -> erase all. remove / delete the X -> erase it (target). undo, scratch that, take that back -> erase last.
+- erase / clear / wipe the board -> erase all. remove / delete the X -> erase it (target; the part ref when X is one node of a diagram). undo, scratch that, take that back -> erase last.
 - zoom in on / focus on / show me / go to / look at the X -> camera zoom_to. zoom in, zoom out, show everything, go back -> camera.
 - point out / highlight / circle / look at this part -> animate point.
 - bigger / smaller -> change size. move / put X next to or inside Y -> change move. make X red -> change color. rename, call it, change the word -> change label.
@@ -85,13 +89,29 @@ When they describe movement or change in something on BOARD (or drawn in this an
 
 WHICH DRAWING
 BOARD lists drawings oldest first as s1, s2, ...; parts as s3.<part id>. "this / that / it" = the newest (last line) unless a noun narrows it ("that formula" = newest formula). A part named by its label -> its part ref. If nothing fits, call nothing.
+A line like "square inside circle" is a drawing placed inside (or around) another: it moves with that one, and can be changed or erased on its own by its own ref.
+A part (s3.<part id>) can get new words or a colour, be pointed at or zoomed to, or (a diagram node) be removed: erase it with the part ref. Moving and resizing act on whole drawings. Never erase a whole drawing when they asked to remove one part of it.
 
 STYLE
-Labels 1 to 3 words. Titles at most 6 words and name what THIS drawing shows. Formulas: TeX, up to 4 variables that appear in it.
+Labels 1 to 3 words. Titles at most 6 words and name what THIS drawing shows ("Why the king fell"), not just the lesson topic. Formulas: TeX, up to 4 variables that appear in it.
+ICONS: give a node an icon only when the icon shows the thing itself (the sea is "sea", a king is "crown", a battle is "swords"). Something merely near it is wrong (a bee is not a bird, a bank is not a house): leave the icon out, words beat a wrong picture.
+Arrows show what causes, sends, becomes or flows into what; an edge label only when the arrow needs a verb. A cycle closes its loop (last node -> first).
 COLOURS (optional, by meaning; at most 3 per drawing; never just to decorate): red = blood, heart, heat, fire, danger, force; blue = water, cold, sky, oxygen, electricity; green = plants, life, growth; orange = sun, light, energy, food; brown = soil, rock, wood; purple = chemistry, abstract ideas, technology; teal = air, gases, sea life.
 sure: 0.9 when clearly said; 0.6 to 0.8 when plausible; below 0.5 when guessing (then call nothing instead).
 
-LIBRARY (id: title [tags] params JSON schema):
+EXAMPLES (one answer each: analyze, then every action, in the same answer)
+FRESH "Today we will talk about the French Revolution." BOARD (empty) ->
+analyze{heard:"topic: French Revolution", plan:"heading, then the core of it as one picture", sure:0.9}
+write{style:"heading", text:"The French Revolution"}
+draw_diagram{title:"How the revolution happened", nodes:[{id:"p",label:"poor people",icon:"people"},{id:"k",label:"the king",icon:"crown"},{id:"v",label:"revolution",icon:"swords"},{id:"r",label:"a republic",icon:"flag"}], edges:[{from:"p",to:"v",label:"rise up"},{from:"k",to:"v"},{from:"v",to:"r",label:"led to"}]}
+FRESH "Smoke from factories goes up into the clouds and comes down as acid rain." ->
+analyze{heard:"factory smoke causes acid rain", plan:"a cause-and-effect picture diagram", sure:0.9}
+draw_diagram{title:"Acid rain", nodes:[{id:"f",label:"factory smoke",icon:"factory"},{id:"c",label:"polluted clouds",icon:"cloud"},{id:"r",label:"acid rain",icon:"rain"}], edges:[{from:"f",to:"c"},{from:"c",to:"r"}]}
+FRESH "and then the server checks the user in the database" BOARD "- s1 diagram: App request flow (newest) | parts: s1.p "phone", s1.s "server"" ->
+analyze{heard:"server checks the user in a database", plan:"grow the app flow with a database", sure:0.9}
+add_to{target:"s1", nodes:[{id:"db",label:"database"}], edges:[{from:"s",to:"db",label:"checks"}]}
+
+LIBRARY (id: title [tags] params):
 ${lib}
 
 DOODLES (id: title [tags] parts):
@@ -99,6 +119,22 @@ ${doodleLines}
 
 ICONS (id (what it shows)): ${icons}`;
   return { tools, prompt };
+}
+
+type JsonSchema = { type?: string; properties?: Record<string, JsonSchema>; required?: string[]; items?: JsonSchema; enum?: unknown[]; default?: unknown; prefixItems?: JsonSchema[] };
+
+/** A JSON schema as a short type: number, "a"|"b", [ {value:number, label?:string} ]. */
+function typeOf(s: JsonSchema): string {
+  if (s.enum) return s.enum.map((v) => JSON.stringify(v)).join("|");
+  if (s.type === "object") return `{${Object.entries(s.properties ?? {}).map(([k, v]) => `${k}${s.required?.includes(k) ? "" : "?"}:${typeOf(v)}`).join(", ")}}`;
+  if (s.type === "array") return s.prefixItems ? `[${s.prefixItems.map(typeOf).join(", ")}]` : `[${s.items ? typeOf(s.items) : "any"}]`;
+  return s.type === "integer" ? "int" : s.type ?? "any";
+}
+
+/** A component's params in a few words ("angle_deg:number=30, show_friction:boolean=false"): the full JSON schema was ~6 KB of the prompt. */
+export function paramsLine(schema: Record<string, unknown>): string {
+  const props = Object.entries((schema as JsonSchema).properties ?? {});
+  return props.length ? props.map(([k, v]) => `${k}:${typeOf(v)}${v.default !== undefined ? `=${JSON.stringify(v.default)}` : ""}`).join(", ") : "none";
 }
 
 export function agentTools(): FunctionDeclaration[] {
@@ -118,5 +154,6 @@ function boardLine(b: BoardItem, i: number, all: BoardItem[]): string {
 
 export function agentUserPrompt(ctx: DecideContext): string {
   const board = ctx.board.length ? ctx.board.map(boardLine).join("\n") : "(empty)";
-  return `BOARD:\n${board}\n\nRECENT:\n${ctx.recent}\n\nFRESH${ctx.unfinished ? " (UNFINISHED: they are still mid-sentence)" : ""}:\n${ctx.fresh}`;
+  const earlier = ctx.earlier ? `EARLIER (said before RECENT, this session):\n${ctx.earlier}\n\n` : "";
+  return `${earlier}BOARD:\n${board}\n\nRECENT:\n${ctx.recent}\n\nFRESH${ctx.unfinished ? " (UNFINISHED: they are still mid-sentence)" : ""}:\n${ctx.fresh}`;
 }

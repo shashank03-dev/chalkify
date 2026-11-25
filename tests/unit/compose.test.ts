@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { arrowRoom, COMPOSE, connector, exitPoint, growDiagram, placeRect } from "@/board/compose";
 import { text } from "@/library/svg";
+import { handStrokes } from "@/canvas/handwriting/handwriting";
 import { FLOW, flowOrder, flowSvg, MOVES, moveTiming } from "@/canvas/animation/meaning";
 
 const OF = { x: 100, y: 100, w: 200, h: 100 };
@@ -86,9 +87,19 @@ describe("connector and exitPoint", () => {
     expect(c.svg).toContain("data-stroke");
     expect(c.svg).toContain('aria-label="arrow: sends"');
     expect(c.svg).not.toContain("NaN");
-    expect(c.points).toEqual([{ x: 40, y: 40 }, { x: 320, y: 40 }]);
-    expect({ x: c.x, y: c.y, w: c.w, h: c.h }).toEqual({ x: 70, y: 10, w: 360, h: 80 });
-    expect(connector({ x: 0, y: 0, w: 100, h: 100 }, { x: 0, y: 300, w: 100, h: 100 })!.svg).toContain('aria-label="arrow"');
+    // From 10 px off one drawing to 10 px off the other, level; the box reaches up past the pad to hold the label.
+    const [s0, e0] = c.points as [{ x: number; y: number }, { x: number; y: number }];
+    expect([s0.x + c.x, e0.x + c.x, s0.y + c.y, e0.y]).toEqual([110, 390, 50, s0.y]);
+    expect(c.x).toBe(70);
+    expect(c.y).toBeLessThan(10);
+    expect(c.w).toBe(360);
+    const plain = connector({ x: 0, y: 0, w: 100, h: 100 }, { x: 0, y: 300, w: 100, h: 100 })!;
+    expect(plain.svg).toContain('aria-label="arrow"');
+    expect(plain.w).toBe(80); // a steep arrow with no label: just the pad either side
+    // A steep arrow's label is written beside it: the box widens to hold every letter (the svg clips the rest).
+    const steep = connector({ x: 0, y: 0, w: 100, h: 100 }, { x: 0, y: 300, w: 100, h: 100 }, "sends the request")!;
+    expect(steep.w).toBeGreaterThan(40 + 14 + handStrokes("sends the request", { fontPx: 18, seed: "w" }).width);
+    expect(steep.x).toBe(plain.x);
     expect(connector({ x: 0, y: 0, w: 100, h: 100 }, { x: 50, y: 50, w: 100, h: 100 })).toBeNull();
   });
 });

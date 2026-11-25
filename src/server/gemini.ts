@@ -18,8 +18,8 @@ export type PoolResult = (Extract<DecideResult, { ok: true }> & { via: string; r
 
 type Attempt = { kind: "ok"; calls: Parameters<typeof parsePlan>[0] } | { kind: Exclude<Outcome, "ok"> };
 
-async function attempt(ctx: DecideContext, lane: Lane, fetchFn: typeof fetch, signal: AbortSignal): Promise<Attempt> {
-  const a = await askAgent(ctx, lane, fetchFn, signal);
+async function attempt(ctx: DecideContext, lane: Lane, pool: Pool, fetchFn: typeof fetch, signal: AbortSignal): Promise<Attempt> {
+  const a = await askAgent(ctx, lane, fetchFn, signal, () => pool.start(lane)); // a second call is a second request
   return a.ok ? { kind: "ok", calls: a.calls } : { kind: a.kind };
 }
 
@@ -51,7 +51,7 @@ export async function decideWithPool(ctx: DecideContext, pool: Pool, o: { fetchF
       ctrls.push(c);
       timers.push(setTimeout(() => c.abort(), GEMINI.timeoutMs));
       const started = now();
-      void attempt(ctx, lane, fetchFn, c.signal).then((a) => {
+      void attempt(ctx, lane, pool, fetchFn, c.signal).then((a) => {
         pending--;
         if (settled) return; // cancelled because another lane won: says nothing about this lane
         pool.report(lane, a.kind, now() - started);

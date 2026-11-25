@@ -47,7 +47,8 @@ export function BoardPage() {
     // Dev and e2e only: lets Playwright read the camera and shapes. Never in production builds.
     if (process.env.NODE_ENV !== "production") (window as unknown as { __chalkEditor?: Editor }).__chalkEditor = editor;
     const camera = new CameraFollow(editor, Date.now, reducedMotion);
-    const s = new BoardSession({ decide: (ctx) => postDecide(ctx), board: new TldrawBoardPort(editor, camera, { reducedMotion }), clock });
+    const port = new TldrawBoardPort(editor, camera, { reducedMotion });
+    const s = new BoardSession({ decide: (ctx) => postDecide(ctx), board: port, clock });
     sessionRef.current = s;
     const offSession = s.subscribe(setSession);
 
@@ -69,6 +70,7 @@ export function BoardPage() {
       offMic();
       listener.stop();
       s.dispose();
+      port.dispose();
       camera.dispose();
       sessionRef.current = listenerRef.current = editorRef.current = null;
     };

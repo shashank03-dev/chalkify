@@ -179,6 +179,17 @@ describe("decideWithPool", () => {
     expect(await decideWithPool(CTX, p, { fetchFn: ff(g) })).toMatchObject({ via: `k2/${MODELS[0]}` }); // k1 model 0 is cooling
   });
 
+  it("an answer that took two calls counts as two against the lane's minute budget", async () => {
+    const p = new Pool([lanesFromEnv({ GEMINI_API_KEY: "K" })[0]!]);
+    let n = 0;
+    // Every first call only analyzes, so every answer needs a second call.
+    const f = vi.fn(async () => (n++ % 2 === 0 ? answer([DRAW[0]!]) : answer([DRAW[1]!])));
+    for (let i = 0; i < POOL.rpm / 2; i++) expect((await decideWithPool(CTX, p, { fetchFn: ff(f) })).ok).toBe(true);
+    expect(f).toHaveBeenCalledTimes(POOL.rpm);
+    expect(await decideWithPool(CTX, p, { fetchFn: ff(f) })).toEqual({ ok: false, error: "busy" }); // the minute is spent
+    expect(f).toHaveBeenCalledTimes(POOL.rpm);
+  });
+
   it("a slow lane gets a hedge after hedgeMs; the first answer wins and the loser is aborted", async () => {
     const p = two();
     const signals: AbortSignal[] = [];

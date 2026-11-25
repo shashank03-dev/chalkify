@@ -5,7 +5,7 @@ import type { Tone } from "@/library/design";
 import { INTERIM_SAFE, matchCommand, type FastCommand } from "./commands";
 import { isDestructive, type DiagramEdge, type DiagramNode, type Motion, type Plan, type PlanTarget, type Relation } from "./plan";
 import type { BoardItem, DecideContext, DecideResult, Item, Target } from "./types";
-import { itemKey, itemTitle, normText } from "./types";
+import { connectKey, itemKey, itemTitle, normText, SENT } from "./types";
 
 export const SESSION = {
   /** Erasing (one drawing or the whole board) needs this much certainty: it can lose work. */
@@ -14,7 +14,14 @@ export const SESSION = {
   minSure: 0.5,
   recentMs: 30_000,
   recentChars: 1500,
-  boardItems: 8,
+  /** Speech before RECENT sent as EARLIER: its opening (the topic is usually announced there) and its latest part. */
+  earlierHead: 600,
+  earlierTail: 1100,
+  /** Drawings listed to the model (the whole board, newest last), and how many of the newest also list their parts. */
+  boardItems: 20,
+  partsFor: 8,
+  /** Repeat check: a drawing the same as one of the newest this many is not drawn again. */
+  repeatWindow: 8,
   /** A final with no sentence end still gets decided after this much quiet (UtteranceEnd usually comes first). */
   flushMs: 4000,
   /** After "AI busy" with no new speech, try the same words again after this long. */
@@ -49,6 +56,8 @@ export interface BoardPort {
   slotFor(item: Item): Rect;
   /** Places and draws (with its draw-in) one item, in reading order or relative to another drawing. Its id, or null. */
   create(item: Item, at?: PortPlacement): string | null;
+  /** Removes one node from a diagram (and the arrows to it); false when that part can't be removed. */
+  removePart(t: Target): boolean;
   /** Grows a diagram on the board with new nodes and arrows; only the new parts draw in. False if it can't. */
   addTo(t: Target, nodes: DiagramNode[], edges: DiagramEdge[]): boolean;
   /** An arrow between two drawings. Its id, or null. */
@@ -89,7 +98,7 @@ export type Notice = "ai_busy" | "ai_failed" | "ai_quota" | "undone" | "nothing_
 export type Did =
   | { k: "drew" | "added" | "connected" | "moved" | "resized" | "recoloured" | "relabelled" | "zoomed" | "erased"; what: string }
   | { k: "animated"; what: string; motion: Motion }
-  | { k: "cleared" | "undid" | "camera" | "unsure" | "missing" | "repeat" | "failed" };
+  | { k: "cleared" | "undid" | "camera" | "unsure" | "missing" | "repeat" | "failed" | "whole_only" };
 
 /** What the board did for the last line it acted on: the words, then each result. */
 export interface Activity { id: number; said: string; did: Did[] }
@@ -110,6 +119,16 @@ export interface SessionDeps {
   clock: Clock;
 }
 
+/**
+ * A board line cut to what the decide route accepts (SENT): a long title is shortened, a part whose id is too long
+ * is left out (its id must come back exactly as stored), and the content key stays here (only the repeat check
+ * needs it). Without this, one long note or formula made every later request fail.
+ */
+const sendable = ({ key: _key, ...b }: BoardItem): BoardItem => ({
+  ...b, title: b.title.slice(0, SENT.title),
+  ...(b.parts ? { parts: b.parts.filter((p) => p.id.length <= SENT.partId).map((p) => ({ id: p.id, label: p.label.slice(0, SENT.partLabel) })) } : {}),
+});
+
 /** Compare names loosely: case, punctuation and apostrophes ("Newton's" = "Newtons") do not matter. */
 const norm = normText;
 
@@ -122,6 +141,8 @@ interface Step {
 
 export class BoardSession {
   private finals: { text: string; at: number }[] = [];
+  /** Everything said this session that has left RECENT, oldest first (only its head and tail are ever sent). */
+  private before: string[] = [];
   private pending: string[] = [];
   /** True when `pending` ends at a sentence boundary (or the teacher paused): only then is it decided. */
   private ready = false;
@@ -344,10 +365,18 @@ export class BoardSession {
 
   private context(fresh: string, unfinished: boolean): DecideContext {
     const from = this.d.clock.now() - SESSION.recentMs;
+    this.before.push(...this.finals.filter((f) => f.at < from).map((f) => f.text));
     this.finals = this.finals.filter((f) => f.at >= from);
     let recent = this.finals.map((f) => f.text).join(" ");
     if (recent.length > SESSION.recentChars) recent = recent.slice(-SESSION.recentChars);
-    return { recent, fresh: fresh.slice(-2000), board: this.d.board.items().slice(-SESSION.boardItems), ...(unfinished ? { unfinished: true } : {}) };
+    const all = this.before.join(" "), { earlierHead: head, earlierTail: tail } = SESSION;
+    const earlier = all.length > head + tail ? `${all.slice(0, head)} … ${all.slice(-tail)}` : all;
+    // Keep only what can still be sent: the opening and the latest part.
+    if (all.length > 4 * (head + tail)) this.before = [all.slice(0, head), all.slice(-tail)];
+    const items = this.d.board.items().slice(-SESSION.boardItems).map(sendable);
+    // Parts only for the newest drawings: older ones are listed by name (still a ref the model can use).
+    const board = items.map((b, i) => (i < items.length - SESSION.partsFor ? (({ parts: _p, ...rest }) => rest)(b) : b));
+    return { recent, fresh: fresh.slice(-2000), board, ...(earlier ? { earlier } : {}), ...(unfinished ? { unfinished: true } : {}) };
   }
 
   /**
@@ -370,10 +399,14 @@ export class BoardSession {
     const step: Step = { created: [], removed: [], before: [] };
     const did: Did[] = [];
     let moved = false; // the plan moved the camera itself: don't also follow the new drawings
+    let guessed = false; // an erase was skipped as not sure enough: the activity line says so
     // The AI was told not to redraw; this catches it when it does. Same kind and same name only.
-    const recent = board.items().slice(-SESSION.boardItems);
+    const recent = board.items().slice(-SESSION.repeatWindow);
     const keys = new Set(recent.map((b) => b.key).filter(Boolean));
     const names = new Set(recent.map((b) => `${b.kind}:${norm(b.title)}`));
+    // "Draw another circle", "one more box": a second plain shape was asked for, so it is not a repeat. Only shapes:
+    // "another way to see Newton's law" must not let the same formula be drawn twice.
+    const more = /\b(another|one more)\b/.test(norm(said));
     const keep = (r: Removed | null) => r && step.before.push(r);
     // A step can push other drawings aside and re-route arrows. Everything is snapshotted before it and, once it
     // worked, only what it changed is kept: undo takes back this plan and nothing done by hand since.
@@ -386,13 +419,13 @@ export class BoardSession {
     };
 
     for (const s of plan.steps) {
-      if (isDestructive(s) && plan.sure < SESSION.commitAt) continue; // erasing needs a clear, direct order
+      if (isDestructive(s) && plan.sure < SESSION.commitAt) { guessed = true; continue; } // erasing needs a clear, direct order
       try {
         switch (s.do) {
           case "draw": {
             const at = s.at ? resolve(s.at.of) : null;
             if (s.at && !at) { did.push({ k: "missing" }); break; }
-            if (!s.at && (keys.has(itemKey(s.item)) || names.has(`${s.item.kind}:${norm(itemTitle(s.item))}`))) { did.push({ k: "repeat" }); break; }
+            if (!s.at && !(more && s.item.kind === "shape") && (keys.has(itemKey(s.item)) || names.has(`${s.item.kind}:${norm(itemTitle(s.item))}`))) { did.push({ k: "repeat" }); break; }
             // Placed by another drawing, it may push others aside; in reading order it never does.
             const id = at ? tracked(() => board.create(s.item, { relation: s.at!.relation, of: at }), (x) => !!x) : board.create(s.item);
             if (!id) { did.push({ k: "failed" }); break; }
@@ -410,6 +443,7 @@ export class BoardSession {
           }
           case "connect": {
             const from = resolve(s.from), to = resolve(s.to);
+            if (from && to && board.items().some((b) => b.key === connectKey(from, to, s.label))) { did.push({ k: "repeat" }); break; }
             const id = from && to ? tracked(() => board.connect(from, to, s.label), (x) => !!x) : null; // may make room
             if (id) { step.created.push(id); did.push({ k: "connected", what: `${board.nameOf(from!)} → ${board.nameOf(to!)}` }); }
             else did.push({ k: from && to ? "failed" : "missing" });
@@ -441,6 +475,12 @@ export class BoardSession {
           case "erase": {
             if (s.what === "last") { if (this.undo()) did.push({ k: "undid" }); break; }
             const t = s.target ? resolve(s.target) : null;
+            // One part: a diagram node can be taken out of its diagram; any other part never takes the whole drawing.
+            if (t?.part) {
+              const name = board.nameOf(t);
+              did.push(tracked(() => board.removePart(t), (x) => x) ? { k: "erased", what: name } : { k: "whole_only" });
+              break;
+            }
             const what = t ? board.nameOf(t) : "";
             const r = s.what === "all" ? board.clear() : t ? board.remove([t.id]) : null;
             if (r) { step.removed.push(r); did.push(s.what === "all" ? { k: "cleared" } : { k: "erased", what }); }
@@ -457,8 +497,10 @@ export class BoardSession {
       this.history.push(step);
     }
     if (step.created.length && !moved) board.reveal(step.created);
+    if (guessed) did.push({ k: "unsure" });
     if (did.length) this.report(said, did);
-    return did.some((x) => x.k !== "missing" && x.k !== "failed" && x.k !== "repeat");
+    const nothingRan = new Set<Did["k"]>(["missing", "failed", "repeat", "whole_only", "unsure"]);
+    return did.some((x) => !nothingRan.has(x.k));
   }
 
   private report(said: string, did: Did[]) {

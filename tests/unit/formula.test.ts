@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { placeFormula, renderFormula, segmentsCross, toFormulaShape, CARD, DEFAULT_FORMULA_FONT_PX } from "@/layout/formula";
 import { renderTex, texHasError, wrapVariables } from "@/layout/mathjax";
 import { rectsOverlap } from "@/layout/freeSpace";
+import { buildShape } from "@/board/tldrawPort";
 import { safeFrameFor, DEFAULT_PROJECTOR, rectInside } from "@/canvas/safeFrame";
 
 const frame = safeFrameFor(DEFAULT_PROJECTOR, { x: 0, y: 0, zoom: 1 });
@@ -111,5 +112,21 @@ describe("placeFormula", () => {
     expect(p.cards[0].sticker?.id).toBe("cat");
     const q = placeFormula({ tex: "m", variables: [{ symbol: "m", meaning: "x", sticker: "nope" }] }, { bounds: [], lastStroke: null, safeFrame: frame });
     expect(q.cards[0].sticker).toBeNull();
+  });
+});
+
+describe("TeX the board must not render as it is", () => {
+  const formula = (tex: string) => buildShape({ kind: "formula", tex, variables: [], title: "Law" }, "seed")!;
+  it("links, styles and pop-up actions never reach the page: the formula's name is written instead", () => {
+    for (const tex of ["\\href{javascript:alert(1)}{x}", "\\style{background:red}{x}", "\\class{a}{x}", "\\cssId{a}{x}", "\\require{action}x", "\\mathtip{a}{b}", "\\toggle{a}{b}\\endtoggle", "\\unicode{x41} + \\href{https://e.x}{y}"]) {
+      const b = formula(tex);
+      expect(b.type, tex).toBe("chalk-hand");
+      expect(JSON.stringify(b.props), tex).not.toMatch(/javascript|href=|style=/);
+    }
+  });
+  it("a colour inside the TeX is a formula, not an error", () => {
+    expect(texHasError(renderTex("\\color{red}{F} = m a").svg)).toBe(false);
+    expect(formula("\\color{blue}{v} = \\frac{d}{t}").type).toBe("chalk-formula");
+    expect(texHasError(renderTex("\\undefinedmacro x").svg)).toBe(true);
   });
 });

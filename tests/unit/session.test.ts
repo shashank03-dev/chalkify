@@ -43,7 +43,7 @@ class FakeBoard implements BoardPort {
   private n = 0;
   focus(at: unknown) { this.focused.push(at); }
   reveal(ids: string[]) { this.revealed.push(ids); }
-  items() { return this.list.map(({ id, kind, title, item }) => ({ id, kind, title, key: itemKey(item) })); }
+  items() { return this.list.map(({ id, kind, title, item, parts }) => ({ id, kind, title, key: itemKey(item), ...(parts ? { parts } : {}) })); }
   slotFor() { return { x: 0, y: this.list.length * 100, w: 300, h: 80 }; }
   create(item: Item, at?: PortPlacement) {
     if (this.failNext) { this.failNext = false; return null; }
@@ -64,6 +64,13 @@ class FakeBoard implements BoardPort {
     if (!row || this.missing.has(t.id)) return false;
     row.title = `${row.title} + ${nodes.map((n) => n.label).join(", ")}`;
     this.ops.push(`add_to ${t.id}`);
+    return true;
+  }
+  /** Only "s1.node" style parts of a drawing whose title starts with "diagram" can be removed here. */
+  removePart(t: Target) {
+    const row = this.list.find((x) => x.id === t.id);
+    if (!row || !row.title.startsWith("diagram")) return false;
+    this.ops.push(`remove ${t.id}.${t.part}`);
     return true;
   }
   connect(from: Target, to: Target, label?: string) {
@@ -219,6 +226,31 @@ describe("BoardSession: deciding", () => {
     expect(r.calls[1]!.fresh).toBe("the arteries.");
   });
 
+  it("\"another circle\" draws a second circle; the same circle said again without asking for another is a repeat", async () => {
+    const circle: Item = { kind: "shape", shape: "circle", title: "circle" };
+    const r = rig([ok(draw(0.9, circle)), ok(draw(0.9, circle)), ok(draw(0.9, circle)), ok(draw(0.9, circle))]);
+    for (const t of ["Draw a circle.", "Now draw another circle.", "And one more circle.", "This circle is the sun."]) { r.s.onFinal(t, true); await settle(); }
+    expect(r.board.titles()).toEqual(["circle", "circle", "circle"]);
+    expect(r.s.state.activity?.did).toEqual([{ k: "repeat" }]);
+  });
+
+  it("\"another\" only lets a plain shape be drawn twice: a formula or heading said again is still a repeat", async () => {
+    const r = rig([ok(draw(0.9, formula("Newton's second law"))), ok(draw(0.9, formula("Newton's second law")))]);
+    for (const t of ["F equals m a.", "Here is another way to see Newton's second law."]) { r.s.onFinal(t, true); await settle(); }
+    expect(r.board.titles()).toEqual(["Newton's second law"]);
+    expect(r.s.state.activity?.did).toEqual([{ k: "repeat" }]);
+  });
+
+  it("half a sentence whose only step was a guessed erase is still held and decided again with the rest", async () => {
+    const r = rig([ok(plan(0.6, { do: "erase", what: "all" })), ok(NOTHING)]);
+    r.s.onFinal("okay so now we will clear away the old example and then", false);
+    await settle();
+    expect(r.s.state.activity?.did).toEqual([{ k: "unsure" }]);
+    r.s.onFinal("draw the new one.", true);
+    await settle();
+    expect(r.calls[1]!.fresh).toBe("okay so now we will clear away the old example and then draw the new one.");
+  });
+
   it("half a sentence that drew nothing is sent again with the rest, so a split thought is seen whole", async () => {
     const r = rig([ok(NOTHING), ok(draw(0.9, formula("Speed")))]);
     r.s.onFinal("and the speed of the car is the distance it covers", false);
@@ -298,18 +330,39 @@ describe("BoardSession: deciding", () => {
     expect(r.calls[1]!.fresh).toBe("The net force is mass times acceleration.");
   });
 
-  it("keeps only the last 30 s (and last 1500 chars) of context, and the last 8 board items", async () => {
+  it("RECENT is the last 30 s (at most 1500 chars); older speech goes to EARLIER; the board list is the newest 20, with parts for the newest 8", async () => {
     const r = rig();
-    for (let i = 0; i < 10; i++) r.board.create(note(`item ${i}`));
-    r.s.onFinal("old words.", true);
+    for (let i = 0; i < 25; i++) r.board.create(note(`item ${i}`));
+    for (const row of r.board.list) row.parts = [{ id: "p", label: "part" }];
+    r.s.onFinal("Today we learn the water cycle.", true);
     await settle();
+    expect(r.calls.at(-1)!.earlier).toBeUndefined(); // nothing older yet
     await r.advance(SESSION.recentMs + 1);
     r.s.onFinal("x".repeat(SESSION.recentChars + 50) + ".", true);
     await settle();
     const last = r.calls.at(-1)!;
-    expect(last.recent).not.toContain("old words");
+    expect(last.recent).not.toContain("water cycle");
     expect(last.recent.length).toBe(SESSION.recentChars);
-    expect(last.board.map((b) => b.title)).toEqual(["item 2", "item 3", "item 4", "item 5", "item 6", "item 7", "item 8", "item 9"]);
+    expect(last.earlier).toBe("Today we learn the water cycle.");
+    expect(last.board.map((b) => b.title)).toEqual(Array.from({ length: 20 }, (_, i) => `item ${i + 5}`));
+    expect(last.board.map((b) => !!b.parts)).toEqual([...Array(12).fill(false), ...Array(8).fill(true)]);
+  });
+
+  it("a long session sends EARLIER as its opening and its latest part, never more", async () => {
+    const r = rig();
+    r.s.onFinal("Today we learn the water cycle.", true);
+    await settle();
+    // Long enough that the session also drops the middle it can never send again.
+    for (let i = 0; i < 160; i++) {
+      await r.advance(SESSION.recentMs + 1);
+      r.s.onFinal(`sentence number ${i} about evaporation and clouds and rain.`, true);
+      await settle();
+    }
+    const e = r.calls.at(-1)!.earlier!;
+    expect(e.startsWith("Today we learn the water cycle.")).toBe(true);
+    expect(e).toContain("sentence number 158");
+    expect(e).toContain(" … ");
+    expect(e.length).toBeLessThanOrEqual(SESSION.earlierHead + SESSION.earlierTail + 3);
   });
 
   it("draws several items from one decision in order", async () => {
@@ -624,6 +677,18 @@ describe("BoardSession: orders to the board", () => {
     await settle();
     expect(r.board.list).toHaveLength(1);
     expect(r.board.ops).toEqual(["zoom_fit"]);
+    // The activity line says why the board was left alone, once, after what did run.
+    expect(r.s.state.activity?.did).toEqual([{ k: "camera" }, { k: "unsure" }]);
+  });
+  it("a plan whose only step is a guessed erase says it was not sure, instead of saying nothing", async () => {
+    const r = rig([ok(draw(0.9, note("A"))), ok(cmd(0.7, { do: "erase", what: "all" }))]);
+    r.s.onFinal("a.", true);
+    await settle();
+    r.s.onFinal("hmm, clear.", true);
+    await settle();
+    expect(r.board.list).toHaveLength(1);
+    expect(r.s.state.activity?.said).toBe("hmm, clear.");
+    expect(r.s.state.activity?.did).toEqual([{ k: "unsure" }]);
   });
   it("undo skips steps whose drawings were all erased by hand", async () => {
     const r = rig([ok(draw(0.9, note("A"))), ok(draw(0.9, note("B")))]);

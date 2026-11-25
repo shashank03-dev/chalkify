@@ -330,3 +330,31 @@ describe("handwritten formulas", () => {
     expect(texToText("\\foo")).toBe("foo");
   });
 });
+
+describe("text the model or speech-to-text may send", () => {
+  it("an accent typed as a separate mark is written on its letter, not as an extra \"?\"", () => {
+    const one = handStrokes("café", { fontPx: 36, seed: "s" }), two = handStrokes("café", { fontPx: 36, seed: "s" });
+    expect(two.width).toBeCloseTo(one.width);
+    expect(two.strokes.length).toBe(one.strokes.length);
+  });
+  it("invisible characters (zero-width space, joiners, byte-order mark) take no room and draw nothing", () => {
+    const plain = handStrokes("ab", { fontPx: 36, seed: "s" });
+    for (const z of ["​", "‍", "﻿", "⁠"]) {
+      const h = handStrokes(`a${z}b`, { fontPx: 36, seed: "s" });
+      expect(h.width, JSON.stringify(z)).toBeCloseTo(plain.width);
+      expect(h.strokes.length).toBe(plain.strokes.length);
+    }
+    expect(glyphOf("́")).toEqual([0, []]);
+    expect(glyphOf("😀")).toEqual(glyphOf("?")); // a character the hand has no glyph for is still shown as one
+  });
+});
+
+describe("TeX names that are also JavaScript object keys", () => {
+  it("\\constructor, \\toString and friends are unknown TeX (MathJax decides), never drawn as code", () => {
+    for (const name of ["constructor", "toString", "valueOf", "hasOwnProperty", "isPrototypeOf"]) {
+      expect(handTex(`x \\${name} y`, [], 36), name).toBeNull();
+      expect(handTex(`\\text{a \\${name}}`, [], 36), name).toBeNull();
+      expect(texToText(`\\${name}`)).toBe(name);
+    }
+  });
+});

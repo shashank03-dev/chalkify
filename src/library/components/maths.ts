@@ -3,6 +3,8 @@ import { defineComponent } from "../schema";
 import { arrow, circle, line, path, text } from "../svg";
 
 const W = 640;
+/** Marked points drawn at most on a number line (the model may send any number). */
+const MAX_MARKS = 20;
 
 /** v1 used `marks`; v2 renamed it to `points` (breaking, hence the major bump and a migration). */
 export const numberLineV1 = defineComponent({
@@ -32,12 +34,20 @@ export const numberLineV2 = defineComponent({
   render: ({ min, max, points }) => numberLineParts(min, max, points.map((p) => p.value), points.map((p) => p.label)),
 });
 
+/** Tick spacing: 1, 2, 5, 10, 20, 50, ... units, so a line shows at most ~10 labelled ticks whatever its range. */
+export function tickStep(span: number): number {
+  if (span <= 10) return 1;
+  const p = 10 ** Math.floor(Math.log10(span / 10));
+  return [1, 2, 5, 10].map((m) => m * p).find((s) => s >= span / 10)!;
+}
+
 function numberLineParts(min: number, max: number, marks: number[], labels: (string | undefined)[] = []) {
   const lo = Math.min(min, max - 1), hi = Math.max(max, min + 1);
   const x = (v: number) => 40 + ((v - lo) / (hi - lo)) * (W - 80);
+  const step = tickStep(hi - lo);
   let ticks = "";
-  for (let v = lo; v <= hi; v++) ticks += line(x(v), 62, x(v), 78, 2) + text(x(v), 104, String(v), 18);
-  const pts = marks.map((m, i) => circle(x(m), 70, 7, "currentColor") + (labels[i] ? text(x(m), 44, labels[i]!, 18) : "")).join("");
+  for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) ticks += line(x(v), 62, x(v), 78, 2) + text(x(v), 104, String(v), 18);
+  const pts = marks.slice(0, MAX_MARKS).map((m, i) => circle(x(m), 70, 7, "currentColor") + (labels[i] ? text(x(m), 44, labels[i]!, 18) : "")).join("");
   return [
     { id: "axis", svg: arrow(30, 70, W - 14, 70) + arrow(W - 30, 70, 14, 70) + ticks },
     { id: "points", svg: pts },
@@ -62,16 +72,20 @@ export const coordinatePlane = defineComponent({
     const S = 480, m = S / 2, k = 20; // 20 px per unit, -10..10
     let grid = "";
     for (let i = -10; i <= 10; i += 2) grid += line(m + i * k, m - 4, m + i * k, m + 4, 1.5) + line(m - 4, m - i * k, m + 4, m - i * k, 1.5);
-    const pts: string[] = [];
+    // The curve inside the grid, as separate pieces wherever it leaves the grid and comes back (a parabola whose
+    // bottom is below the grid is two branches, never joined by a straight line across).
+    const pieces: string[][] = [[]];
     if (fn !== "none") {
       for (let x = -10; x <= 10; x += 0.25) {
         const y = fn === "linear" ? a * x + b : a * x * x + b * x + c;
-        if (Math.abs(y) <= 11) pts.push(`${pts.length ? "L" : "M"}${(m + x * k).toFixed(1)} ${(m - y * k).toFixed(1)}`);
+        const piece = pieces[pieces.length - 1]!;
+        if (Math.abs(y) <= 11) piece.push(`${piece.length ? "L" : "M"}${(m + x * k).toFixed(1)} ${(m - y * k).toFixed(1)}`);
+        else if (piece.length) pieces.push([]);
       }
     }
     return [
       { id: "axes", svg: arrow(10, m, S - 6, m) + arrow(m, S - 10, m, 6) + grid + text(S - 16, m + 28, xLabel, 20) + text(m + 20, 22, yLabel, 20) },
-      { id: "curve", svg: pts.length > 1 ? path(pts.join(" ")) : "" },
+      { id: "curve", svg: pieces.filter((p) => p.length > 1).map((p) => `<g data-curve-piece="">${path(p.join(" "))}</g>`).join("") },
     ];
   },
 });

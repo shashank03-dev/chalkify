@@ -14,6 +14,9 @@ export const TEX_SYMBOLS: Record<string, string> = {
   "%": "%", "{": "{", "}": "}", "#": "#", "&": "&", _: "_",
 };
 const SPACES: Record<string, number> = { ",": 0.17, ":": 0.22, ";": 0.28, " ": 0.3, quad: 1, qquad: 2, "!": 0 };
+/** Own entries only: "\constructor" or "\toString" must not find Object's built-ins. */
+const symbolOf = (name: string) => (Object.hasOwn(TEX_SYMBOLS, name) ? TEX_SYMBOLS[name] : undefined);
+const spaceOf = (name: string) => (Object.hasOwn(SPACES, name) ? SPACES[name] : undefined);
 const TEXT_MACROS = new Set(["text", "mathrm", "textrm", "mathit", "mathbf", "textbf", "operatorname", "mathsf"]);
 const FRACS = new Set(["frac", "dfrac", "tfrac"]);
 const REL = new Set("=<>≤≥≠≈→←↔");
@@ -43,7 +46,7 @@ function parse(tex: string): Node {
     for (; toks[i] !== "}"; i++) {
       const t = toks[i] ?? fail();
       if (/^\s+$/.test(t)) items.push({ t: "space", em: HAND.space });
-      else if (t.length === 1 || TEX_SYMBOLS[t.slice(1)]) items.push({ t: "ch", ch: t.length === 1 ? t : TEX_SYMBOLS[t.slice(1)], tok: t, text: true });
+      else if (t.length === 1 || symbolOf(t.slice(1))) items.push({ t: "ch", ch: t.length === 1 ? t : symbolOf(t.slice(1))!, tok: t, text: true });
       else fail();
     }
     i++;
@@ -70,8 +73,9 @@ function parse(tex: string): Node {
         if (toks[i] === ".") i++;
         return null;
       }
-      if (name in SPACES) return { t: "space", em: SPACES[name] };
-      if (TEX_SYMBOLS[name]) return { t: "ch", ch: TEX_SYMBOLS[name], tok: t };
+      const space = spaceOf(name), sym = symbolOf(name);
+      if (space !== undefined) return { t: "space", em: space };
+      if (sym) return { t: "ch", ch: sym, tok: t };
       return fail();
     }
     if (!PLAIN.test(t) && !SYMBOL_CHARS.has(t)) fail();
@@ -245,4 +249,4 @@ export function handTex(tex: string, symbols: string[], fontPx: number): HandTex
 }
 
 /** A TeX symbol as plain text for the meaning cards: `\theta` -> θ, `v_0` -> v0. */
-export const texToText = (s: string) => s.replace(/\\([a-zA-Z]+|.)/g, (m, name) => TEX_SYMBOLS[name] ?? (name in SPACES ? " " : m.slice(1))).replace(/[{}^_]/g, "");
+export const texToText = (s: string) => s.replace(/\\([a-zA-Z]+|.)/g, (m, name: string) => symbolOf(name) ?? (spaceOf(name) !== undefined ? " " : m.slice(1))).replace(/[{}^_]/g, "");

@@ -6,6 +6,7 @@ import { drawingSkill } from "@/board/skill";
 import { buildShape } from "@/board/tldrawPort";
 import { ICON_IDS, ICONS, iconSvg } from "@/library/icons";
 import { cycleOrder, exitPoint, layoutFreeform, PICTURE, renderFreeformSvg } from "@/library/miss";
+import { HAND, handStrokes } from "@/canvas/handwriting/handwriting";
 
 const WATER = {
   nodes: [{ id: "sea", label: "sea", icon: "sea" }, { id: "cloud", label: "clouds", icon: "cloud" }, { id: "rain", label: "rain", icon: "rain" }],
@@ -52,9 +53,17 @@ describe("picture diagram layout", () => {
 
   it("a long label widens the node so words never spill over the next one", () => {
     const l = layoutFreeform({ nodes: [{ id: "a", label: "British East India Company", icon: "ship" }, { id: "b", label: "Bengal", icon: "flag" }], edges: [] });
-    expect(l.nodes[0]!.w).toBe("British East India Company".length * PICTURE.charW + 16);
+    expect(l.nodes[0]!.w).toBeGreaterThan(PICTURE.icon + 16);
     expect(l.nodes[1]!.w).toBe(PICTURE.icon + 16);
     expect(overlaps(l.nodes[0]!, l.nodes[1]!)).toBe(false);
+  });
+
+  it("a node is as wide as its lettering really is, wide capitals included (an estimate per letter let them spill)", () => {
+    const l = layoutFreeform({ nodes: [{ id: "a", label: "API GATEWAY", icon: "server" }, { id: "b", label: "WWW MMM" }, { id: "c", label: "db" }], edges: [{ from: "a", to: "b" }, { from: "b", to: "c" }] });
+    const ink = (s: string, px: number) => handStrokes(s, { fontPx: px, seed: "x" }).width + 2 * HAND.padLeft * px;
+    expect(l.nodes[0]!.w).toBeGreaterThanOrEqual(ink("API GATEWAY", PICTURE.label));
+    expect(l.nodes[1]!.w).toBeGreaterThanOrEqual(ink("WWW MMM", 22));
+    for (const [x, y] of [[0, 1], [1, 2], [0, 2]] as const) expect(overlaps(l.nodes[x]!, l.nodes[y]!)).toBe(false);
   });
 
   it("a simple cycle is drawn as a ring: first node on top, clockwise, curved arrows outside the nodes", () => {

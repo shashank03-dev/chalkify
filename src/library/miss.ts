@@ -4,6 +4,7 @@
 // Everything is drawn through the house svg primitives.
 import { graphlib, layout } from "@dagrejs/dagre";
 import type { FreeformDiagram, Rect } from "@contracts/types";
+import { HAND, handStrokes } from "../canvas/handwriting/handwriting";
 import { boiled, DIAGRAM } from "./design";
 import { iconSvg } from "./icons";
 import { arrow, esc, group, path, text } from "./svg";
@@ -14,16 +15,20 @@ export interface FreeformLayout {
   bbox: { w: number; h: number };
 }
 
-/** Icon size, label size, handwriting width per character, gap icon -> label, margin around the drawing. */
-export const PICTURE = { icon: 96, label: 20, charW: 11, gap: 6, pad: 24 } as const;
+/** Icon size, label size, gap icon -> label, margin around the drawing. */
+export const PICTURE = { icon: 96, label: 20, gap: 6, pad: 24 } as const;
 const WORDS_H = 36; // a node that is only words
+const WORDS_PX = 22; // its lettering
 
 type Node = FreeformDiagram["nodes"][number];
 type Sized = Node & { w: number; h: number };
 
+/** Width of a label in the real lettering (+ the pen's padding and a little for its wobble). */
+const inkW = (s: string, px: number) => handStrokes(s, { fontPx: px, seed: s }).width + 2 * HAND.padLeft * px + 8;
+
 function size(n: Node): Sized {
-  const textW = n.label.length * PICTURE.charW + 16;
   const icon = n.icon && iconSvg(n.icon) ? n.icon : undefined;
+  const textW = inkW(n.label, icon ? PICTURE.label : WORDS_PX) + 16;
   const { icon: _drop, ...rest } = n;
   return icon
     ? { ...rest, icon, w: Math.max(PICTURE.icon + 16, textW), h: PICTURE.icon + PICTURE.gap + PICTURE.label + 6 }
@@ -139,7 +144,7 @@ export const edgePart = (e: { from: string; to: string }) => `edge:${e.from}:${e
 function nodeSvg(n: FreeformLayout["nodes"][number]): string {
   const cx = n.x + n.w / 2;
   const art = n.icon ? iconSvg(n.icon) : null;
-  if (!art) return group(n.id, text(cx, n.y + n.h / 2 + 7, n.label, 22, "middle", n.color));
+  if (!art) return group(n.id, text(cx, n.y + n.h / 2 + 7, n.label, WORDS_PX, "middle", n.color));
   const s = PICTURE.icon / 100;
   return group(n.id, `<g transform="translate(${f1(cx - PICTURE.icon / 2)} ${f1(n.y)}) scale(${s})">${art}</g>` +
     text(cx, n.y + PICTURE.icon + PICTURE.gap + PICTURE.label - 2, n.label, PICTURE.label, "middle", n.color));

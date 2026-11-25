@@ -49,8 +49,10 @@ export interface Decision {
 
 export const DECISION_MAX_ITEMS = 3;
 export const DECISION_MAX_OPS = 3;
-/** Parts sent per drawing, so the decide request stays well under its 16 KB cap. */
+/** Parts sent per drawing, so the decide request stays well under its size cap. */
 export const PARTS_MAX = 12;
+/** What the decide route accepts for each board line (handlers.ts); the session cuts the board to fit. */
+export const SENT = { id: 80, title: 200, partId: 40, partLabel: 60 } as const;
 
 /** A named part of a drawing, with its box relative to the shape's top-left when known. */
 export interface Part {
@@ -82,6 +84,8 @@ export interface DecideContext {
   board: BoardItem[];
   /** FRESH is the start of a sentence they are still saying (decided early so a fast talker gets drawings). */
   unfinished?: boolean;
+  /** What was said earlier in the session, before `recent` (its start and its latest part when long). */
+  earlier?: string;
 }
 
 export type DecideResult = { ok: true; plan: Plan; ms: number } | { ok: false; error: "busy" | "failed" | "limited" | "quota" };
@@ -110,3 +114,6 @@ export function itemKey(item: Item): string {
     case "shape": return `shape:${item.shape}:${normText(item.label ?? "")}`;
   }
 }
+
+/** Repeat key of an arrow drawn by connect: the same two drawings (or parts), the same words. */
+export const connectKey = (from: Target, to: Target, label?: string) => `connect:${from.id}${from.part ? `.${from.part}` : ""}:${to.id}${to.part ? `.${to.part}` : ""}:${label ?? ""}`;

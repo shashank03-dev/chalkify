@@ -1,5 +1,6 @@
 // Plain shapes on request ("draw a circle", "draw a square with the word input"): the exact shape asked for, in the
 // house hand (rough.js strokes through svg.ts), never a rounded box. A label, when given, is written under it.
+import { HAND, handStrokes } from "../canvas/handwriting/handwriting";
 import { boiled, DIAGRAM } from "./design";
 import { arrow, circle, ellipse, esc, line, path, rect, text } from "./svg";
 
@@ -16,7 +17,7 @@ const SYNONYMS: Record<string, ShapeKind> = {
 export function shapeKind(word: unknown): ShapeKind | null {
   if (typeof word !== "string") return null;
   const w = word.trim().toLowerCase();
-  return (SHAPE_KINDS as readonly string[]).includes(w) ? (w as ShapeKind) : SYNONYMS[w] ?? null;
+  return (SHAPE_KINDS as readonly string[]).includes(w) ? (w as ShapeKind) : Object.hasOwn(SYNONYMS, w) ? SYNONYMS[w]! : null;
 }
 
 /** Size of each shape's art (before the label), padding around it, and the label line. */
@@ -57,7 +58,8 @@ function art(kind: ShapeKind, x: number, y: number, w: number, h: number): strin
 export function renderShape(kind: ShapeKind, label?: string): { svg: string; w: number; h: number } {
   const a = ART[kind], p = SHAPE.pad;
   const words = label?.trim() ?? "";
-  const labelW = words.length * 14 + 2 * p;
+  // Measured in the real lettering (+ a little for the pen's wobble): a guess per letter clipped wide words ("WWW").
+  const labelW = words ? handStrokes(words, { fontPx: SHAPE.label, seed: words }).width + 2 * HAND.padLeft * SHAPE.label + 8 + 2 * p : 0;
   const w = Math.ceil(Math.max(a.w + 2 * p, labelW)), h = Math.ceil(a.h + 2 * p + (words ? SHAPE.labelGap + SHAPE.label : 0));
   const x = (w - a.w) / 2;
   const body = () => art(kind, x, p, a.w, a.h) + (words ? text(w / 2, p + a.h + SHAPE.labelGap + SHAPE.label - 4, words, SHAPE.label) : "");

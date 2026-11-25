@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { parseDecision } from "@/board/decision";
 import { buildShape } from "@/board/tldrawPort";
 import { itemKey, itemTitle, type Item } from "@/board/types";
-import { renderShape, SHAPE_KINDS, shapeKind } from "@/library/shapes";
+import { renderShape, SHAPE, SHAPE_KINDS, shapeKind } from "@/library/shapes";
+import { HAND, handStrokes } from "@/canvas/handwriting/handwriting";
 
 const decide = (item: unknown) => parseDecision(JSON.stringify({ action: "draw", confidence: 0.9, items: [item] }));
 
@@ -34,6 +35,17 @@ describe("plain shapes", () => {
     const long = renderShape("line", "a very long label that is wider than the line itself");
     expect(long.w).toBeGreaterThan(renderShape("line").w);
     expect(renderShape("star", '<b>"x"</b>').svg).not.toContain("<b>");
+  });
+
+  it("the box is wide enough for every letter of a wide label (the svg clips anything past its edge)", () => {
+    for (const label of ["WWWWWWWWWW", "MMMM mmmm", "HTTPS API GATEWAY", "roof"]) {
+      const ink = handStrokes(label, { fontPx: SHAPE.label, seed: "x" }).width + 2 * HAND.padLeft * SHAPE.label;
+      for (const kind of SHAPE_KINDS) expect(renderShape(kind, label).w, `${kind} ${label}`).toBeGreaterThanOrEqual(ink + 2 * SHAPE.pad);
+    }
+  });
+
+  it("words that are JavaScript object keys are not shapes", () => {
+    for (const w of ["constructor", "__proto__", "Constructor"]) expect(shapeKind(w), w).toBeNull();
   });
 
   it("knows shape words and plain synonyms, and nothing else", () => {

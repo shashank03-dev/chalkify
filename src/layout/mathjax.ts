@@ -51,12 +51,22 @@ export function wrapVariables(tex: string, symbols: string[]): string {
 const TRANSLATE = /translate\(\s*(-?[\d.]+)(?:[ ,]+(-?[\d.]+))?\s*\)/;
 const SCALE = /scale\(\s*(-?[\d.]+)(?:[ ,]+(-?[\d.]+))?\s*\)/;
 
-/** MathJax never throws on bad TeX: it renders an error box (merror) or unknown macros in red. */
+/**
+ * Bad TeX: MathJax draws an error box (merror) or an unknown macro as red text (an mtext filled red; a \color{red}
+ * is an mstyle and is fine). A link is an error too: the TeX comes from the model and must not put one on the page.
+ */
 export function texHasError(svg: string): boolean {
-  return /data-mml-node="merror"|fill="red"/.test(svg);
+  return /data-mml-node="merror"|data-mml-node="mtext"[^>]*fill="red"|href=|javascript:/i.test(svg);
 }
 
+/**
+ * Macros that would put links, CSS, ids, extensions or pop-up actions into the board's markup (or that crash
+ * MathJax's SVG output without a real DOM, like \mathtip). The TeX comes from the model: never render these.
+ */
+const UNSAFE = /\\(?:href|url|style|class|cssId|require|html[A-Za-z]*|data[A-Za-z]*|attr[A-Za-z]*|toggle|mathtip|texttip|actiontype|tooltip|mmlToken|bbox)(?![A-Za-z])/;
+
 export function renderTex(tex: string, symbols: string[] = [], fontPx = 48): RenderedTex {
+  if (UNSAFE.test(tex)) throw new Error("TeX with links, styles or actions is not drawn");
   const { adaptor, doc } = getEngine();
   const node = doc.convert(wrapVariables(tex, symbols), { display: true }) as LiteElement;
   const svgEl = adaptor.firstChild(node) as LiteElement;

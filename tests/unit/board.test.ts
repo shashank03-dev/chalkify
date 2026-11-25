@@ -11,6 +11,9 @@ import type { Plan } from "@/board/plan";
 import { BoardSession } from "@/board/session";
 import { itemKey, PARTS_MAX, type Item } from "@/board/types";
 import { registry } from "@/library/registry";
+import { RateLimiter } from "@/server/guard";
+import { decideHandler } from "@/server/handlers";
+import type { DecideContext } from "@/board/types";
 
 const size = { w: 300, h: 100 };
 const overlaps = (a: Rect, b: Rect) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
@@ -259,6 +262,7 @@ describe("TldrawBoardPort", () => {
   type S = { id: string; type: string; x: number; y: number; props: Record<string, unknown>; meta: Record<string, unknown> };
   function fakeEditor(initial: S[] = []) {
     const shapes = [...initial];
+    const handlers: ((prev: S, next: S) => void)[] = [];
     const camera = { x: 0, y: 0, z: 1 };
     const del = (id: string) => shapes.splice(shapes.findIndex((s) => s.id === id), 1);
     return {
@@ -293,12 +297,57 @@ describe("TldrawBoardPort", () => {
       updateShape: vi.fn((p: Partial<S> & { id: string }) => {
         const x = shapes.find((y) => y.id === p.id);
         if (!x) return;
+        const from = structuredClone(x);
         if (p.x !== undefined) x.x = p.x;
         if (p.y !== undefined) x.y = p.y;
         if (p.props) x.props = { ...x.props, ...p.props };
         if (p.meta) x.meta = { ...x.meta, ...p.meta };
+        for (const h of [...handlers]) h(from, structuredClone(x));
       }),
       store: { put: vi.fn((rs: S[]) => rs.forEach((r) => { const i = shapes.findIndex((y) => y.id === r.id); if (i >= 0) shapes[i] = r; })) },
+      // Like tldraw: after-change handlers run on every shape change; `state` is the select tool's state.
+      state: "select.idle",
+      selected: [] as string[],
+      isIn(path: string) { return this.state === path; },
+      getSelectedShapeIds() { return this.selected; },
+      sideEffects: { registerAfterChangeHandler: (_t: string, fn: (prev: S, next: S) => void) => { handlers.push(fn); return () => handlers.splice(handlers.indexOf(fn), 1); } },
+      events: [] as ((info: { name?: string }) => void)[],
+      on(_n: string, fn: (info: { name?: string }) => void) { this.events.push(fn); },
+      off(_n: string, fn: (info: { name?: string }) => void) { this.events.splice(this.events.indexOf(fn), 1); },
+      /** Puts a shape to `to` as tldraw would, telling the after-change handlers. */
+      set(id: string, to: S) {
+        const i = shapes.findIndex((y) => y.id === id);
+        const from = structuredClone(shapes[i]!);
+        shapes[i] = structuredClone(to);
+        for (const h of [...handlers]) h(from, structuredClone(to));
+      },
+      /**
+       * The teacher drags (or with `resize`, stretches) shapes by hand, as one gesture of the select tool, in a few
+       * pointer moves. `cancel`: they press Escape and tldraw rolls every change of the gesture back (in `order`).
+       */
+      drag(id: string, dx: number, dy: number, o: { resize?: number; also?: string[]; cancel?: "anchor first" | "rest first" } = {}) {
+        for (const e of [...this.events]) e({ name: "pointer_down" });
+        const before = structuredClone(shapes);
+        this.state = o.resize ? "select.resizing" : "select.translating";
+        this.selected = [id, ...(o.also ?? [])];
+        for (let step = 0; step < 3; step++) {
+          for (const e of [...this.events]) e({ name: "pointer_move" });
+          for (const sid of this.selected) {
+            const x = structuredClone(shapes.find((y) => y.id === sid)!);
+            x.x += dx / 3;
+            x.y += dy / 3;
+            if (o.resize && step === 0) x.props = { ...x.props, w: Number(x.props.w) * o.resize, h: Number(x.props.h) * o.resize };
+            this.set(sid, x);
+          }
+        }
+        if (o.cancel) {
+          const changed = before.filter((b) => JSON.stringify(b) !== JSON.stringify(shapes.find((y) => y.id === b.id)));
+          const order = o.cancel === "anchor first" ? changed.sort((a) => (a.id === id ? -1 : 1)) : changed.sort((a) => (a.id === id ? 1 : -1));
+          for (const b of order) this.set(b.id, b);
+        }
+        this.state = "select.idle";
+        this.selected = [];
+      },
     };
   }
   const heading: Item = { kind: "note", style: "heading", text: "Forces" };
@@ -551,7 +600,7 @@ describe("TldrawBoardPort", () => {
   const within = (a: Rect, b: Rect) => a.x >= b.x - 0.01 && a.y >= b.y - 0.01 && a.x + a.w <= b.x + b.w + 0.01 && a.y + a.h <= b.y + b.h + 0.01;
   const centre = (r: Rect) => ({ x: r.x + r.w / 2, y: r.y + r.h / 2 });
 
-  it("a square inside a circle is one drawing: centred within it, listed once, erased and restored together", () => {
+  it("a square inside a circle is one drawing: centred within it, listed as inside it, erased and restored together", () => {
     const ed = fakeEditor();
     let t = 1;
     const port = new TldrawBoardPort(ed as never, null, { now: () => t++ });
@@ -560,7 +609,7 @@ describe("TldrawBoardPort", () => {
     expect(within(box(ed, s), box(ed, c))).toBe(true);
     expect(centre(box(ed, s)).x).toBeCloseTo(centre(box(ed, c)).x);
     expect(centre(box(ed, s)).y).toBeCloseTo(centre(box(ed, c)).y);
-    expect(port.items()).toEqual([expect.objectContaining({ id: c, title: "circle + square inside" })]);
+    expect(port.items()).toEqual([expect.objectContaining({ id: c, title: "circle" }), expect.objectContaining({ id: s, title: "square inside circle" })]);
     // The next drawing is placed after the circle, not inside it.
     const n = port.create(heading)!;
     expect(overlaps(box(ed, n), box(ed, c))).toBe(false);
@@ -570,7 +619,7 @@ describe("TldrawBoardPort", () => {
     expect(ed.shapes.map((x) => x.id)).toEqual([n]);
     port.restore(r);
     expect([box(ed, c), box(ed, s)]).toEqual(was);
-    expect(port.items().map((i) => i.id)).toEqual([c, n]);
+    expect(port.items().map((i) => i.id)).toEqual([c, s, n]);
   });
 
   it("around encloses the corners; inside a joined drawing joins the anchor; beside stays a drawing of its own", () => {
@@ -582,11 +631,11 @@ describe("TldrawBoardPort", () => {
     expect(o.w).toBeGreaterThanOrEqual(Math.hypot(b.w, b.h)); // a circle round a square reaches its corners
     const dot = port.create({ kind: "shape", shape: "star", title: "star" }, { relation: "inside", of: { id: ring } })!;
     expect(ed.shapes.find((x) => x.id === dot)!.meta.joined).toBe(sq); // the anchor, not the ring
-    expect(port.items()).toHaveLength(1);
+    expect(port.items().map((i) => i.title)).toEqual(["square", "circle around square", "star inside square"]);
     const label = port.create(heading, { relation: "below", of: { id: sq } })!;
     expect(ed.shapes.find((x) => x.id === label)!.meta.joined).toBeUndefined();
     expect(box(ed, label).y).toBeGreaterThan(b.y + b.h);
-    expect(port.items()).toHaveLength(2);
+    expect(port.items()).toHaveLength(4);
     expect(port.create(square, { relation: "inside", of: { id: "shape:gone" } })).toBeNull();
   });
 
@@ -597,7 +646,8 @@ describe("TldrawBoardPort", () => {
       { id: "c", type: "chalk-freeform", x: 0, y: 0, props: { w: 10, h: 10 }, meta: { origin: "ai", ai_kind: "shape", title: "c", joined: "gone", appear_at: 3 } },
     ]);
     const port = new TldrawBoardPort(ed as never, null);
-    expect(port.items().map((i) => i.id)).toEqual(["c"]); // its anchor is gone: listed on its own
+    // Its anchor gone: listed as a drawing of its own. A corrupt loop still lists each one once.
+    expect(port.items().map((i) => [i.id, i.title])).toEqual([["a", "a with b"], ["b", "b with a"], ["c", "c"]]);
     const s = port.create(square, { relation: "inside", of: { id: "a" } })!;
     expect(ed.shapes.find((x) => x.id === s)!.meta.joined).toBe("a"); // gave up following the loop
     expect(port.remove(["a"])!.ids.sort()).toEqual(["a", "b", s].sort());
@@ -1049,5 +1099,361 @@ describe("TldrawBoardPort", () => {
     // A circle around the server reaches past it: the logs under the circle move out.
     const ring = port.create(circle, { relation: "around", of: { id: server } })!;
     expect(overlaps(box(ed, ring), box(ed, under))).toBe(false);
+  });
+
+  describe("audit: what the request, parts, joins and undo must never do", () => {
+    /** The context the session would send for this board, posted to the real decide route (no AI configured). */
+    const posted = async (port: TldrawBoardPort, fresh = "and so on.") => {
+      let ctx: DecideContext | null = null;
+      const s = new BoardSession({ decide: async (c) => { ctx = c; return { ok: false, error: "busy" }; }, board: port, clock: { now: () => 0, setTimeout: () => 0, clearTimeout: () => undefined } });
+      s.onFinal(fresh, true);
+      for (let i = 0; i < 5; i++) await Promise.resolve();
+      s.dispose();
+      const res = await decideHandler(new Request("http://localhost/api/board/decide", { method: "POST", headers: { origin: "http://localhost" }, body: JSON.stringify(ctx) }), { env: {}, fetchFn: fetch, limiter: new RateLimiter(1000), pool: null });
+      return { status: res.status, ctx: ctx! as DecideContext };
+    };
+
+    it("the board as sent always passes the route's checks: long notes joined by an arrow, a long formula, a long note inside a shape, a big component", async () => {
+      const ed = fakeEditor();
+      const port = new TldrawBoardPort(ed as never, null);
+      const long = (w: string) => `${w} ${"word ".repeat(40)}`.slice(0, 140);
+      const a = port.create({ kind: "note", style: "text", text: long("first") })!;
+      const b = port.create({ kind: "note", style: "text", text: long("second") })!;
+      expect(port.connect({ id: a }, { id: b }, "then")).not.toBeNull();
+      const tex = `x = ${Array.from({ length: 60 }, (_, i) => `a_{${i}}`).join(" + ")}`.slice(0, 300);
+      port.create({ kind: "formula", tex, variables: [], title: tex });
+      const c = port.create(circle)!;
+      port.create({ kind: "note", style: "text", text: long("inside") }, { relation: "inside", of: { id: c } });
+      port.create({ kind: "component", component: "cmp_binary_tree", version: "1.0.0", params: { values: Array.from({ length: 31 }, (_, i) => i * 1000) }, title: "Tree" });
+      const { status, ctx } = await posted(port);
+      expect(status).toBe(503); // got past the request checks to "no AI configured"
+      expect(ctx.board.every((b) => b.title.length <= 200)).toBe(true);
+    });
+
+    it("a full board of 12-part diagrams with long non-English labels, plus long speech, still fits the request cap", async () => {
+      const ed = fakeEditor();
+      const port = new TldrawBoardPort(ed as never, null);
+      const label = (i: number) => `é${i}`.padEnd(40, "é");
+      for (let d = 0; d < 10; d++) port.create({ kind: "diagram", title: "é".repeat(80), nodes: Array.from({ length: 12 }, (_, i) => ({ id: `node_${"x".repeat(26)}_${i}`, label: label(i) })), edges: [] });
+      const { status } = await posted(port, "é".repeat(2500) + ".");
+      expect(status).toBe(503);
+    });
+
+    it("a drawing inside another is its own line: erase, recolour or resize the square and the circle stays as it was", async () => {
+      const ed = fakeEditor();
+      let t = 1;
+      const port = new TldrawBoardPort(ed as never, null, { now: () => t++ });
+      const c = port.create(circle)!;
+      const sq = port.create(square, { relation: "inside", of: { id: c } })!;
+      expect(port.items().map((i) => [i.id, i.title])).toEqual([[c, "circle"], [sq, "square inside circle"]]);
+      const cWas = box(ed, c);
+      expect(port.change({ id: sq }, { color: "red" })).toBe(true);
+      expect(ed.shapes.find((x) => x.id === sq)!.meta.tone).toBe("red");
+      expect(ed.shapes.find((x) => x.id === c)!.meta.tone).toBeUndefined();
+      expect(port.change({ id: sq }, { size: "smaller" })).toBe(true);
+      expect(box(ed, c)).toEqual(cWas);
+      const r = port.remove([sq])!;
+      expect(r.ids).toEqual([sq]);
+      expect(ed.shapes.map((x) => x.id)).toEqual([c]);
+      // A plain square drawn later is not a repeat of the one that was inside the circle.
+      port.restore(r);
+      const say = live(ed, port, [p({ do: "draw", item: square })]);
+      await say("now draw a square.");
+      expect(ed.shapes.filter((x) => x.meta.title === "square")).toHaveLength(2);
+    });
+
+    it("a part is never widened to the whole drawing: resize or move a node is refused, recolour colours just that node", () => {
+      const ed = fakeEditor();
+      const port = new TldrawBoardPort(ed as never, null);
+      const d = port.create(pipeline)!;
+      const was = structuredClone(ed.shapes.find((x) => x.id === d)!);
+      const other = port.create(circle)!;
+      expect(port.change({ id: d, part: "b" }, { size: "bigger" })).toBe(false);
+      expect(port.change({ id: d, part: "b" }, { at: { relation: "right_of", of: { id: other } } })).toBe(false);
+      expect(ed.shapes.find((x) => x.id === d)).toEqual(was);
+      expect(port.change({ id: d, part: "b" }, { color: "red" })).toBe(true);
+      const now = ed.shapes.find((x) => x.id === d)!;
+      expect(now.meta.tone).toBeUndefined();
+      expect((now.meta.source as { nodes: { id: string; color?: string }[] }).nodes.map((n) => n.color)).toEqual([undefined, "red"]);
+      expect(port.change({ id: d, part: "nope" }, { color: "red" })).toBe(false);
+      expect(port.change({ id: other, part: "x" }, { color: "red" })).toBe(false); // a shape has no parts
+    });
+
+    it("erasing a diagram node removes just that node, its arrows and any arrow drawn to it; Z brings it all back", async () => {
+      const ed = fakeEditor();
+      let t = 1;
+      const port = new TldrawBoardPort(ed as never, null, { now: () => t++ });
+      const d = port.create({ kind: "diagram", title: "Flow", nodes: [{ id: "a", label: "App" }, { id: "b", label: "API" }, { id: "c", label: "DB" }], edges: [{ from: "a", to: "b" }, { from: "b", to: "c" }] })!;
+      const note = port.create({ kind: "note", style: "text", text: "Logs" })!;
+      const toB = port.connect({ id: note }, { id: d, part: "b" })!;
+      const toD = port.connect({ id: note }, { id: d })!;
+      const was = structuredClone(ed.shapes);
+      const say = live(ed, port, [p({ do: "erase", what: "it", target: { id: d, part: "b" } })]);
+      const s = await say("remove the API from the flow.");
+      const src = ed.shapes.find((x) => x.id === d)!.meta.source as { nodes: { id: string }[]; edges: unknown[] };
+      expect(src.nodes.map((n) => n.id)).toEqual(["a", "c"]);
+      expect(src.edges).toEqual([]);
+      expect(ed.shapes.some((x) => x.id === toB)).toBe(false); // its arrow pointed at nothing now
+      expect(ed.shapes.some((x) => x.id === toD)).toBe(true);
+      expect(s.state.activity?.did).toEqual([{ k: "erased", what: "API" }]);
+      expect(s.undo()).toBe(true);
+      expect(ed.shapes.map((x) => x.id).sort()).toEqual(was.map((x) => x.id).sort());
+      expect((ed.shapes.find((x) => x.id === d)!.meta.source as { nodes: unknown[] }).nodes).toHaveLength(3);
+    });
+
+    it("a part that is not a diagram node, or a diagram's last node, cannot be erased: nothing changes and the board says why", async () => {
+      const ed = fakeEditor();
+      const port = new TldrawBoardPort(ed as never, null);
+      const one = port.create({ kind: "diagram", title: "One", nodes: [{ id: "a", label: "App" }], edges: [] })!;
+      const f = port.create({ kind: "formula", tex: "F = m a", variables: [{ symbol: "F", meaning: "force" }], title: "F" })!;
+      const was = structuredClone(ed.shapes);
+      const s = await live(ed, port, [p({ do: "erase", what: "it", target: { id: one, part: "a" } }, { do: "erase", what: "it", target: { id: f, part: "v1" } }, { do: "erase", what: "it", target: { id: one, part: "zz" } })])("remove them.");
+      expect(ed.shapes).toEqual(was);
+      expect(s.state.activity?.did).toEqual([{ k: "whole_only" }, { k: "whole_only" }, { k: "whole_only" }]);
+      expect(port.removePart({ id: "shape:gone", part: "a" })).toBe(false);
+      const two = port.create(pipeline)!; // no arrow to it from outside
+      expect(port.removePart({ id: two, part: "b" })).toBe(true);
+      expect((ed.shapes.find((x) => x.id === two)!.meta.source as { nodes: unknown[] }).nodes).toHaveLength(1);
+    });
+
+    it("undo never brings back a drawing the plan only pushed, if the teacher erased it by hand afterwards", async () => {
+      const ed = fakeEditor();
+      let t = 1;
+      const port = new TldrawBoardPort(ed as never, null, { now: () => t++ });
+      const server = port.create({ kind: "note", style: "text", text: "Server" })!;
+      const logs = port.create({ kind: "note", style: "text", text: "Logs" })!;
+      const s = await live(ed, port, [p({ do: "draw", item: { kind: "note", style: "text", text: "Database" }, at: { relation: "below", of: { id: server } } })])("the database sits below the server.");
+      ed.shapes.splice(ed.shapes.findIndex((x) => x.id === logs), 1); // the tldraw eraser
+      expect(s.undo()).toBe(true);
+      expect(ed.shapes.map((x) => x.id)).toEqual([server]);
+    });
+
+    it("the next drawing follows the last drawing, not the arrow drawn after it", () => {
+      const ed = fakeEditor();
+      const port = new TldrawBoardPort(ed as never, null);
+      const a = port.create({ kind: "note", style: "text", text: "Browser" })!;
+      const b = port.create({ kind: "note", style: "text", text: "Server" }, { relation: "right_of", of: { id: a } })!;
+      port.connect({ id: a }, { id: b }, "asks");
+      const n = port.create({ kind: "note", style: "text", text: "Database" })!;
+      expect(box(ed, n).x).toBe(box(ed, b).x);
+      expect(box(ed, n).y).toBeGreaterThan(box(ed, b).y + box(ed, b).h);
+    });
+
+    it("the same arrow asked for twice is drawn once", async () => {
+      const ed = fakeEditor();
+      const port = new TldrawBoardPort(ed as never, null);
+      const a = port.create({ kind: "note", style: "text", text: "Browser" })!;
+      const b = port.create({ kind: "note", style: "text", text: "Server" })!;
+      const link = { do: "connect" as const, from: { id: a }, to: { id: b }, label: "asks" };
+      const say = live(ed, port, [p(link), p(link)]);
+      await say("the browser asks the server.");
+      const s = await say("again, the browser asks the server.");
+      expect(ed.shapes.filter((x) => x.meta.ends)).toHaveLength(1);
+      expect(s.state.activity?.did).toEqual([{ k: "repeat" }]);
+    });
+
+    it("beside a drawing that sits inside another, or beside a diagram node: placed clear of the whole thing, level with what was named, nothing pushed", () => {
+      const ed = fakeEditor();
+      const port = new TldrawBoardPort(ed as never, null);
+      const c = port.create(circle)!;
+      const sq = port.create(square, { relation: "inside", of: { id: c } })!;
+      const cWas = box(ed, c), sqWas = box(ed, sq);
+      const star = port.create({ kind: "shape", shape: "star", title: "star" }, { relation: "right_of", of: { id: sq } })!;
+      expect([box(ed, c), box(ed, sq)]).toEqual([cWas, sqWas]);
+      expect(overlaps(box(ed, star), cWas)).toBe(false);
+      expect(centre(box(ed, star)).y).toBeCloseTo(centre(sqWas).y);
+      const label = port.create({ kind: "note", style: "text", text: "Box" }, { relation: "below", of: { id: sq } })!;
+      expect(overlaps(box(ed, label), cWas)).toBe(false);
+      expect(box(ed, label).y).toBeGreaterThan(cWas.y + cWas.h);
+      const d = port.create(pipeline)!;
+      const dWas = box(ed, d);
+      const db = port.create({ kind: "note", style: "text", text: "Database" }, { relation: "right_of", of: { id: d, part: "a" } })!;
+      expect(box(ed, d)).toEqual(dWas);
+      expect(overlaps(box(ed, db), dWas)).toBe(false);
+      // Moved next to the square: clear of the circle too, and the circle stays put.
+      expect(port.change({ id: label }, { at: { relation: "left_of", of: { id: sq } } })).toBe(true);
+      expect(overlaps(box(ed, label), box(ed, c))).toBe(false);
+      expect(box(ed, c)).toEqual(cWas);
+    });
+
+    it("undo after the teacher dragged a pushed drawing: the plan is taken back, the drawing stays where they put it", async () => {
+      const ed = fakeEditor();
+      let t = 1;
+      const port = new TldrawBoardPort(ed as never, null, { now: () => t++ });
+      const server = port.create({ kind: "note", style: "text", text: "Server" })!;
+      const logs = port.create({ kind: "note", style: "text", text: "Logs" })!;
+      const s = await live(ed, port, [p({ do: "draw", item: { kind: "note", style: "text", text: "Database" }, at: { relation: "below", of: { id: server } } })])("the database sits below the server.");
+      ed.drag(logs, 400, 0);
+      const dragged = box(ed, logs);
+      expect(s.undo()).toBe(true);
+      expect(ed.shapes.map((x) => x.id)).toEqual([server, logs]);
+      expect(box(ed, logs)).toEqual(dragged);
+    });
+
+    it("undo reverts what the plan changed and keeps what the teacher changed since: recoloured and resized, then dragged", async () => {
+      const ed = fakeEditor();
+      let t = 1;
+      const port = new TldrawBoardPort(ed as never, null, { now: () => t++ });
+      const c = port.create(circle)!;
+      const was = box(ed, c);
+      const s = await live(ed, port, [p({ do: "change", target: { id: c }, color: "red" }, { do: "change", target: { id: c }, size: "bigger" })])("make it red and bigger.");
+      ed.drag(c, 500, 20);
+      const at = box(ed, c);
+      expect(s.undo()).toBe(true);
+      const now = ed.shapes.find((x) => x.id === c)!;
+      expect(now.meta.tone).toBeUndefined();
+      expect([box(ed, c).w, box(ed, c).h]).toEqual([was.w, was.h]); // size back
+      expect([box(ed, c).x, box(ed, c).y]).toEqual([at.x, at.y]); // where the teacher put it
+    });
+
+    it("undo after the teacher stretched a recoloured drawing by hand: the colour goes back, their size stays", async () => {
+      const ed = fakeEditor();
+      let t = 1;
+      const port = new TldrawBoardPort(ed as never, null, { now: () => t++ });
+      const c = port.create(circle)!;
+      const s = await live(ed, port, [p({ do: "change", target: { id: c }, color: "red" })])("make it red.");
+      ed.drag(c, 0, 0, { resize: 2 });
+      const stretched = box(ed, c);
+      ed.drag(c, 0, 0); // a click that moves nothing changes nothing
+      expect(s.undo()).toBe(true);
+      expect(ed.shapes.find((x) => x.id === c)!.meta.tone).toBeUndefined();
+      expect(box(ed, c)).toEqual(stretched);
+    });
+
+    it("a drawing placed onto the teacher's own ink pushes it aside like any drawing; undo puts it back", async () => {
+      const ed = fakeEditor();
+      let t = 1;
+      const port = new TldrawBoardPort(ed as never, null, { now: () => t++ });
+      const server = port.create({ kind: "note", style: "text", text: "Server" })!;
+      const sb = box(ed, server);
+      ed.shapes.push({ id: "shape:ink", type: "draw", x: sb.x, y: sb.y + sb.h + 60, props: { w: 200, h: 80 }, meta: {} });
+      const ink = box(ed, "shape:ink");
+      const s = await live(ed, port, [p({ do: "draw", item: { kind: "note", style: "text", text: "Database" }, at: { relation: "below", of: { id: server } } })])("the database sits below the server.");
+      const db = ed.shapes.find((x) => x.meta.title === "Database")!.id;
+      expect(overlaps(box(ed, db), box(ed, "shape:ink"))).toBe(false);
+      expect(box(ed, "shape:ink").y).toBeGreaterThan(ink.y);
+      s.undo();
+      expect(box(ed, "shape:ink")).toEqual(ink);
+      // A pointing ring is never pushed, and a locked shape stays where the teacher locked it.
+      ed.shapes.push({ id: "shape:pinned", type: "geo", x: sb.x, y: sb.y + sb.h + 60, props: { w: 200, h: 80 }, meta: {}, isLocked: true } as never);
+      port.create({ kind: "note", style: "text", text: "Cache" }, { relation: "below", of: { id: server } });
+      expect(box(ed, "shape:pinned")).toEqual(ink);
+    });
+
+    it("an arrow follows a drawing the teacher drags by hand, and lets go when the board closes", () => {
+      const ed = fakeEditor();
+      const port = new TldrawBoardPort(ed as never, null);
+      const a = port.create({ kind: "note", style: "text", text: "Browser" })!;
+      const b = port.create({ kind: "note", style: "text", text: "Server" })!;
+      const arrow = port.connect({ id: a }, { id: b }, "asks")!;
+      const was = box(ed, arrow);
+      ed.drag(b, 600, 0);
+      const now = box(ed, arrow);
+      expect(now).not.toEqual(was);
+      expect(now.x + now.w).toBeGreaterThan(box(ed, b).x); // reaches the server where it is now
+      // Dragging the arrow itself, or something no arrow touches, changes nothing else.
+      const before = structuredClone(ed.shapes);
+      ed.drag(arrow, 5, 5);
+      expect(ed.shapes.filter((x) => x.id !== arrow)).toEqual(before.filter((x) => x.id !== arrow));
+      port.dispose();
+      const after = box(ed, arrow);
+      ed.drag(b, 300, 0);
+      expect(box(ed, arrow)).toEqual(after);
+    });
+
+    it("dragging a circle by hand takes the square inside it along (once, even when both were dragged); stretching it does not shift the square", () => {
+      const ed = fakeEditor();
+      const port = new TldrawBoardPort(ed as never, null);
+      const c = port.create(circle)!;
+      const sq = port.create(square, { relation: "inside", of: { id: c } })!;
+      const other = port.create({ kind: "note", style: "text", text: "Note" })!;
+      const arrow = port.connect({ id: sq }, { id: other })!;
+      const s0 = box(ed, sq), a0 = box(ed, arrow);
+      ed.drag(c, 300, 40);
+      expect(box(ed, sq).x).toBeCloseTo(s0.x + 300);
+      expect(box(ed, sq).y).toBeCloseTo(s0.y + 40);
+      expect(box(ed, arrow)).not.toEqual(a0); // the arrow from the square followed it
+      ed.drag(c, 10, 0, { also: [sq] }); // both selected: the square moves once, with the gesture
+      expect(box(ed, sq).x).toBeCloseTo(s0.x + 310);
+      const s1 = box(ed, sq);
+      ed.drag(c, 0, 0, { resize: 1.5 });
+      expect(box(ed, sq)).toEqual(s1);
+      // The board's own changes are not hand gestures: nothing extra moves.
+      port.change({ id: other }, { color: "red" });
+      expect(box(ed, sq)).toEqual(s1);
+    });
+
+    it("a hand drag cancelled with Escape puts everything back once: the square is not moved a second time, whatever order tldraw rolls back in", () => {
+      for (const cancel of ["anchor first", "rest first"] as const) {
+        const ed = fakeEditor();
+        const port = new TldrawBoardPort(ed as never, null);
+        const c = port.create(circle)!;
+        port.create(square, { relation: "inside", of: { id: c } });
+        const other = port.create({ kind: "note", style: "text", text: "Note" })!;
+        port.connect({ id: c }, { id: other });
+        const start = structuredClone(ed.shapes);
+        ed.drag(c, 300, 60, { cancel });
+        expect(ed.shapes.map((x) => [x.id, x.x, x.y]), cancel).toEqual(start.map((x) => [x.id, x.x, x.y]));
+        // The next drag starts from where things are now, with fresh offsets.
+        ed.drag(c, 90, 0);
+        expect(ed.shapes.filter((x) => x.id !== other && !x.meta.ends).map((x) => x.x)).toEqual(start.filter((x) => x.id !== other && !x.meta.ends).map((x) => x.x + 90));
+        port.dispose();
+        expect(ed.events).toHaveLength(0);
+      }
+    });
+
+    it("a handwritten word (many touching strokes) is pushed as one piece: its letters keep their places relative to each other", () => {
+      const ed = fakeEditor();
+      const port = new TldrawBoardPort(ed as never, null);
+      const server = port.create({ kind: "note", style: "text", text: "Server" })!;
+      const sb = box(ed, server);
+      // Six strokes of one word, each touching the next, starting under the server and running past it.
+      for (let i = 0; i < 6; i++) ed.shapes.push({ id: `shape:ink${i}`, type: "draw", x: sb.x - 40 + i * 34, y: sb.y + sb.h + 70 + (i % 2) * 6, props: { w: 40, h: 50 }, meta: {} });
+      // A separate scribble far to the right stays where it is.
+      ed.shapes.push({ id: "shape:far", type: "draw", x: sb.x + 2000, y: sb.y + sb.h + 70, props: { w: 40, h: 50 }, meta: {} });
+      const rel = () => Array.from({ length: 6 }, (_, i) => box(ed, `shape:ink${i}`)).map((b, _, all) => [b.x - all[0]!.x, b.y - all[0]!.y]);
+      const word = rel(), far = box(ed, "shape:far");
+      const db = port.create({ kind: "note", style: "text", text: "Database server" }, { relation: "below", of: { id: server } })!;
+      expect(rel()).toEqual(word);
+      for (let i = 0; i < 6; i++) expect(overlaps(box(ed, db), box(ed, `shape:ink${i}`)), `stroke ${i}`).toBe(false);
+      expect(box(ed, "shape:far")).toEqual(far);
+    });
+
+    it("a square dragged by hand right out of its circle is a drawing of its own again; one nudged inside it stays inside", () => {
+      const ed = fakeEditor();
+      const port = new TldrawBoardPort(ed as never, null);
+      const c = port.create(circle)!;
+      const sq = port.create(square, { relation: "inside", of: { id: c } })!;
+      ed.drag(sq, 10, 0);
+      expect(ed.shapes.find((x) => x.id === sq)!.meta.joined).toBe(c);
+      ed.drag(sq, 1500, 0);
+      expect(ed.shapes.find((x) => x.id === sq)!.meta.joined).toBeNull();
+      expect(port.items().map((i) => i.title)).toEqual(["circle", "square"]);
+      const was = box(ed, sq);
+      ed.drag(c, 0, 400);
+      expect(box(ed, sq)).toEqual(was); // no longer carried by the circle
+    });
+
+    it("hand ink inside a group, and the teacher's own tldraw arrows, are never pushed", () => {
+      const ed = fakeEditor();
+      const port = new TldrawBoardPort(ed as never, null);
+      const server = port.create({ kind: "note", style: "text", text: "Server" })!;
+      const sb = box(ed, server);
+      const under = { x: sb.x, y: sb.y + sb.h + 60, props: { w: 200, h: 80 }, meta: {} };
+      ed.shapes.push({ id: "shape:child", type: "draw", parentId: "shape:group", ...under } as never, { id: "shape:arrow", type: "arrow", ...under } as never, { id: "shape:top", type: "draw", parentId: "page:page", ...under } as never);
+      port.create({ kind: "note", style: "text", text: "Database" }, { relation: "below", of: { id: server } });
+      expect([box(ed, "shape:child").y, box(ed, "shape:arrow").y]).toEqual([under.y, under.y]);
+      expect(box(ed, "shape:top").y).toBeGreaterThan(under.y);
+    });
+
+    it("a pointing ring or flow dot left on the board by a reload is swept away when the board opens", () => {
+      const ed = fakeEditor([
+        { id: "ring", type: "chalk-freeform", x: 0, y: 0, props: { w: 10, h: 10 }, meta: { origin: "highlight" } },
+        { id: "dot", type: "chalk-freeform", x: 0, y: 0, props: { w: 10, h: 10 }, meta: { origin: "motion" } },
+        { id: "keep", type: "chalk-freeform", x: 0, y: 0, props: { w: 10, h: 10 }, meta: { origin: "ai", ai_kind: "shape", title: "keep" } },
+      ]);
+      new TldrawBoardPort(ed as never, null);
+      expect(ed.shapes.map((x) => x.id)).toEqual(["keep"]);
+    });
   });
 });

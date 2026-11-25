@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { agentPrompt, agentTools, agentUserPrompt, type FunctionDeclaration } from "@/board/tools";
+import { agentPrompt, agentTools, agentUserPrompt, paramsLine, type FunctionDeclaration } from "@/board/tools";
 import { AGENT_GENERATION, askAgent } from "@/server/agent";
 import { doodleCatalog } from "@/library/doodles";
 import { ICONS } from "@/library/icons";
@@ -39,8 +39,25 @@ describe("board tools", () => {
     for (const d of doodleCatalog()) expect(p).toContain(`${d.id}: `);
     for (const i of ICONS) expect(p).toContain(`${i.id} (`);
     expect(p).toContain("cmp_binary_tree");
-    for (const rule of ["NEVER INVENT", "BUILD UP, DON'T SCATTER", "ONE PICTURE, NOT TWO", "FRESH UNFINISHED", "analyze on its own does nothing"]) expect(p).toContain(rule);
+    for (const rule of ["NEVER INVENT", "BUILD UP, DON'T SCATTER", "ONE PICTURE, NOT TWO", "FRESH UNFINISHED", "analyze on its own does nothing", "can be changed or erased on its own", "Never erase a whole drawing when they asked to remove one part of it", "You run Chalkify", "A TOPIC ANNOUNCED", "THEIR OWN PRODUCT", "DRAW ONLY WHAT IS NEW", "the icon shows the thing itself", "A cycle closes its loop", "EXAMPLES"]) expect(p).toContain(rule);
+    // Every icon and tool used in the examples is real, so the examples never teach a wrong id.
+    const ex = p.slice(p.indexOf("EXAMPLES"), p.indexOf("LIBRARY ("));
+    for (const [, icon] of ex.matchAll(/icon:"([a-z-]+)"/g)) expect(ICONS.map((i) => i.id), icon).toContain(icon);
+    for (const [, tool] of ex.matchAll(/^([a-z_]+)\{/gm)) expect(agentTools().map((t) => t.name), tool).toContain(tool);
+    // Component params are short types, not raw JSON schema.
+    expect(p).not.toContain("$schema");
+    expect(p).toContain("cmp_free_body_block: ");
     expect(agentPrompt()).toBe(p);
+  });
+
+  it("params are written as short types with defaults", () => {
+    expect(paramsLine({ type: "object", properties: { n: { type: "integer", default: 3 }, mode: { type: "string", enum: ["a", "b"] }, pts: { type: "array", items: { type: "object", properties: { v: { type: "number" }, l: { type: "string" } }, required: ["v"] } }, pair: { type: "array", prefixItems: [{ type: "string" }, { type: "boolean" }] }, any: {}, list: { type: "array" } } })).toBe('n:int=3, mode:"a"|"b", pts:[{v:number, l?:string}], pair:[string, boolean], any:any, list:[any]');
+    expect(paramsLine({ type: "object", properties: { o: { type: "object" } } })).toBe("o:{}");
+    expect(paramsLine({ type: "object" })).toBe("none");
+  });
+
+  it("speech from earlier in the session goes first, as EARLIER", () => {
+    expect(agentUserPrompt({ ...CTX, earlier: "Today we learn the water cycle." })).toBe("EARLIER (said before RECENT, this session):\nToday we learn the water cycle.\n\nBOARD:\n(empty)\n\nRECENT:\nDraw a circle.\n\nFRESH:\nDraw a circle.");
   });
 
   it("the user prompt shows the board as refs with parts and marks half sentences", () => {
@@ -78,6 +95,28 @@ describe("askAgent", () => {
         return answer([{ functionCall: { name: "draw_shape" } }]);
       });
     expect(await askAgent(CTX, LANE, f as unknown as typeof fetch, signal())).toEqual({ ok: true, turns: 2, calls: [{ name: "analyze", args: { plan: "draw a circle" } }, { name: "draw_shape", args: {} }] });
+  });
+
+  it("a heading alone when the plan also names a picture: a second turn asks for the rest, and a repeated heading is dropped", async () => {
+    const heading = fc("write", { style: "heading", text: "The water cycle" });
+    const first = [fc("analyze", { plan: "heading, then draw the water cycle doodle", sure: 0.9 }), heading];
+    const f = vi.fn()
+      .mockResolvedValueOnce(answer(first))
+      .mockImplementationOnce(async (_u: string, init?: RequestInit) => {
+        const body = JSON.parse(String(init!.body));
+        expect(body.contents[2].parts.map((p: { functionResponse: { response: { next: string } } }) => p.functionResponse.response.next)).toEqual([expect.stringContaining("heading is written"), expect.stringContaining("heading is written")]);
+        return answer([heading, fc("draw_picture", { picture: "water-cycle" })]);
+      });
+    const second = vi.fn();
+    expect(await askAgent(CTX, LANE, f as unknown as typeof fetch, signal(), second)).toEqual({ ok: true, turns: 2, calls: [{ name: "analyze", args: { plan: "heading, then draw the water cycle doodle", sure: 0.9 } }, { name: "write", args: { style: "heading", text: "The water cycle" } }, { name: "draw_picture", args: { picture: "water-cycle" } }] });
+    expect(second).toHaveBeenCalledTimes(1);
+    // Their own product: the plan is the heading alone, so one turn is the whole answer.
+    const g = vi.fn().mockResolvedValueOnce(answer([fc("analyze", { plan: "heading only: their own app" }), heading]));
+    expect(await askAgent(CTX, LANE, g as unknown as typeof fetch, signal())).toMatchObject({ ok: true, turns: 1 });
+    // A heading with something else already drawn is complete too, and so is an analyze without a plan.
+    const h = vi.fn().mockResolvedValueOnce(answer([fc("analyze", { plan: "draw it" }), heading, fc("draw_shape", { shape: "circle" })])).mockResolvedValueOnce(answer([fc("analyze", {}), fc("write", { style: "note", text: "x" })]));
+    expect(await askAgent(CTX, LANE, h as unknown as typeof fetch, signal())).toMatchObject({ turns: 1 });
+    expect(await askAgent(CTX, LANE, h as unknown as typeof fetch, signal())).toMatchObject({ turns: 1 });
   });
 
   it("an analyze with no call id is answered without one; a failing second turn fails the attempt", async () => {

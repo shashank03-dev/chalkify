@@ -53,6 +53,7 @@ export const en = {
       missing: "Couldn’t find that on the board",
       repeat: "Already on the board",
       failed: "Couldn’t draw that",
+      whole_only: "Only whole drawings can be erased, not one part",
     },
   },
 } as const;

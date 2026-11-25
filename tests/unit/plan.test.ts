@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { grounded, isDestructive, NOTHING, parsePlan, PLAN, type ToolCall } from "@/board/plan";
 import type { BoardItem } from "@/board/types";
+import { SESSION } from "@/board/session";
 
 const BOARD: BoardItem[] = [
   { id: "shape:a", kind: "diagram", title: "App flow", parts: [{ id: "u", label: "user" }, { id: "s", label: "server" }] },
@@ -14,8 +15,8 @@ describe("parsePlan: analyze and nothing", () => {
     expect(parsePlan([call("analyze", { heard: "h", plan: "p", sure: 3 }), call("nothing", { why: "filler" })], BOARD)).toEqual({ heard: "h", plan: "p", sure: 1, steps: [] });
     expect(parsePlan([call("analyze", { heard: 1, plan: null, sure: "x" })], BOARD)).toEqual({ heard: "", plan: "", sure: 0, steps: [] });
     expect(parsePlan([call("analyze", { sure: -2 })], BOARD).sure).toBe(0);
-    expect(parsePlan([call("analyze", null)], BOARD).sure).toBe(0.8); // unreadable analyze: the default stands
-    expect(parsePlan([], BOARD)).toEqual({ heard: "", plan: "", sure: 0.8, steps: [] });
+    expect(parsePlan([call("analyze", null)], BOARD).sure).toBe(PLAN.unanalyzed); // unreadable analyze: the default stands
+    expect(parsePlan([], BOARD)).toEqual({ heard: "", plan: "", sure: PLAN.unanalyzed, steps: [] });
     expect(NOTHING.steps).toEqual([]);
   });
 
@@ -184,5 +185,32 @@ describe("parsePlan: add_to arrow ends", () => {
       call("add_to", { target: "c", nodes: [{ id: "srv", label: "server" }], edges: [{ from: "x", to: "srv" }] }),
     ], BOARD, { text: "the server" }).steps;
     expect(q[1]).toMatchObject({ do: "add_to", edges: [{ from: "x", to: "srv" }] });
+  });
+});
+
+describe("parsePlan: never more than was asked", () => {
+  it("an answer that skipped analyze may draw, but is never sure enough to erase", () => {
+    const p = parsePlan([call("erase", { what: "all" }), call("draw_shape", { shape: "circle" })], BOARD);
+    expect(p.steps).toHaveLength(2);
+    expect(p.sure).toBeGreaterThanOrEqual(SESSION.minSure);
+    expect(p.sure).toBeLessThan(SESSION.commitAt);
+  });
+
+  it("a part that is not on the board drops an erase or a change instead of hitting the whole drawing; pointing at it still points at the drawing", () => {
+    expect(steps([call("erase", { what: "it", target: "s1.database" })])).toEqual([]);
+    expect(steps([call("change", { target: "s1.database", color: "red" })])).toEqual([]);
+    expect(steps([call("change", { target: "s1.s", color: "red" })])).toEqual([{ do: "change", target: { id: "shape:a", part: "s" }, color: "red" }]);
+    expect(steps([call("animate", { target: "s1.database", motion: "point" })])).toEqual([{ do: "animate", target: { id: "shape:a" }, motion: "point" }]);
+    expect(steps([call("erase", { what: "it", target: "s2" })])).toEqual([{ do: "erase", what: "it", target: { id: "shape:b" } }]);
+  });
+});
+
+describe("parsePlan: the right drawing under the wrong tool", () => {
+  it("a doodle or icon asked for as a library component is still drawn as that picture; a library id as a picture is drawn as the component", () => {
+    expect(steps([call("draw_component", { component: "plant-cell", title: "Plant cell" })])).toEqual([{ do: "draw", item: { kind: "doodle", doodle: "plant-cell", title: "Plant cell" } }]);
+    expect(steps([call("draw_component", { component: "crown" })])).toEqual([{ do: "draw", item: { kind: "diagram", title: "crown", nodes: [{ id: "a", label: "crown", icon: "crown" }], edges: [] } }]);
+    const c = steps([call("draw_picture", { picture: "cmp_binary_tree", title: "Tree" })]);
+    expect(c).toEqual([{ do: "draw", item: expect.objectContaining({ kind: "component", component: "cmp_binary_tree", title: "Tree" }) }]);
+    expect(steps([call("draw_component", { component: "nope" }), call("draw_picture", { picture: "nope" })])).toEqual([]);
   });
 });

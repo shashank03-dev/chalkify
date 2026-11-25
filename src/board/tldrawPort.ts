@@ -22,7 +22,7 @@ import { nextSlot } from "./place";
 import { arrowRoom, COMPOSE, connector, growDiagram, placeRect } from "./compose";
 import type { DiagramEdge, DiagramNode, Motion } from "./plan";
 import type { BoardPort, PortChange, PortPlacement, Removed } from "./session";
-import { itemKey, itemTitle, PARTS_MAX, type BoardItem, type Item, type Target } from "./types";
+import { connectKey, itemKey, itemTitle, PARTS_MAX, type BoardItem, type Item, type Target } from "./types";
 
 export const NOTE = { headingPx: 64, textPx: 36, maxWidth: 900 } as const;
 const FORMULA_FRAME = { x: 0, y: 0, w: 4000, h: 4000, minFontPx: 24 };
@@ -102,9 +102,14 @@ export function buildShape(item: Item, seed: string): Built | null {
       return { type: spec.type, props: spec.props, w: spec.props.w, h: spec.props.h, parts, source, edges: l.edges.map((e) => ({ from: e.from, to: e.to, points: e.points })), ...(item.color ? { tone: item.color } : {}) };
     }
     case "formula": {
-      const p = placeFormula({ tex: item.tex, variables: item.variables }, { bounds: [], lastStroke: { x: 0, y: 0 }, safeFrame: FORMULA_FRAME });
-      // Broken TeX would show MathJax's red error box on the board: write the formula's name instead.
-      if (texHasError(p.formula.svg)) return buildShape({ kind: "note", style: "text", text: item.title, ...(item.color ? { color: item.color } : {}) }, seed);
+      let p: ReturnType<typeof placeFormula> | null = null;
+      try {
+        p = placeFormula({ tex: item.tex, variables: item.variables }, { bounds: [], lastStroke: { x: 0, y: 0 }, safeFrame: FORMULA_FRAME });
+      } catch {
+        p = null; // TeX that may not be rendered (links, styles) or that MathJax could not draw
+      }
+      // Broken or refused TeX would show MathJax's red error box (or worse) on the board: write the formula's name instead.
+      if (!p || texHasError(p.formula.svg)) return buildShape({ kind: "note", style: "text", text: item.title, ...(item.color ? { color: item.color } : {}) }, seed);
       const s = toFormulaShape(p);
       const cards = (JSON.parse(s.payload) as { cards: { symbol: string; meaning: string; x: number; y: number; w: number; h: number }[] }).cards;
       const parts = cards.map((c, i) => ({ id: `v${i + 1}`, label: `${c.symbol}: ${c.meaning}`, bbox: { x: c.x, y: c.y, w: c.w, h: c.h } }));
@@ -153,8 +158,45 @@ export function domShapeElement(id: string): HTMLElement | null {
 
 interface Snapshot extends Removed {
   records: TLShape[];
+  /**
+   * Set by trim: the same drawings right after the step (null: the step removed it). Undo then reverts only what
+   * the step changed and nobody changed since (a drawing the teacher dragged keeps its place, one they erased stays
+   * gone), and brings back what the step removed.
+   */
+  after?: (TLShape | null)[];
 }
 
+const noGrow = (meta: TLShape["meta"]) => Object.fromEntries(Object.entries(meta).filter(([k]) => k !== "grow"));
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+/**
+ * `live` with the step taken back: each field (position as one, each prop, each meta key) goes back to `before` if
+ * it is still as the step left it (`after`); a field changed since keeps its new value.
+ */
+function revert(before: TLShape, after: TLShape, live: TLShape): TLShape {
+  type Rec = Record<string, unknown>;
+  const back = (to: Rec, b: Rec, a: Rec, l: Rec, keys: string[]) => {
+    for (const k of new Set(keys)) {
+      if (!same(a[k], l[k])) continue;
+      if (k in b) to[k] = b[k];
+      else delete to[k];
+    }
+  };
+  const out = { ...live, props: { ...live.props }, meta: noGrow(live.meta) } as unknown as Rec;
+  if (same([after.x, after.y], [live.x, live.y])) Object.assign(out, { x: before.x, y: before.y });
+  const top = (r: TLShape) => Object.keys(r).filter((k) => !["x", "y", "props", "meta"].includes(k));
+  back(out, before as unknown as Rec, after as unknown as Rec, live as unknown as Rec, [...top(before), ...top(after)]);
+  back(out.props as Rec, before.props as Rec, after.props as Rec, live.props as Rec, [...Object.keys(before.props), ...Object.keys(after.props)]);
+  back(out.meta as Rec, noGrow(before.meta), noGrow(after.meta), noGrow(live.meta), [...Object.keys(before.meta), ...Object.keys(after.meta)]);
+  return out as unknown as TLShape;
+}
+
+/** Hand strokes closer than this belong to the same piece of ink (letters of a word, parts of a sketch). */
+const INK_GAP = 24;
+const bounds = (rs: Rect[]): Rect => {
+  const x = Math.min(...rs.map((r) => r.x)), y = Math.min(...rs.map((r) => r.y));
+  return { x, y, w: Math.max(...rs.map((r) => r.x + r.w)) - x, h: Math.max(...rs.map((r) => r.y + r.h)) - y };
+};
 const overlaps = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 
 export interface PortDeps {
@@ -185,7 +227,14 @@ export class TldrawBoardPort implements BoardPort {
 
   constructor(private readonly editor: Editor, private readonly follow: CameraFollow | null, private readonly d: PortDeps = {}) {
     this.now = d.now ?? Date.now;
+    // A pointing ring or flow dot outlives its timer when the page reloads (the board is saved): nothing else
+    // would ever remove it, and it is locked, so the teacher can't either.
+    const stale = editor.getCurrentPageShapes().filter((s) => isHighlight(s) || isMotion(s)).map((s) => s.id);
+    if (stale.length) editor.run(() => editor.deleteShapes(stale), { history: "ignore", ignoreShapeLock: true });
+    this.offHand = editor.sideEffects.registerAfterChangeHandler("shape", (prev, next) => this.onHandChange(prev, next));
+    editor.on("event", this.onPointer);
   }
+  private readonly offHand: () => void;
 
   private aiShapes(): TLShape[] {
     return this.editor
@@ -219,18 +268,71 @@ export class TldrawBoardPort implements BoardPort {
     return id;
   }
 
+  /**
+   * The teacher's own drawings that the AI may push aside: not locked, not a tldraw arrow (those follow what they
+   * are bound to), and not inside a group (the group moves as one).
+   */
+  private pushable = (s: TLShape) => !isAi(s) && !isHighlight(s) && !isMotion(s) && !s.isLocked && s.type !== "arrow" && !String(s.parentId ?? "").startsWith("shape:");
+
+  /**
+   * The teacher drags or resizes an AI drawing by hand: what is placed inside or around it moves along (unless it
+   * was dragged too), and arrows to and from it follow. Only during their own gesture: the board's moves already
+   * take these along.
+   */
+  private onHandChange(prev: TLShape, next: TLShape) {
+    if (!isAi(next) || next.meta.ends || !(this.editor.isIn("select.translating") || this.editor.isIn("select.resizing"))) return;
+    const size = (s: TLShape) => [(s.props as { w?: number }).w, (s.props as { h?: number }).h];
+    if (prev.x === next.x && prev.y === next.y && same(size(prev), size(next))) return;
+    if (same(size(prev), size(next))) {
+      // Each joined drawing keeps the offset it had when the gesture began. Absolute, not step by step: when tldraw
+      // rolls a cancelled drag back (Escape), the drawing returns to its old offset instead of moving twice.
+      const selected = new Set<string>(this.editor.getSelectedShapeIds());
+      for (const m of this.joinedTo(next.id)) {
+        if (selected.has(m.id)) continue; // dragged along by the gesture itself
+        if (!this.carried.has(m.id)) this.carried.set(m.id, { x: m.x - prev.x, y: m.y - prev.y });
+        const o = this.carried.get(m.id)!;
+        if (m.x !== next.x + o.x || m.y !== next.y + o.y) this.editor.updateShape({ id: m.id, type: m.type, x: next.x + o.x, y: next.y + o.y } as TLShapePartial);
+      }
+    }
+    for (const a of this.aiShapes()) if ((a.meta.ends as Target[] | undefined)?.some((e) => e.id === next.id)) this.route(a);
+    // Dragged right out of the drawing it was placed in (and not along with it): a drawing of its own again.
+    const anchor = this.isMember(next) ? this.editor.getShape(next.meta.joined as TLShapeId)! : null;
+    if (anchor && !this.editor.getSelectedShapeIds().includes(anchor.id) && !overlaps(this.rect(next)!, this.rect(anchor)!)) {
+      this.editor.updateShape({ id: next.id, type: next.type, meta: { ...next.meta, joined: null, relation: null } } as TLShapePartial);
+    }
+  }
+
+  /** Offsets of joined drawings carried by the current hand gesture (reset when a new one starts). */
+  private readonly carried = new Map<string, { x: number; y: number }>();
+  private readonly onPointer = (info: { name?: string }) => {
+    if (info.name === "pointer_down") this.carried.clear();
+  };
+
+  /** Stops following the teacher's hand (the board is closing). */
+  dispose() {
+    this.offHand();
+    this.editor.off("event", this.onPointer);
+  }
+
   /** Joined drawings whose anchor is still on the board: listed as part of it, not on their own. */
   private isMember = (s: TLShape) => typeof s.meta.joined === "string" && !!this.editor.getShape(s.meta.joined as TLShapeId);
 
+  /**
+   * Every AI drawing, oldest first. One placed inside or around another is listed on its own line that says where
+   * it sits ("square inside circle"), so it can be changed or erased alone; it has no repeat key (a plain square
+   * drawn later is not a repeat of it).
+   */
   items(): BoardItem[] {
     const view = this.editor.getViewportPageBounds();
-    return this.aiShapes().filter((s) => !this.isMember(s)).map((s) => {
+    return this.aiShapes().map((s) => {
       const parts = (s.meta.parts as BuiltPart[] | undefined)?.slice(0, PARTS_MAX).map(({ id, label }) => ({ id, label }));
       const r = this.rect(s);
-      const members = this.joinedTo(s.id).map((m) => `${String(m.meta.title)} ${String(m.meta.relation)}`);
+      const member = this.isMember(s);
+      const title = (x: TLShape) => String(x.meta.title ?? "");
       return {
-        id: s.id, kind: s.meta.ai_kind as BoardItem["kind"], title: [String(s.meta.title ?? ""), ...members].join(" + "),
-        ...(s.meta.heading ? { heading: true } : {}), ...(s.meta.ai_key ? { key: String(s.meta.ai_key) } : {}),
+        id: s.id, kind: s.meta.ai_kind as BoardItem["kind"],
+        title: member ? `${title(s)} ${String(s.meta.relation ?? "with")} ${title(this.editor.getShape(s.meta.joined as TLShapeId)!)}` : title(s),
+        ...(s.meta.heading ? { heading: true } : {}), ...(s.meta.ai_key && !member ? { key: String(s.meta.ai_key) } : {}),
         ...(parts?.length ? { parts } : {}), inView: !!r && overlaps(r, { x: view.x, y: view.y, w: view.w, h: view.h }),
       };
     });
@@ -238,7 +340,8 @@ export class TldrawBoardPort implements BoardPort {
 
   private slot(w: number, h: number): Rect {
     const rects = (xs: TLShape[]) => xs.map((s) => this.rect(s)).filter((r): r is Rect => r !== null);
-    return nextSlot(rects(this.aiShapes().filter((s) => !this.isMember(s))), rects(this.editor.getCurrentPageShapes()), { w, h });
+    // Columns follow the drawings themselves: not what is inside them, and not the arrows between them.
+    return nextSlot(rects(this.aiShapes().filter((s) => !this.isMember(s) && !s.meta.ends)), rects(this.editor.getCurrentPageShapes()), { w, h });
   }
 
   slotFor(item: Item): Rect {
@@ -262,7 +365,7 @@ export class TldrawBoardPort implements BoardPort {
     if (at) {
       const of = this.targetRect(at.of);
       if (!of) return null;
-      box = placeRect(b, of, at.relation, this.isRound(this.editor.getShape(at.of.id as TLShapeId)), item.kind === "shape" && this.isRound({ meta: { source: b.source } } as unknown as TLShape));
+      box = placeRect(b, this.besideRect(at.of, of, at.relation), at.relation, this.isRound(this.editor.getShape(at.of.id as TLShapeId)), item.kind === "shape" && this.isRound({ meta: { source: b.source } } as unknown as TLShape));
       if (at.relation === "inside" || at.relation === "around") {
         joined = this.anchorOf(at.of.id);
         group = this.groupRect(joined);
@@ -286,11 +389,20 @@ export class TldrawBoardPort implements BoardPort {
     return id;
   }
 
+  /**
+   * What a drawing placed beside, above or below `t` is placed against: level with `t` itself (a drawing or one
+   * part of it), but clear of the whole drawing `t` belongs to ("a star right of the square" that sits inside a
+   * circle goes right of the circle, not onto it). Inside and around use `t`'s own box.
+   */
+  private besideRect(t: Target, r: Rect, relation: PortPlacement["relation"]): Rect {
+    if (relation === "inside" || relation === "around") return r;
+    const g = this.groupRect(this.anchorOf(t.id));
+    return relation === "left_of" || relation === "right_of" ? { x: g.x, w: g.w, y: r.y, h: r.h } : { x: r.x, w: r.w, y: g.y, h: g.h };
+  }
+
   /** The box of a drawing and everything joined to it. */
   private groupRect(id: string): Rect {
-    const rs = [this.editor.getShape(id as TLShapeId)!, ...this.joinedTo(id)].map((s) => this.rect(s)!);
-    const x = Math.min(...rs.map((r) => r.x)), y = Math.min(...rs.map((r) => r.y));
-    return { x, y, w: Math.max(...rs.map((r) => r.x + r.w)) - x, h: Math.max(...rs.map((r) => r.y + r.h)) - y };
+    return bounds([this.editor.getShape(id as TLShapeId)!, ...this.joinedTo(id)].map((s) => this.rect(s)!));
   }
 
   /** Props for a drawing scaled by k: the box for pictures, the pen size too for handwriting. */
@@ -329,11 +441,12 @@ export class TldrawBoardPort implements BoardPort {
   private makeRoom(id: string, old: Rect, away?: Away) {
     const blockers = [this.groupRect(id)];
     const gapTo = (r: Rect) => Math.max(0, old.x - r.x - r.w, r.x - old.x - old.w) + Math.max(0, old.y - r.y - r.h, r.y - old.y - old.h);
-    const others = this.aiShapes()
-      .filter((o) => o.id !== id && !this.isMember(o) && !o.meta.ends) // arrows are re-routed, not pushed
-      .map((o) => ({ o, r: this.groupRect(o.id) }))
-      .sort((a, b) => gapTo(a.r) - gapTo(b.r));
-    for (const { o, r } of others) {
+    // Drawings with what is joined to them, and the teacher's ink in pieces; arrows are re-routed, not pushed.
+    const others = [
+      ...this.aiShapes().filter((o) => o.id !== id && !this.isMember(o) && !o.meta.ends).map((o) => ({ shapes: [o, ...this.joinedTo(o.id)], r: this.groupRect(o.id) })),
+      ...this.inkPieces().map((g) => ({ shapes: g, r: bounds(g.map((s) => this.rect(s)!)) })),
+    ].sort((a, b) => gapTo(a.r) - gapTo(b.r));
+    for (const { shapes, r } of others) {
       const dir = away ?? (r.y >= old.y + old.h - 1 ? "down" : r.y + r.h <= old.y + 1 ? "up" : r.x + r.w <= old.x + 1 ? "left" : "right");
       if (!blockers.some((b) => overlaps(b, r))) continue; // nothing on it: stays where it is
       let at = { ...r };
@@ -343,9 +456,25 @@ export class TldrawBoardPort implements BoardPort {
         else if (dir === "left") at = { ...at, x: hit.x - COMPOSE.gap - at.w };
         else at = { ...at, x: hit.x + hit.w + COMPOSE.gap };
       }
-      this.shift(o, at.x - r.x, at.y - r.y);
+      for (const m of shapes) this.editor.updateShape({ id: m.id, type: m.type, x: m.x + at.x - r.x, y: m.y + at.y - r.y } as TLShapePartial);
       blockers.push(at);
     }
+  }
+
+  /**
+   * The teacher's ink in pieces that move as one: strokes that touch or nearly touch (a handwritten word, a sketch)
+   * belong together, so pushing never scrambles their letters.
+   */
+  private inkPieces(): TLShape[][] {
+    const ink = this.editor.getCurrentPageShapes().filter(this.pushable);
+    const grow = (r: Rect): Rect => ({ x: r.x - INK_GAP, y: r.y - INK_GAP, w: r.w + 2 * INK_GAP, h: r.h + 2 * INK_GAP });
+    const rects = ink.map((s) => this.rect(s)!);
+    const root = ink.map((_, i) => i);
+    const find = (i: number): number => (root[i] === i ? i : (root[i] = find(root[i]!)));
+    for (let i = 0; i < ink.length; i++) for (let j = i + 1; j < ink.length; j++) if (overlaps(grow(rects[i]!), rects[j]!)) root[find(i)] = find(j);
+    const pieces = new Map<number, TLShape[]>();
+    ink.forEach((s, i) => pieces.set(find(i), [...(pieces.get(find(i)) ?? []), s]));
+    return [...pieces.values()];
   }
 
   /** Moves a drawing and everything joined to it. */
@@ -382,13 +511,16 @@ export class TldrawBoardPort implements BoardPort {
       }
       if (!moved) break;
     }
-    for (const s of this.aiShapes()) {
-      const ends = s.meta.ends as [Target, Target] | undefined;
-      const a = ends && this.targetRect(ends[0]), b = ends && this.targetRect(ends[1]);
-      const c = a && b ? connector(a, b, s.meta.label as string | undefined) : null;
-      if (!c) continue; // an end is gone (it goes with it) or the two now touch: leave it as it was
-      this.editor.updateShape({ id: s.id, type: s.type, x: c.x, y: c.y, props: { svg: c.svg, w: c.w, h: c.h }, meta: { ...s.meta, base_w: c.w, base_h: c.h, edges: [{ from: "a", to: "b", points: c.points }] } } as TLShapePartial);
-    }
+    for (const s of this.aiShapes()) this.route(s);
+  }
+
+  /** Draws an arrow from connect again between where its two ends are now. */
+  private route(s: TLShape) {
+    const ends = s.meta.ends as [Target, Target] | undefined;
+    const a = ends && this.targetRect(ends[0]), b = ends && this.targetRect(ends[1]);
+    const c = a && b ? connector(a, b, s.meta.label as string | undefined) : null;
+    if (!c) return; // not an arrow, an end is gone (it goes with it), or the two now touch: leave it as it was
+    this.editor.updateShape({ id: s.id, type: s.type, x: c.x, y: c.y, props: { svg: c.svg, w: c.w, h: c.h }, meta: { ...s.meta, base_w: c.w, base_h: c.h, edges: [{ from: "a", to: "b", points: c.points }] } } as TLShapePartial);
   }
 
   connect(from: Target, to: Target, label?: string): string | null {
@@ -400,7 +532,7 @@ export class TldrawBoardPort implements BoardPort {
     const id = createShapeId();
     const title = `${this.nameOf(from)} to ${this.nameOf(to)}`;
     // `ends` ties the arrow to its two drawings: it follows them when they move and goes when either is erased.
-    const meta = { origin: "ai", ai_kind: "shape", title, ai_key: `connect:${from.id}:${to.id}:${label ?? ""}`, appear_at: this.now(), base_w: c.w, base_h: c.h, edges: [{ from: "a", to: "b", points: c.points }], ends: [from, to], ...(label ? { label } : {}) };
+    const meta = { origin: "ai", ai_kind: "shape", title, ai_key: connectKey(from, to, label), appear_at: this.now(), base_w: c.w, base_h: c.h, edges: [{ from: "a", to: "b", points: c.points }], ends: [from, to], ...(label ? { label } : {}) };
     this.editor.createShape({ id, type: SHAPE_TYPES.freeform, x: c.x, y: c.y, props: { svg: c.svg, w: c.w, h: c.h, ai: true }, meta } as unknown as TLShapePartial);
     return id;
   }
@@ -413,12 +545,20 @@ export class TldrawBoardPort implements BoardPort {
     const own: string[] = [shape.id, ...this.joinedTo(shape.id).map((s) => s.id)];
     if (c.at && (own.includes(c.at.of.id) || !this.targetRect(c.at.of))) return false;
     const before = this.groupRect(this.anchorOf(shape.id));
-    if (c.label !== undefined && !this.relabel(shape, t.part, c.label)) return false;
+    if (t.part) {
+      // A part is changed on its own or not at all, never the whole drawing in its place: a diagram node can get new
+      // words or a colour; moving or resizing one part is not something the board can do.
+      if (c.at || c.size || !this.editNode(shape, t.part, c)) return false;
+      this.makeRoom(this.anchorOf(shape.id), before);
+      this.rewire();
+      return true;
+    }
+    if (c.label !== undefined && !this.relabel(shape, c.label)) return false;
     if (c.color) this.editor.updateShape({ id: shape.id, type: shape.type, meta: { ...this.editor.getShape(shape.id)!.meta, tone: c.color } } as TLShapePartial);
     if (c.size) this.scale(t, c.size === "bigger" ? SCALE_BY : 1 / SCALE_BY);
     if (c.at) {
       const of = this.targetRect(c.at.of)!, now = this.rect(this.editor.getShape(shape.id)!)!;
-      const box = placeRect(now, of, c.at.relation, this.isRound(this.editor.getShape(c.at.of.id as TLShapeId)), this.isRound(shape));
+      const box = placeRect(now, this.besideRect(c.at.of, of, c.at.relation), c.at.relation, this.isRound(this.editor.getShape(c.at.of.id as TLShapeId)), this.isRound(shape));
       const joins = c.at.relation === "inside" || c.at.relation === "around";
       if (joins) this.scale({ id: shape.id }, box.w / now.w);
       // Inside or around joins it to that drawing; beside, above or below makes it a drawing of its own again.
@@ -436,8 +576,8 @@ export class TldrawBoardPort implements BoardPort {
     return true;
   }
 
-  /** New words: a note's text, a shape's label, a diagram node's label (or the diagram's name). */
-  private relabel(shape: TLShape, part: string | undefined, label: string): boolean {
+  /** New words for a whole drawing: a note's text, a shape's label, a diagram's name. */
+  private relabel(shape: TLShape, label: string): boolean {
     const src = shape.meta.source as Source | undefined;
     if (shape.type === SHAPE_TYPES.hand) {
       const p = shape.props as unknown as { fontPx: number; seed: string };
@@ -458,15 +598,42 @@ export class TldrawBoardPort implements BoardPort {
       return true;
     }
     if (src?.kind === "diagram") {
-      if (!part) { this.editor.updateShape({ id: shape.id, type: shape.type, meta: { ...shape.meta, title: label, source: { ...src, title: label } } } as unknown as TLShapePartial); return true; }
-      if (!src.nodes.some((n) => n.id === part)) return false;
-      const item: Item = { kind: "diagram", title: src.title, nodes: src.nodes.map((n) => (n.id === part ? { ...n, label } : n)), edges: src.edges, ...(src.color ? { color: src.color } : {}) };
-      const b = buildShape(item, shape.id)!;
-      const k = Number((shape.props as { w: number }).w) / (Number(shape.meta.base_w) || b.w);
-      this.editor.updateShape({ id: shape.id, type: shape.type, props: this.scaledProps(b.type, b.props, b.w, b.h, k), meta: { ...shape.meta, base_w: b.w, base_h: b.h, parts: b.parts, source: b.source, edges: b.edges, ai_key: itemKey(item), grow: { at: this.now(), parts: [part] } } } as TLShapePartial);
+      this.editor.updateShape({ id: shape.id, type: shape.type, meta: { ...shape.meta, title: label, source: { ...src, title: label } } } as unknown as TLShapePartial);
       return true;
     }
     return false;
+  }
+
+  /** New words or a colour for one diagram node: the diagram is redrawn from its source and only that node draws in. */
+  private editNode(shape: TLShape, part: string, c: PortChange): boolean {
+    const src = shape.meta.source as Source | undefined;
+    if (src?.kind !== "diagram" || !src.nodes.some((n) => n.id === part)) return false;
+    const nodes = src.nodes.map((n) => (n.id === part ? { ...n, ...(c.label !== undefined ? { label: c.label } : {}), ...(c.color ? { color: c.color } : {}) } : n));
+    this.redraw(shape, src, nodes, src.edges, [part]);
+    return true;
+  }
+
+  /** A diagram drawn again from new nodes and arrows at its current scale; `fresh` parts draw in. */
+  private redraw(shape: TLShape, src: Extract<Source, { kind: "diagram" }>, nodes: DiagramNode[], edges: DiagramEdge[], fresh: string[]) {
+    const item: Item = { kind: "diagram", title: src.title, nodes, edges, ...(src.color ? { color: src.color } : {}) };
+    const b = buildShape(item, shape.id)!;
+    const k = Number((shape.props as { w: number }).w) / (Number(shape.meta.base_w) || b.w);
+    this.editor.updateShape({ id: shape.id, type: shape.type, props: this.scaledProps(b.type, b.props, b.w, b.h, k), meta: { ...shape.meta, base_w: b.w, base_h: b.h, parts: b.parts, source: b.source, edges: b.edges, ai_key: itemKey(item), grow: { at: this.now(), parts: fresh } } } as TLShapePartial);
+  }
+
+  /**
+   * Removes one node from a diagram, with its arrows inside the diagram and any arrow drawn to it from outside.
+   * False when the part is not a diagram node, or is the diagram's only node (erase the drawing instead).
+   */
+  removePart(t: Target): boolean {
+    const shape = this.editor.getShape(t.id as TLShapeId);
+    const src = shape?.meta.source as Source | undefined;
+    if (!shape || src?.kind !== "diagram" || src.nodes.length < 2 || !src.nodes.some((n) => n.id === t.part)) return false;
+    this.redraw(shape, src, src.nodes.filter((n) => n.id !== t.part), src.edges.filter((e) => e.from !== t.part && e.to !== t.part), []);
+    const dangling = this.aiShapes().filter((a) => (a.meta.ends as Target[] | undefined)?.some((e) => e.id === shape.id && e.part === t.part));
+    if (dangling.length) this.editor.deleteShapes(dangling.map((a) => a.id));
+    this.rewire();
+    return true;
   }
 
   animate(t: Target, motion: Motion): boolean {
@@ -550,18 +717,20 @@ export class TldrawBoardPort implements BoardPort {
   }
 
   snapshot(ids: string[]): Removed | null {
-    const shapes = this.withJoined(ids);
+    // The teacher's own ink too: a step may push it aside.
+    const shapes = [...this.withJoined(ids), ...this.editor.getCurrentPageShapes().filter(this.pushable)];
     return shapes.length ? ({ ids: shapes.map((s) => s.id), records: shapes.map((s) => structuredClone(s)) } as Snapshot) : null;
   }
 
   /** Of a snapshot, only the drawings that differ from it now (what one step changed); null when none do. */
   trim(r: Removed): Removed | null {
-    const plain = (s: TLShape) => JSON.stringify({ ...s, meta: Object.fromEntries(Object.entries(s.meta).filter(([k]) => k !== "grow")) });
+    const plain = (s: TLShape) => JSON.stringify({ ...s, meta: noGrow(s.meta) });
     const records = (r as Snapshot).records.filter((s) => {
       const now = this.editor.getShape(s.id);
-      return now && plain(now) !== plain(s);
+      return !now || plain(now) !== plain(s);
     });
-    return records.length ? ({ ids: records.map((s) => s.id), records } as Snapshot) : null;
+    const after = records.map((s) => (this.editor.getShape(s.id) ? structuredClone(this.editor.getShape(s.id)!) : null));
+    return records.length ? ({ ids: records.map((s) => s.id), records, after } as Snapshot) : null;
   }
 
   /**
@@ -569,12 +738,22 @@ export class TldrawBoardPort implements BoardPort {
    * no draw-in replay); changed ones get their old position, size, content and meta back.
    */
   restore(r: Removed) {
-    const records = (r as Snapshot).records;
+    const { records, after } = r as Snapshot;
+    // Whole records, not updates: tldraw merges meta key by key, so an update would keep keys added since (a
+    // colour, a join) and undo would not fully undo.
+    if (after) {
+      const removed = records.filter((b, i) => after[i] === null && !this.editor.getShape(b.id));
+      if (removed.length) this.editor.createShapes(removed as TLShapePartial[]);
+      const back = records.flatMap((b, i) => {
+        const live = this.editor.getShape(b.id), a = after[i];
+        return live && a ? [revert(b, a, live)] : [];
+      });
+      if (back.length) this.editor.store.put(back);
+      return;
+    }
     const gone = records.filter((s) => !this.editor.getShape(s.id));
     if (gone.length) this.editor.createShapes(gone as TLShapePartial[]);
-    // The whole old record, not an update: tldraw merges meta key by key, so an update would keep keys added
-    // since (a colour, a join) and undo would not fully undo.
-    const changed = records.filter((s) => !gone.includes(s)).map((s) => ({ ...s, meta: Object.fromEntries(Object.entries(s.meta).filter(([k]) => k !== "grow")) }));
+    const changed = records.filter((s) => !gone.includes(s)).map((s) => ({ ...s, meta: noGrow(s.meta) }));
     if (changed.length) this.editor.store.put(changed as TLShape[]);
   }
 

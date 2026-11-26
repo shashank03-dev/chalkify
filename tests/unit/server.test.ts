@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { Pool, lanesFromEnv } from "@/server/pool";
 import { guard, GUARD, RateLimiter, readJson } from "@/server/guard";
@@ -141,6 +142,22 @@ describe("handlers", () => {
     const ok = await get("name=chalkify", new PackStore());
     const body = await ok.json();
     expect([ok.status, body.name, body.product, body.keyterms.includes("Deepgram")]).toEqual([200, "chalkify", "Chalkify", true]);
+    // What the board's background motion needs: each part's names, and the brand colour.
+    expect(body.names).toContainEqual({ label: "App server", aliases: ["server", "backend", "next js"] });
+    expect(body.brand).toBe("#3B3FD8");
+    // A pack with no system has no names; a part with no aliases has an empty list.
+    const pack = (edit: (p: Record<string, any>) => void) => { // eslint-disable-line @typescript-eslint/no-explicit-any
+      const p = JSON.parse(readFileSync("demo-packs/chalkify.json", "utf8"));
+      edit(p);
+      return new PackStore("/p", { mtime: async () => 1, readFile: async () => JSON.stringify(p) });
+    };
+    const bare = await (await get("name=bare", pack((p) => {
+      delete p.system; delete p.flows; p.inventory = [];
+      p.topics = p.topics.map(({ parts: _p, flow: _f, ...t }: Record<string, unknown>) => t);
+    }))).json();
+    expect([bare.names, bare.brand]).toEqual([[], "#3B3FD8"]);
+    const plain = await (await get("name=plain", pack((p) => { delete p.system.parts[0].aliases; }))).json();
+    expect(plain.names[0]).toEqual({ label: "Presenter", aliases: [] });
     const missing = await get("name=nope", new PackStore());
     expect([missing.status, (await missing.json()).error]).toEqual([404, "not_found"]);
     const badName = await get("name=../etc", new PackStore());

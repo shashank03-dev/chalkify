@@ -34,7 +34,7 @@ describe("Demo Pack checks", () => {
     const sys = p.system!;
     sys.parts.push({ ...sys.parts[0]!, label: "A label far too long for a board" }); // duplicate id "presenter"
     sys.parts[1]!.group = "nowhere";
-    sys.parts[2]!.picture = "server"; // not drawable yet
+    sys.parts[2]!.picture = "whiteboard"; // not drawable yet
     sys.links.push({ from: "browser", to: "ghost" }, { from: "board", to: "board" });
     p.flows![0]!.path = ["presenter", "gemini", "ghost"];
     p.topics[1]!.parts = ["ghost"];
@@ -53,7 +53,7 @@ describe("Demo Pack checks", () => {
       'flows: id "voice" is used twice',
       'facts: id "asr" is used twice',
       'system.parts.browser: group "nowhere" does not exist',
-      'system.parts.deepgram: picture "server" does not exist; use the closest existing picture and list the missing one in inventory as needed',
+      'system.parts.deepgram: picture "whiteboard" does not exist; use the closest existing picture and list the missing one in inventory as needed',
       'system.parts.presenter: label "A label far too long for a board" is over the text budget (3 words, 24 characters)',
       'system.links: part "ghost" does not exist',
       'system.links: "board" links to itself',
@@ -68,10 +68,10 @@ describe("Demo Pack checks", () => {
 
   it("inventory must say the truth about each picture; brand, accent and ring colours must stand out on the paper", () => {
     const p = sample();
-    p.inventory = [{ picture: "server", status: "exists" }, { picture: "person", status: "needed" }];
+    p.inventory = [{ picture: "whiteboard", status: "exists" }, { picture: "person", status: "needed" }];
     p.product.palette = { brand: "#FFE600", accent: "#F5F5F5", fill: "#FFFFFF", ring: "#E5484D" };
     expect(problems(p)).toEqual([
-      'inventory: "server" is marked exists but is not a doodle or icon',
+      'inventory: "whiteboard" is marked exists but is not a doodle or icon',
       'inventory: "person" is marked needed but already exists',
       expect.stringMatching(/^product\.palette\.brand: #FFE600 is too light on the paper \(contrast 1\.\d\d, needs 3\)$/),
       expect.stringMatching(/^product\.palette\.accent: #F5F5F5 is too light/),
@@ -89,7 +89,8 @@ describe("Demo Pack checks", () => {
     expect(problems(p)).toEqual([]);
     expect(pictureExists("water-cycle")).toBe(true);
     expect(pictureExists("crown")).toBe(true);
-    expect(pictureExists("server")).toBe(false);
+    expect(pictureExists("server")).toBe(true);
+    expect(pictureExists("whiteboard")).toBe(false);
   });
 });
 
@@ -102,7 +103,7 @@ describe("the DEMO BRIEF", () => {
     expect(b.startsWith("DEMO BRIEF: this is a product demo.")).toBe(true);
     for (const s of ["nothing here is on the board until the presenter says it", "diagram node id = the part id, icon = its picture",
       'PRODUCT: Chalkify (said "chalk if eye"): A whiteboard that listens', "Audience: developers (sample pack).",
-      "- deepgram: Deepgram [cloud] Cloud services: turns speech into text | speech to text, deep gram",
+      "- deepgram: Deepgram [mic] Cloud services: turns speech into text | speech to text, deep gram",
       "LINKS: presenter -> browser (speaks); browser -> deepgram (audio)", "- From voice to drawing: presenter -> browser -> server -> gemini | cues: what happens when I speak",
       "TOPICS (talk order): What Chalkify is; How it listens; How it decides; Undo and try it", "TEAM: Asha Rao (engineer); Ben",
       "GLOSSARY: Chalkify (chalk if eye, chalkified, chalk a fly): this product", "Runs in any modern browser."]) expect(b).toContain(s);
@@ -201,15 +202,20 @@ describe("fitting a plan to the pack", () => {
       { do: "add_to", target: { id: "s1" }, nodes: [{ id: "dg", label: "Deep Gram", color: "blue" }], edges: [{ from: "b", to: "dg" }, { from: "browser", to: "dg", label: "audio" }] },
       { do: "draw", item: { kind: "note", style: "text", text: "hi" } },
     ), p, "the presenter, the app and deepgram");
-    expect(out.steps[0]).toEqual({ do: "draw", item: { kind: "diagram", title: "Flow", nodes: [{ id: "presenter", label: "Presenter", icon: "person" }, { id: "browser", label: "Browser", icon: "computer" }, { id: "x", label: "Something else" }], edges: [{ from: "presenter", to: "browser" }, { from: "browser", to: "x" }] } });
-    expect(out.steps[1]).toEqual({ do: "add_to", target: { id: "s1" }, nodes: [{ id: "deepgram", label: "Deepgram", icon: "cloud", color: "blue" }], edges: [{ from: "browser", to: "deepgram" }, { from: "browser", to: "deepgram", label: "audio" }] });
+    expect(out.steps[0]).toEqual({ do: "draw", item: { kind: "diagram", title: "Flow", nodes: [{ id: "presenter", label: "Presenter", icon: "person", group: "In the room" }, { id: "browser", label: "Browser", icon: "browser", group: "In the room" }, { id: "x", label: "Something else" }], edges: [{ from: "presenter", to: "browser" }, { from: "browser", to: "x" }] } });
+    expect(out.steps[1]).toEqual({ do: "add_to", target: { id: "s1" }, nodes: [{ id: "deepgram", label: "Deepgram", icon: "mic", color: "blue", group: "Cloud services" }], edges: [{ from: "browser", to: "deepgram" }, { from: "browser", to: "deepgram", label: "audio" }] });
     expect(out.steps[2]).toEqual({ do: "draw", item: { kind: "note", style: "text", text: "hi" } });
   });
   it("two nodes that are the same part become one; a doodle picture is not put on a node; no system leaves the plan as it was", () => {
     const p = sample();
     p.system!.parts[5]!.picture = "water-cycle";
     const out = fitPlan(plan({ do: "draw", item: { kind: "diagram", title: "T", nodes: [{ id: "board", label: "Board" }, { id: "wb", label: "whiteboard" }, { id: "s", label: "server" }], edges: [{ from: "board", to: "wb" }, { from: "wb", to: "s" }] } }), p, "the board and the app server");
-    expect(out.steps[0]).toEqual({ do: "draw", item: { kind: "diagram", title: "T", nodes: [{ id: "board", label: "Board" }, { id: "server", label: "App server", icon: "gear" }], edges: [{ from: "board", to: "server" }] } });
+    expect(out.steps[0]).toEqual({ do: "draw", item: { kind: "diagram", title: "T", nodes: [{ id: "board", label: "Board", group: "In the room" }, { id: "server", label: "App server", icon: "server", group: "Our server" }], edges: [{ from: "board", to: "server" }] } });
+    // A part with no group is drawn outside every zone.
+    const loose = sample();
+    delete loose.system!.parts[3]!.group; // server
+    expect(fitPlan(plan({ do: "draw", item: { kind: "diagram", title: "T", nodes: [{ id: "s", label: "server" }], edges: [] } }), loose, "the server").steps[0]).toEqual(
+      { do: "draw", item: { kind: "diagram", title: "T", nodes: [{ id: "server", label: "App server", icon: "server" }], edges: [] } });
     const bare = sample();
     delete bare.system;
     const same = plan({ do: "draw", item: { kind: "diagram", title: "T", nodes: [{ id: "a", label: "A" }], edges: [] } });
@@ -223,8 +229,52 @@ describe("fitting a plan to the pack", () => {
       { do: "draw", item: { kind: "diagram", title: "Only unnamed", nodes: [{ id: "board", label: "Board" }], edges: [] } },
     ), p, "the presenter talks to the browser with a microphone");
     expect(out.steps).toEqual([
-      { do: "draw", item: { kind: "diagram", title: "How it works", nodes: [{ id: "presenter", label: "Presenter", icon: "person" }, { id: "browser", label: "Browser", icon: "computer" }, { id: "mic", label: "Microphone" }], edges: [{ from: "presenter", to: "browser" }] } },
+      { do: "draw", item: { kind: "diagram", title: "How it works", nodes: [{ id: "presenter", label: "Presenter", icon: "person", group: "In the room" }, { id: "browser", label: "Browser", icon: "browser", group: "In the room" }, { id: "mic", label: "Microphone" }], edges: [{ from: "presenter", to: "browser" }] } },
     ]);
+  });
+
+  describe("prepared arrows the model left out", () => {
+    const said = "When I speak, the browser streams my voice to Deepgram, the app server sends the words to Gemini, and Gemini decides what to draw.";
+    const four = [{ id: "browser", label: "Browser", icon: "browser", group: "In the room" }, { id: "deepgram", label: "Deepgram", icon: "mic", group: "Cloud services" }, { id: "server", label: "App server", icon: "server", group: "Our server" }, { id: "gemini", label: "Gemini", icon: "chip", group: "Cloud services" }];
+    it("a diagram drawn with no arrows (a real Gemini answer) gets the pack's links, one per pair, first direction in the pack", () => {
+      const out = fitPlan(plan({ do: "draw", item: { kind: "diagram", title: "How Chalkify works", nodes: four, edges: [] } }), sample(), said);
+      expect(out.steps[0]).toEqual({ do: "draw", item: { kind: "diagram", title: "How Chalkify works", nodes: four, edges: [
+        { from: "browser", to: "deepgram", label: "audio" }, { from: "browser", to: "server", label: "words" }, { from: "server", to: "gemini", label: "asks" },
+      ] } });
+    });
+    it("an arrow the model drew is kept as it is, and never doubled the other way round", () => {
+      const out = fitPlan(plan({ do: "draw", item: { kind: "diagram", title: "T", nodes: four, edges: [{ from: "gemini", to: "server" }, { from: "deepgram", to: "browser", label: "text" }] } }), sample(), said);
+      expect(out.steps[0]!.do === "draw" && out.steps[0].item.kind === "diagram" && out.steps[0].item.edges).toEqual([
+        { from: "gemini", to: "server" }, { from: "deepgram", to: "browser", label: "text" }, { from: "browser", to: "server", label: "words" },
+      ]);
+    });
+    it("never an arrow to a part nobody named, or between nodes that are not prepared parts; a link with no label has none", () => {
+      const p = sample();
+      delete p.system!.links[0]!.label; // presenter -> browser
+      const out = fitPlan(plan({ do: "draw", item: { kind: "diagram", title: "T", nodes: [{ id: "presenter", label: "Presenter" }, { id: "browser", label: "Browser" }, { id: "gemini", label: "Gemini" }, { id: "mic", label: "Mic" }], edges: [] } }), p, "the presenter talks to the browser with a mic");
+      expect(out.steps[0]!.do === "draw" && out.steps[0].item.kind === "diagram" && out.steps[0].item.edges).toEqual([{ from: "presenter", to: "browser" }]);
+    });
+    it("add_to links a new part to the parts already in that diagram (on the board or drawn earlier in the plan), never old to old", () => {
+      const board = [{ id: "s1", kind: "diagram" as const, title: "T", parts: [{ id: "browser", label: "Browser" }, { id: "deepgram", label: "Deepgram" }] }];
+      const grow = fitPlan(plan({ do: "add_to", target: { id: "s1" }, nodes: [{ id: "server", label: "App server" }, { id: "gemini", label: "Gemini" }], edges: [] }), sample(), said, board);
+      expect(grow.steps[0]).toEqual({ do: "add_to", target: { id: "s1" }, nodes: [four[2], four[3]], edges: [{ from: "browser", to: "server", label: "words" }, { from: "server", to: "gemini", label: "asks" }] });
+      // A node the diagram already has, sent again, counts as old: no arrow is added for it.
+      expect(fitPlan(plan({ do: "add_to", target: { id: "s1" }, nodes: [{ id: "browser", label: "Browser" }], edges: [] }), sample(), said, board).steps).toEqual([
+        { do: "add_to", target: { id: "s1" }, nodes: [four[0]], edges: [] },
+      ]);
+      // Same plan: draw with a ref, then grow it. An unknown target only links the new parts to each other.
+      const same = fitPlan(plan(
+        { do: "draw", ref: "d", item: { kind: "diagram", title: "T", nodes: [{ id: "browser", label: "Browser" }], edges: [] } },
+        { do: "add_to", target: { ref: "d" }, nodes: [{ id: "deepgram", label: "Deepgram" }], edges: [] },
+        { do: "add_to", target: { ref: "nope" }, nodes: [{ id: "server", label: "App server" }, { id: "gemini", label: "Gemini" }], edges: [] },
+        { do: "add_to", target: { id: "gone" }, nodes: [{ id: "x", label: "X" }], edges: [] },
+      ), sample(), said);
+      expect(same.steps.slice(1)).toEqual([
+        { do: "add_to", target: { ref: "d" }, nodes: [four[1]], edges: [{ from: "browser", to: "deepgram", label: "audio" }] },
+        { do: "add_to", target: { ref: "nope" }, nodes: [four[2], four[3]], edges: [{ from: "server", to: "gemini", label: "asks" }] },
+        { do: "add_to", target: { id: "gone" }, nodes: [{ id: "x", label: "X" }], edges: [] },
+      ]);
+    });
   });
 
   it("a misheard alias counts as saying the real name (so a node named that way is not dropped as unsaid)", () => {
@@ -241,6 +291,6 @@ describe("fitting a plan to the pack", () => {
     plain.system!.parts = plain.system!.parts.map(({ aliases: _a, ...x }) => x);
     expect(heardWith("the browser talks", plain)).toBe("the browser talks");
     const out = fitPlan(plan({ do: "add_to", target: { id: "s1" }, nodes: [{ id: "n", label: "browser" }], edges: [{ from: "n", to: "elsewhere" }] }), plain, "the browser");
-    expect(out.steps[0]).toEqual({ do: "add_to", target: { id: "s1" }, nodes: [{ id: "browser", label: "Browser", icon: "computer" }], edges: [{ from: "browser", to: "elsewhere" }] });
+    expect(out.steps[0]).toEqual({ do: "add_to", target: { id: "s1" }, nodes: [{ id: "browser", label: "Browser", icon: "browser", group: "In the room" }], edges: [{ from: "browser", to: "elsewhere" }] });
   });
 });

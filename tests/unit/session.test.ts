@@ -43,7 +43,7 @@ class FakeBoard implements BoardPort {
   private n = 0;
   focus(at: unknown) { this.focused.push(at); }
   reveal(ids: string[]) { this.revealed.push(ids); }
-  items() { return this.list.map(({ id, kind, title, item, parts }) => ({ id, kind, title, key: itemKey(item), ...(parts ? { parts } : {}) })); }
+  items() { return this.list.map(({ id, kind, title, item, parts, inView }) => ({ id, kind, title, key: itemKey(item), ...(parts ? { parts } : {}), ...(inView !== undefined ? { inView } : {}) })); }
   slotFor() { return { x: 0, y: this.list.length * 100, w: 300, h: 80 }; }
   create(item: Item, at?: PortPlacement) {
     if (this.failNext) { this.failNext = false; return null; }
@@ -118,6 +118,13 @@ class FakeBoard implements BoardPort {
   }
   private found(t: Target) { return this.list.some((x) => x.id === t.id) && !this.missing.has(t.id); }
   zoomTo(t: Target) { this.ops.push(`zoom_to ${t.id}${t.part ? "." + t.part : ""}`); return this.found(t); }
+  /** Background motion: logged with its colour; `still` plays the board under reduced motion (nothing moves). */
+  still = false;
+  ambient(t: Target, kind: string, color?: string) {
+    if (this.still || !this.found(t)) return false;
+    this.ops.push(`${kind} ${t.id}${t.part ? "." + t.part : ""}${color ? " " + color : ""}`);
+    return true;
+  }
 
   titles() { return this.list.map((x) => x.title); }
 }
@@ -1054,5 +1061,112 @@ describe("BoardSession: carrying out plans", () => {
     r.board.list = r.board.list.filter((x) => x.id !== "s2");
     r.s.onFinal("Focus on this.", true);
     expect(r.board.ops.at(-1)).toBe("zoom_to s1");
+  });
+});
+
+describe("BoardSession: a demo stays alive while the presenter talks", () => {
+  const LOOK = { names: [{ label: "App server", aliases: ["server", "backend"] }, { label: "Gemini", aliases: ["the model"] }, { label: "Browser", aliases: [] }], brand: "#3B3FD8" };
+  const system = (r: ReturnType<typeof rig>, inView?: boolean) => {
+    const id = r.board.create({ kind: "diagram", title: "How it works", nodes: [], edges: [] })!;
+    const row = r.board.list.find((x) => x.id === id)!;
+    Object.assign(row, { parts: [{ id: "browser", label: "Browser" }, { id: "server", label: "App server" }, { id: "gemini", label: "Gemini" }] }, inView === undefined ? {} : { inView });
+    return id;
+  };
+  const motion = (r: ReturnType<typeof rig>) => r.board.ops.filter((o) => /^(packet|mention) /.test(o));
+
+  it("a packet runs the newest diagram on screen while they talk, at most every 5 s, in the brand colour", async () => {
+    const r = rig();
+    r.s.setPack("chalkify", LOOK);
+    const old = system(r), id = system(r);
+    r.s.onSpeech("so the request");
+    expect(motion(r)).toEqual([`packet ${id} #3B3FD8`]);
+    expect(old).not.toBe(id);
+    await r.advance(SESSION.packetMs - 1);
+    r.s.onSpeech("goes on");
+    expect(motion(r)).toHaveLength(1);
+    await r.advance(1);
+    r.s.onSpeech("and on");
+    expect(motion(r)).toEqual([`packet ${id} #3B3FD8`, `packet ${id} #3B3FD8`]);
+  });
+
+  it("no packet: in a lesson, with no diagram of 2+ parts on screen, right after the board acted, or when nothing could move", async () => {
+    const lesson = rig();
+    system(lesson);
+    lesson.s.onSpeech("we talk");
+    expect(motion(lesson)).toEqual([]);
+
+    const r = rig([ok(draw(0.9, note("Hello")))]);
+    r.s.setPack("chalkify", { names: [] });
+    r.s.onSpeech("nothing drawn yet"); // an empty board
+    r.board.create({ kind: "diagram", title: "No parts listed", nodes: [], edges: [] });
+    r.s.onSpeech("a diagram with no parts listed");
+    const id = system(r, false);
+    r.s.onSpeech("off screen");
+    r.board.list.find((x) => x.id === id)!.inView = true;
+    r.board.list.find((x) => x.id === id)!.parts = [{ id: "a", label: "A" }];
+    r.s.onSpeech("one part only");
+    expect(motion(r)).toEqual([]);
+    r.s.onFinal("Hello everyone.", true); // the board acts on this line...
+    await settle();
+    expect(r.board.titles()).toContain("Hello");
+    r.board.list.find((x) => x.id === id)!.parts = [{ id: "a", label: "A" }, { id: "b", label: "B" }];
+    await r.advance(SESSION.packetMs - 1);
+    r.s.onSpeech("and then");
+    expect(motion(r)).toEqual([]); // ...so its own drawing plays first
+    await r.advance(SESSION.settleMs - SESSION.packetMs + 1);
+    r.board.still = true; // reduced motion: the board moved nothing, so it tries again next time
+    r.s.onSpeech("still talking");
+    r.board.still = false;
+    r.s.onSpeech("still talking");
+    expect(motion(r)).toEqual([`packet ${id}`]); // no brand colour: the board's own
+  });
+
+  it("a part named again rings and wiggles once (its label or a pack alias), at most 2 a line, again only after 8 s", async () => {
+    const r = rig();
+    r.s.setPack("chalkify", LOOK);
+    const id = system(r);
+    r.s.onFinal("The backend keeps the keys.", false); // "backend" is App server's alias
+    expect(motion(r)).toEqual([`mention ${id}.server #3B3FD8`, `packet ${id} #3B3FD8`]);
+    r.board.ops = [];
+    r.s.onFinal("The server asks Gemini and the browser waits.", false);
+    expect(motion(r)).toEqual([`mention ${id}.browser #3B3FD8`, `mention ${id}.gemini #3B3FD8`]); // server rang 0 s ago
+    r.board.ops = [];
+    await r.advance(SESSION.mentionMs);
+    r.s.onFinal("The servers are fast, and the server is here.", false); // "servers" is not "server"; "server" is
+    expect(motion(r).filter((o) => o.startsWith("mention"))).toEqual([`mention ${id}.server #3B3FD8`]);
+    await r.advance(SESSION.mentionMs);
+    r.board.ops = [];
+    r.s.onFinal("The browser, the server and Gemini.", false); // three named: two ring, the rest waits
+    expect(motion(r).filter((o) => o.startsWith("mention"))).toEqual([`mention ${id}.browser #3B3FD8`, `mention ${id}.server #3B3FD8`]);
+    await r.advance(SESSION.mentionMs);
+    r.board.ops = [];
+    r.board.still = true; // nothing could move: not counted, so it can ring next time
+    r.s.onFinal("Gemini.", false);
+    r.board.still = false;
+    r.s.onFinal("Gemini.", false);
+    expect(motion(r).filter((o) => o.startsWith("mention"))).toEqual([`mention ${id}.gemini #3B3FD8`]);
+  });
+
+  it("no mention ring when they ask to point (the AI rings it), for orders to the board, off screen, or in a lesson", async () => {
+    const r = rig();
+    r.s.setPack("chalkify", LOOK);
+    const id = system(r);
+    r.s.onFinal("Point out the server.", true);
+    r.s.onFinal("Zoom out.", true);
+    r.s.onFinal("Can you show me Gemini?", true);
+    expect(motion(r).filter((o) => o.startsWith("mention"))).toEqual([]);
+    r.board.list.find((x) => x.id === id)!.inView = false;
+    r.s.onFinal("The server again.", false);
+    expect(motion(r).filter((o) => o.startsWith("mention"))).toEqual([]);
+    const lesson = rig();
+    system(lesson);
+    lesson.s.onFinal("The server again.", false);
+    expect(motion(lesson)).toEqual([]);
+    // Without the pack's names, only the label itself counts.
+    const plain = rig();
+    plain.s.setPack("chalkify");
+    const p = system(plain);
+    plain.s.onFinal("The backend and the App server.", false);
+    expect(motion(plain).filter((o) => o.startsWith("mention"))).toEqual([`mention ${p}.server`]);
   });
 });

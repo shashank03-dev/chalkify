@@ -8,7 +8,7 @@ export type Item =
   // `color`: a meaning colour for the whole drawing (TONES in design.ts); diagram nodes can have their own.
   // Diagram `icon`: a picture from src/library/icons.ts drawn above the node label (no icon: the words alone).
   | { kind: "formula"; tex: string; variables: { symbol: string; meaning: string }[]; title: string; color?: Tone }
-  | { kind: "diagram"; title: string; nodes: { id: string; label: string; icon?: string; color?: Tone }[]; edges: { from: string; to: string; label?: string }[]; color?: Tone }
+  | { kind: "diagram"; title: string; nodes: { id: string; label: string; icon?: string; color?: Tone; group?: string }[]; edges: { from: string; to: string; label?: string }[]; color?: Tone }
   | { kind: "note"; style: "heading" | "text"; text: string; color?: Tone }
   /** A labelled illustration from the doodle library (src/library/doodles). */
   | { kind: "doodle"; doodle: string; title: string }

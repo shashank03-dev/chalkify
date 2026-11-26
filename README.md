@@ -12,7 +12,11 @@ A demo runs on the same board with a prepared Demo Pack: `demo-packs/<name>.json
 - Every decide request names the pack; the server adds its DEMO BRIEF to the prompt, counts aliases ("jiminy") as the real name, and makes each drawn part exactly the prepared one (label and picture).
 - The product, team and glossary names go to Deepgram as keyterms (kept under its 500-token cap).
 - `npm run pack:check` (or `PACK=<name>`) loads packs exactly as the board does and lists every problem, plus the pictures still to be drawn. A pack that fails to load says why in the pill; the board still works without it.
-- Not built yet: brand colours on the board, the opening, team intro and closing animations, and quiet mode while the real product is on screen.
+- Architecture diagrams: each prepared part gets its group, so the diagram draws its zones ("In the room", "Our server", "Cloud services") as dashed hand-drawn loops and reads left to right; arrows are curves with their label beside the line; a two-way link is two arrows. The pack's links fill in arrows the model left out between parts that were named. Tech icons: server, database, browser, phone, API plug, queue, lock, AI chip, chart, terminal, mic, mail.
+- When the model tries to add parts to a drawing that is not a diagram (seen live: after a doodle), the plan check turns it into a new diagram, with each arrow end that was said.
+- Alive while you talk: a packet in the brand colour runs the newest diagram's arrows (at most every 5 s, not right after the board acted), and a part named again rings briefly in the brand and wiggles. No camera moves, nothing under reduced motion.
+- `?clean` (for recording, e.g. `/?pack=chalkify&clean`) hides tldraw's menus and toolbars; the mic pill and the activity line stay. Record from `pnpm build && pnpm start` so the Next.js dev badge is not in the video.
+- Not built yet: brand colours on drawings (only the packet and mention ring use the brand), the opening, team intro and closing animations, and quiet mode while the real product is on screen.
 
 ## Topic research (lessons)
 
@@ -24,7 +28,7 @@ When the teacher announces a topic and the board writes its heading, the server 
 
 ## How it works
 
-1. **Speech to text.** Press **Start listening**. The browser streams the mic to Deepgram (nova-3) over a WebSocket, using a 30-second token from `POST /api/asr/token`. The Deepgram key never reaches the browser.
+1. **Speech to text.** Press **Start listening**. The mic opens with no browser processing (no echo cancellation, noise suppression or gain control): the board plays no sound, and on macOS echo cancellation starts the system's call voice processing, which made a screen recorder hear the voice much quieter. The browser streams the mic to Deepgram (nova-3) over a WebSocket, using a 30-second token from `POST /api/asr/token`. The Deepgram key never reaches the browser.
 2. **Deciding what to draw.** At each sentence end, or when the teacher pauses, `BoardSession` sends what was just said, the last 30 s of context and the last 8 drawings to `POST /api/board/decide`.
    - The server asks Gemini with function calling (`src/server/agent.ts`, tools in `src/board/tools.ts`). The model first calls `analyze` (what it heard, its plan, how sure it is), then the board tools: `draw_shape`, `draw_picture`, `draw_diagram`, `write`, `draw_component`, `add_to`, `connect`, `change`, `animate`, `camera`, `erase`, or `nothing`. If it stops after `analyze`, a second turn asks it to carry the plan out.
    - `parsePlan` (`src/board/plan.ts`) turns the calls into a checked plan. A step that doesn't check out is dropped on its own: an unknown picture, a target not on the board, or diagram nodes the speaker never said.
@@ -40,7 +44,7 @@ When the teacher announces a topic and the board writes its heading, the server 
    - **Highlight:** "point out X" circles the part in red for 6 s and brings it into view.
    - **Placement** follows reading order, down a column and then a new column, stepping around anything drawn by hand.
    - **Look:** ink/marker strokes with varied width and tapered ends, crayon fills with a paper grain, and handwriting from a single-stroke marker font (EMS Tech, SIL OFL) with hand-drawn maths glyphs. Simple TeX (`\frac`, `\sqrt`, powers, Greek) is handwritten too; the rest falls back to MathJax.
-   - **Stop motion:** every new drawing draws itself on in whole 100 ms frames, stroke by stroke, then boils (3 seeded variants swapped at 10 fps, pure CSS). The boil pauses below 30% zoom and under reduced motion.
+   - **Stop motion:** every new drawing draws itself on in whole 100 ms frames, stroke by stroke, in at most 1.5 s, then boils (3 seeded variants swapped at 10 fps, pure CSS). The boil pauses below 30% zoom and under reduced motion.
    - **While thinking:** a small pen scribble marks where the next drawing will go.
    - **Camera:** it glides to each new drawing, unless you moved the board in the last 5 s.
    - **Reload:** the board persists in the browser and does not replay its animations.

@@ -28,10 +28,10 @@
     ],
     "parts": [
       { "id": "presenter", "label": "Presenter", "aliases": ["speaker", "teacher"], "picture": "person", "group": "room", "does": "talks to the room" },
-      { "id": "browser", "label": "Browser", "aliases": ["the app", "the page"], "picture": "computer", "group": "room", "does": "streams the mic and runs the board" },
-      { "id": "deepgram", "label": "Deepgram", "aliases": ["speech to text", "deep gram"], "picture": "cloud", "group": "cloud", "does": "turns speech into text", "facts": ["asr"] },
-      { "id": "server", "label": "App server", "aliases": ["server", "backend", "next js"], "picture": "gear", "group": "backend", "does": "checks requests and keeps the keys", "facts": ["keys"] },
-      { "id": "gemini", "label": "Gemini", "aliases": ["the model", "the AI"], "picture": "bulb", "group": "cloud", "does": "decides what to draw", "facts": ["tools"] },
+      { "id": "browser", "label": "Browser", "aliases": ["the app", "the page"], "picture": "browser", "group": "room", "does": "streams the mic and runs the board" },
+      { "id": "deepgram", "label": "Deepgram", "aliases": ["speech to text", "deep gram"], "picture": "mic", "group": "cloud", "does": "turns speech into text", "facts": ["asr"] },
+      { "id": "server", "label": "App server", "aliases": ["server", "backend", "next js"], "picture": "server", "group": "backend", "does": "checks requests and keeps the keys", "facts": ["keys"] },
+      { "id": "gemini", "label": "Gemini", "aliases": ["the model", "the AI"], "picture": "chip", "group": "cloud", "does": "decides what to draw", "facts": ["tools"] },
       { "id": "board", "label": "Board", "aliases": ["whiteboard", "canvas"], "picture": "book", "group": "room", "does": "draws in stop motion" }
     ],
     "links": [
@@ -56,14 +56,11 @@
   ],
   "inventory": [
     { "picture": "person", "status": "exists" },
-    { "picture": "computer", "status": "exists" },
-    { "picture": "cloud", "status": "exists" },
-    { "picture": "gear", "status": "exists" },
-    { "picture": "bulb", "status": "exists" },
+    { "picture": "browser", "status": "exists" },
+    { "picture": "mic", "status": "exists" },
+    { "picture": "server", "status": "exists" },
+    { "picture": "chip", "status": "exists" },
     { "picture": "book", "status": "exists" },
-    { "picture": "server", "status": "needed" },
-    { "picture": "microphone", "status": "needed" },
-    { "picture": "whiteboard", "status": "needed" },
-    { "picture": "ai-model", "status": "needed" }
+    { "picture": "whiteboard", "status": "needed" }
   ]
 }

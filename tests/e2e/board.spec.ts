@@ -15,7 +15,7 @@ const pipeline = { kind: "diagram", title: "Pipeline", nodes: [{ id: "a", label:
 /** Fake Deepgram: opens when asked, and lets the test "say" finished sentences. */
 async function fakeDeepgram(page: Page) {
   await page.addInitScript(() => {
-    const w = window as unknown as { __dg: { say(t: string): void; sockets: number; urls: string[] }; WebSocket: unknown };
+    const w = window as unknown as { __dg: { say(t: string): void; hear(t: string): void; sockets: number; urls: string[] }; WebSocket: unknown };
     const sockets: { onmessage: ((e: { data: string }) => void) | null }[] = [];
     w.__dg = {
       sockets: 0,
@@ -23,6 +23,10 @@ async function fakeDeepgram(page: Page) {
       say(text: string) {
         const ws = sockets.at(-1);
         ws?.onmessage?.({ data: JSON.stringify({ type: "Results", is_final: true, speech_final: true, channel: { alternatives: [{ transcript: text }] } }) });
+      },
+      /** Words still being spoken (an interim result). */
+      hear(text: string) {
+        sockets.at(-1)?.onmessage?.({ data: JSON.stringify({ type: "Results", is_final: false, speech_final: false, channel: { alternatives: [{ transcript: text }] } }) });
       },
     };
     class FakeWs {
@@ -694,6 +698,58 @@ test.describe("with a working mic", () => {
     await say(page, "hello.");
     await expect.poll(() => bad.length).toBe(1);
     expect(bad[0]!.pack).toBeUndefined();
+  });
+
+  test("a demo diagram draws in its zones; while the presenter talks a packet runs its arrows; a part named again rings in the brand", async ({ page }) => {
+    await fakeDeepgram(page);
+    const system = { kind: "diagram", title: "How it works", nodes: [
+      { id: "browser", label: "Browser", icon: "browser", group: "In the room" }, { id: "server", label: "App server", icon: "server", group: "Our server" },
+      { id: "gemini", label: "Gemini", icon: "chip", group: "Cloud services" },
+    ], edges: [{ from: "browser", to: "server", label: "words" }, { from: "server", to: "gemini", label: "asks" }] };
+    await mockRoutes(page, [plan(0.95, draw(system))]);
+    await page.goto("/?pack=chalkify");
+    await page.waitForFunction(() => !!(window as unknown as { __chalkEditor?: unknown }).__chalkEditor);
+    await expect(page.getByTestId("mic-status")).toHaveText("Demo: Chalkify");
+    await page.getByTestId("mic-toggle").click();
+    await expect(page.getByTestId("mic-status")).toHaveAttribute("data-status", "listening");
+    await say(page, "The browser sends the words to the app server, and it asks Gemini.");
+    await expect.poll(() => aiShapes(page)).toEqual(["chalk-freeform"]);
+    for (const zone of ["In the room", "Our server", "Cloud services"]) await expect(page.locator(`[data-part="zone:${zone}"]`).first()).toBeAttached();
+    const overlays = () => page.evaluate(() => (window as unknown as { __chalkEditor: { getCurrentPageShapes(): { meta: Record<string, unknown>; props: Record<string, unknown> }[] } }).__chalkEditor
+      .getCurrentPageShapes().filter((s) => s.meta.origin === "motion").map((s) => String(s.props.svg)));
+    // Right after the drawing nothing else moves; once it has settled, talking sends a packet in the brand colour.
+    await page.evaluate(() => (window as unknown as { __dg: { hear(t: string): void } }).__dg.hear("so"));
+    expect(await overlays()).toEqual([]);
+    await page.waitForTimeout(5200);
+    await page.evaluate(() => (window as unknown as { __dg: { hear(t: string): void } }).__dg.hear("so what happens"));
+    await expect.poll(async () => (await overlays()).some((svg) => svg.includes("animateMotion") && svg.includes("#3B3FD8"))).toBe(true);
+    // Naming a part already drawn ("the backend" is App server's alias) rings it in the brand, and only that part wiggles.
+    await page.evaluate(() => {
+      const w = window as unknown as { __wiggled: string[] };
+      w.__wiggled = [];
+      const orig = Element.prototype.animate;
+      Element.prototype.animate = function (k, o) {
+        if (this.getAttribute("data-part")) w.__wiggled.push(this.getAttribute("data-part")!);
+        return orig.call(this, k, o);
+      };
+    });
+    await say(page, "The backend keeps the keys.");
+    await expect.poll(async () => (await overlays()).filter((svg) => !svg.includes("animateMotion") && svg.includes("#3B3FD8")).length).toBe(1);
+    await expect.poll(() => page.evaluate(() => [...new Set((window as unknown as { __wiggled: string[] }).__wiggled)])).toEqual(["server"]);
+    expect(await aiShapes(page)).toEqual(["chalk-freeform"]); // motion is never a drawing of the lesson
+  });
+
+  test("?clean hides tldraw's menus and toolbars for recording; the mic pill and activity line stay", async ({ page }) => {
+    await fakeDeepgram(page);
+    await mockRoutes(page, []);
+    await page.goto("/");
+    await page.waitForFunction(() => !!(window as unknown as { __chalkEditor?: unknown }).__chalkEditor);
+    await expect(page.locator(".tlui-toolbar").first()).toBeVisible();
+    await page.goto("/?pack=chalkify&clean");
+    await page.waitForFunction(() => !!(window as unknown as { __chalkEditor?: unknown }).__chalkEditor);
+    await expect(page.getByTestId("mic-status")).toHaveText("Demo: Chalkify");
+    await expect(page.locator(".tlui-toolbar, .tlui-style-panel, .tlui-menu-zone")).toHaveCount(0);
+    await expect(page.getByTestId("mic-toggle")).toBeVisible();
   });
 
   test("a topic heading is looked up once in the background, and its notes go with the next request", async ({ page }) => {

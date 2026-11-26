@@ -133,6 +133,98 @@ describe("icons through the decision and the board", () => {
   });
 });
 
+describe("architecture diagrams: zones, arrow labels and pen order", () => {
+  const room = "In the room", cloud = "Cloud services";
+  const SYSTEM = {
+    nodes: [
+      { id: "browser", label: "Browser", icon: "browser", group: room }, { id: "deepgram", label: "Deepgram", icon: "mic", group: cloud },
+      { id: "server", label: "App server", icon: "server", group: "Our server" }, { id: "gemini", label: "Gemini", icon: "chip", group: cloud },
+      { id: "note", label: "Not in the pack" },
+    ],
+    edges: [
+      { from: "browser", to: "deepgram", label: "audio" }, { from: "deepgram", to: "browser", label: "text" },
+      { from: "browser", to: "server", label: "words" }, { from: "server", to: "gemini", label: "asks" }, { from: "gemini", to: "note" },
+    ],
+  };
+  const inside = (a: { x: number; y: number; w: number; h: number }, b: typeof a) => a.x >= b.x && a.y >= b.y && a.x + a.w <= b.x + b.w && a.y + a.h <= b.y + b.h;
+  const labelBox = (e: { label?: string; at?: { x: number; y: number } }) => {
+    const w = handStrokes(e.label!, { fontPx: PICTURE.edgeLabel, seed: "x" }).width;
+    return { x: e.at!.x - w / 2, y: e.at!.y - PICTURE.edgeLabel / 2, w, h: PICTURE.edgeLabel };
+  };
+
+  it("nodes with a group sit in one zone per group, with room for its name; zones never overlap; the frame fits", () => {
+    const l = layoutFreeform(SYSTEM);
+    expect(l.zones.map((z) => z.label)).toEqual([room, cloud, "Our server"]); // in the order the groups first appear
+    for (const z of l.zones) {
+      const mine = l.nodes.filter((n) => n.group === z.label);
+      for (const n of mine) {
+        expect(inside(n, z), `${n.id} in ${z.label}`).toBe(true);
+        expect(n.y - z.y).toBeGreaterThanOrEqual(PICTURE.zoneTop); // the name is written above the nodes
+      }
+      for (const n of l.nodes.filter((m) => m.group !== z.label)) expect(overlaps(n, z), `${n.id} outside ${z.label}`).toBe(false);
+      expect(inside(z, { x: 0, y: 0, w: l.bbox.w, h: l.bbox.h })).toBe(true);
+    }
+    for (let i = 0; i < l.zones.length; i++) for (let j = i + 1; j < l.zones.length; j++) expect(overlaps(l.zones[i]!, l.zones[j]!)).toBe(false);
+    // Tight: the leftmost and topmost things drawn are one margin from the edge.
+    expect(Math.min(...[...l.nodes, ...l.zones].map((r) => r.x))).toBe(PICTURE.pad);
+    expect(Math.min(...[...l.nodes, ...l.zones, ...l.edges.flatMap((e) => (e.at ? [labelBox(e)] : []))].map((r) => r.y))).toBeCloseTo(PICTURE.pad, 0);
+    const ys = (r: { y: number; h: number }) => r.y + r.h;
+    expect(l.bbox.h - Math.max(...[...l.nodes, ...l.zones].map(ys))).toBeLessThanOrEqual(PICTURE.pad + 1);
+  });
+
+  it("reads left to right with groups (an architecture), top to bottom without; a loop with groups is not a ring", () => {
+    const l = layoutFreeform(SYSTEM);
+    const at = (id: string) => l.nodes.find((n) => n.id === id)!;
+    expect(at("browser").x).toBeLessThan(at("server").x);
+    expect(at("server").x).toBeLessThan(at("gemini").x);
+    expect(layoutFreeform(SYSTEM, "TB").nodes.find((n) => n.id === "browser")!.y).toBeLessThan(layoutFreeform(SYSTEM, "TB").nodes.find((n) => n.id === "server")!.y);
+    const loop = { nodes: WATER.nodes.map((n) => ({ ...n, group: "Sky" })), edges: WATER.edges };
+    expect(layoutFreeform(loop).zones).toHaveLength(1); // the ring layout has no zones: this one went through dagre
+    expect(layoutFreeform(WATER).zones).toEqual([]);
+  });
+
+  it("an arrow's label sits beside its line, clear of every picture; a two-way link is two arrows with their own labels", () => {
+    const l = layoutFreeform(SYSTEM);
+    const labelled = l.edges.filter((e) => e.label);
+    expect(labelled.map((e) => e.label)).toEqual(["audio", "text", "words", "asks"]);
+    expect(l.edges.find((e) => e.to === "note")).not.toHaveProperty("at");
+    for (const e of labelled) {
+      for (const n of l.nodes) expect(overlaps(labelBox(e), n), `${e.label} over ${n.id}`).toBe(false);
+      const near = Math.min(...e.points.map((p) => Math.hypot(p.x - e.at!.x, p.y - e.at!.y)));
+      expect(near, `${e.label} beside its line`).toBeGreaterThan(PICTURE.edgeLabel / 2); // not on the line
+      expect(near).toBeLessThan(60); // but next to it
+    }
+    const [audio, text] = labelled;
+    expect(Math.hypot(audio!.at!.x - text!.at!.x, audio!.at!.y - text!.at!.y)).toBeGreaterThan(PICTURE.edgeLabel);
+    expect(audio!.points).not.toEqual(text!.points);
+    // A ring's label goes outside the bow.
+    const ring = layoutFreeform(WATER).edges[0]!;
+    expect(ring.at).toBeDefined();
+  });
+
+  it("draws on like a person: each zone, then a node, then the arrows into what is already drawn; zones are dashed", () => {
+    const svg = renderFreeformSvg(layoutFreeform(SYSTEM));
+    const body = svg.slice(0, svg.indexOf('data-boil-variant="1"'));
+    const order = [...body.matchAll(/data-part="([^"]+)"/g)].map((m) => m[1]);
+    expect(order).toEqual([
+      `zone:${room}`, "browser", `zone:${cloud}`, "deepgram", "edge:browser:deepgram", "edge:deepgram:browser",
+      "zone:Our server", "server", "edge:browser:server", "gemini", "edge:server:gemini", "note", "edge:gemini:note",
+    ]);
+    const zone = body.slice(body.indexOf(`data-part="zone:${room}"`), body.indexOf('data-part="browser"'));
+    expect((zone.match(/data-stroke/g) ?? []).length).toBe(1); // the dashed loop is one stroke for the draw-on...
+    expect((zone.match(/<path /g) ?? []).length).toBeGreaterThan(20); // ...made of many short dashes
+    expect(zone).toContain(`data-label="${room}"`);
+    expect(svg).not.toMatch(/NaN|undefined/);
+    expect(svg).toBe(renderFreeformSvg(layoutFreeform(SYSTEM)));
+  });
+
+  it("buildShape passes each node's group through, so a Demo Pack diagram is drawn in its zones", () => {
+    const b = buildShape({ kind: "diagram", title: "How it works", nodes: SYSTEM.nodes.slice(0, 2), edges: SYSTEM.edges.slice(0, 2) }, "s1")!;
+    expect((b.props as { svg: string }).svg).toContain(`data-part="zone:${room}"`);
+    expect(b.parts!.map((p) => p.id)).toEqual(["browser", "deepgram"]); // zones are not parts to point at
+  });
+});
+
 describe("drawing skill", () => {
   it("is part of the cached system prompt and lists every icon with its meaning", () => {
     const s = systemPrompt();

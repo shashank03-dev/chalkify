@@ -72,7 +72,7 @@ export function BoardPage() {
         if (sessionRef.current !== s) return; // the board closed meanwhile
         let text: string;
         if (p.ok) {
-          s.setPack(p.name);
+          s.setPack(p.name, p.look);
           speech.setKeyterms(p.keyterms);
           text = en.board.pack.loaded(p.product);
         } else {
@@ -127,6 +127,10 @@ export function BoardPage() {
     return () => window.removeEventListener("keydown", onKey, true);
   }, []);
 
+  // ?clean (for recording a demo): only the board, the mic pill and the activity line; tldraw's menus and toolbars
+  // are hidden. Read once: the board only ever renders in the browser.
+  const [clean] = useState(() => new URLSearchParams(window.location.search).has("clean"));
+
   const start = () => {
     const l = listenerRef.current;
     if (!l) return;
@@ -136,7 +140,7 @@ export function BoardPage() {
 
   return (
     <main id="main" aria-label={en.board.label} className="fixed inset-0">
-      <Tldraw licenseKey={licenseKey} persistenceKey="chalkify-board" shapeUtils={CHALK_SHAPE_UTILS} onMount={onMount}>
+      <Tldraw licenseKey={licenseKey} persistenceKey="chalkify-board" shapeUtils={CHALK_SHAPE_UTILS} onMount={onMount} hideUi={clean}>
         <ThinkingMark at={session.thinkingAt} />
       </Tldraw>
       <div className="pointer-events-none absolute inset-x-0 top-3 z-[400] flex flex-col items-center px-4">

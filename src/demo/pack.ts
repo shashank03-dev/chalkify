@@ -6,6 +6,7 @@ import { z } from "zod";
 import { doodleCatalog } from "@/library/doodles";
 import { ICON_IDS } from "@/library/icons";
 import type { DiagramEdge, DiagramNode, Plan, Step } from "@/board/plan";
+import type { BoardItem } from "@/board/types";
 
 export const PACK_LIMITS = { glossary: 60, team: 12, groups: 5, parts: 24, links: 40, flows: 12, topics: 30, facts: 80, inventory: 60, labelWords: 3, labelChars: 24, cues: 8 } as const;
 
@@ -207,13 +208,18 @@ export function heardWith(text: string, p: DemoPack): string {
 
 /**
  * The plan with each diagram node that is a prepared part (by id, label or alias) made exactly that part: its id,
- * its label and, when its picture is an icon, that icon. Arrows follow renamed nodes; two nodes for the same part
+ * its label, when its picture is an icon that icon, and its group's label (the diagram draws it in that zone). Arrows follow renamed nodes; two nodes for the same part
  * become one. A prepared part not named in `spoken` (the recent speech) is left out, with its arrows: nothing from
  * the pack appears before it is said. The model is told all this; this makes sure of it.
+ * The prepared links between parts in a step (for add_to, also the parts already in that diagram, from `board` or a
+ * draw earlier in the plan) are added when the step leaves them out: the model often drops arrows, and a flow has
+ * nothing to run along without them. One arrow per pair, in pack order, never a second one the step has either way.
  */
-export function fitPlan(plan: Plan, p: DemoPack, spoken: string): Plan {
-  const parts = p.system?.parts ?? [];
-  if (!parts.length) return plan;
+export function fitPlan(plan: Plan, p: DemoPack, spoken: string, board: BoardItem[] = []): Plan {
+  const sys = p.system;
+  if (!sys?.parts.length) return plan;
+  const parts = sys.parts;
+  const zoneOf = new Map(sys.groups.map((g) => [g.id, g.label]));
   const heard = heardWith(spoken, p);
   const named = new Set(parts.filter((x) => said(heard, x.label)).map((x) => x.id));
   const partOf = (n: DiagramNode) => parts.find((x) => x.id === n.id) ?? parts.find((x) => [x.label, ...(x.aliases ?? [])].some((a) => norm(a) === norm(n.label)));
@@ -223,7 +229,8 @@ export function fitPlan(plan: Plan, p: DemoPack, spoken: string): Plan {
     const seen = new Set<string>(), out: DiagramNode[] = [];
     for (const n of nodes) {
       const part = partOf(n);
-      const node: DiagramNode = part ? { ...n, id: part.id, label: part.label, ...(ICON_IDS.has(part.picture) ? { icon: part.picture } : {}) } : n;
+      const zone = part?.group ? zoneOf.get(part.group) : undefined;
+      const node: DiagramNode = part ? { ...n, id: part.id, label: part.label, ...(ICON_IDS.has(part.picture) ? { icon: part.picture } : {}), ...(zone ? { group: zone } : {}) } : n;
       rename.set(n.id, node.id);
       if (part && !named.has(part.id)) { dropped.add(part.id); continue; } // not said yet
       if (seen.has(node.id)) continue;
@@ -234,14 +241,34 @@ export function fitPlan(plan: Plan, p: DemoPack, spoken: string): Plan {
     return { nodes: out, edges: edges.map((e) => ({ ...e, from: id(e.from), to: id(e.to) })).filter((e) => e.from !== e.to && !dropped.has(e.from) && !dropped.has(e.to)) };
   };
   const dropped = new Set<string>();
+  const ids = new Set(parts.map((x) => x.id));
+  const pair = (a: string, b: string) => (a < b ? `${a}\u0000${b}` : `${b}\u0000${a}`);
+  const linked = (nodes: DiagramNode[], edges: DiagramEdge[], old: Set<string>): DiagramEdge[] => {
+    const fresh = new Set(nodes.map((n) => n.id).filter((x) => ids.has(x) && !old.has(x)));
+    const have = new Set(edges.map((e) => pair(e.from, e.to)));
+    const add: DiagramEdge[] = [];
+    for (const l of sys.links) {
+      const ends = [l.from, l.to];
+      if (!ends.some((x) => fresh.has(x)) || !ends.every((x) => fresh.has(x) || old.has(x)) || have.has(pair(l.from, l.to))) continue;
+      have.add(pair(l.from, l.to));
+      add.push(l.label ? { from: l.from, to: l.to, label: l.label } : { from: l.from, to: l.to });
+    }
+    return [...edges, ...add];
+  };
+  const drawn = new Map<string, DiagramNode[]>(); // ref -> nodes of a diagram drawn earlier in this plan
   const steps = plan.steps.flatMap((s): Step[] => {
     if (s.do === "draw" && s.item.kind === "diagram") {
       const f = fit(s.item.nodes, s.item.edges);
-      return f.nodes.length ? [{ ...s, item: { ...s.item, ...f } }] : [];
+      if (!f.nodes.length) return [];
+      if (s.ref) drawn.set(s.ref, f.nodes);
+      return [{ ...s, item: { ...s.item, nodes: f.nodes, edges: linked(f.nodes, f.edges, new Set()) } }];
     }
     if (s.do === "add_to") {
       const f = fit(s.nodes, s.edges);
-      return f.nodes.length || f.edges.length ? [{ ...s, ...f }] : [];
+      const t = s.target;
+      const before = "ref" in t ? (drawn.get(t.ref) ?? []).map((n) => n.id) : (board.find((b) => b.id === t.id)?.parts ?? []).map((x) => x.id);
+      const edges = linked(f.nodes, f.edges, new Set(before));
+      return f.nodes.length || edges.length ? [{ ...s, ...f, edges }] : [];
     }
     return [s];
   });

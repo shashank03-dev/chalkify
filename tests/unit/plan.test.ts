@@ -170,8 +170,9 @@ describe("parsePlan: add_to arrow ends", () => {
     expect(edgesOf({ target: "s1", nodes: [{ id: "ph", label: "phone" }], edges: [{ from: "server", to: "Phone" }] })).toEqual([{ from: "s", to: "ph" }]);
     expect(edgesOf({ target: "s1", edges: [{ from: "s", to: "queue" }] })).toEqual([{ from: "s", to: "queue" }]);
     expect(edgesOf({ target: "s1", edges: [{ from: "s", to: "/s" }] })).toEqual([{ from: "s", to: "/s" }]);
-    // A drawing with no parts (a circle): only the new nodes are known.
-    expect(steps([call("add_to", { target: "s2", nodes: [{ id: "ph", label: "phone" }], edges: [{ from: "ph!", to: "x" }] })], said)[0]).toMatchObject({ edges: [{ from: "ph", to: "x" }] });
+    // Not a diagram (a circle): it can't grow, so the new nodes are a new diagram; an end nobody said is left out.
+    expect(steps([call("add_to", { target: "s2", nodes: [{ id: "ph", label: "phone" }], edges: [{ from: "ph!", to: "x" }] })], said)[0]).toEqual(
+      { do: "draw", item: { kind: "diagram", title: "phone", nodes: [{ id: "ph", label: "phone" }], edges: [] } });
   });
   it("a diagram drawn earlier in the same plan: its own nodes are the known ends", () => {
     const p = parsePlan([
@@ -179,12 +180,22 @@ describe("parsePlan: add_to arrow ends", () => {
       call("add_to", { target: "f", nodes: [{ id: "srv", label: "server" }], edges: [{ from: "app!", to: "server" }] }),
     ], BOARD, { text: "the app talks to the server" }).steps;
     expect(p[1]).toMatchObject({ do: "add_to", edges: [{ from: "app", to: "srv" }] });
-    // A ref that is not a diagram has no known nodes.
+    // A ref that is not a diagram can't grow either: a new diagram of what was said.
     const q = parsePlan([
       call("draw_shape", { ref: "c", shape: "circle" }),
       call("add_to", { target: "c", nodes: [{ id: "srv", label: "server" }], edges: [{ from: "x", to: "srv" }] }),
     ], BOARD, { text: "the server" }).steps;
-    expect(q[1]).toMatchObject({ do: "add_to", edges: [{ from: "x", to: "srv" }] });
+    expect(q[1]).toEqual({ do: "draw", item: { kind: "diagram", title: "server", nodes: [{ id: "srv", label: "server" }], edges: [] } });
+  });
+  it("adding to a drawing that is not a diagram (seen live: a doodle) draws a new diagram, with each arrow end that was said", () => {
+    const board: BoardItem[] = [{ id: "shape:d", kind: "doodle", title: "Say it, see it" }];
+    const said = { text: "When I speak, the browser streams my voice to Deepgram." };
+    const add = (args: object) => parsePlan([call("add_to", { target: "s1", ...args })], board, said).steps;
+    expect(add({ nodes: [{ id: "deepgram", label: "Deepgram", icon: "mic" }], edges: [{ from: "browser", to: "deepgram", label: "audio" }, { from: "deepgram", to: "my_voice" }] })).toEqual([
+      { do: "draw", item: { kind: "diagram", title: "Deepgram, browser, my voice", nodes: [{ id: "deepgram", label: "Deepgram", icon: "mic" }, { id: "browser", label: "browser" }, { id: "my_voice", label: "my voice" }], edges: [{ from: "browser", to: "deepgram", label: "audio" }, { from: "deepgram", to: "my_voice" }] } },
+    ]);
+    // Only arrows, and their ends never said: nothing to draw.
+    expect(add({ edges: [{ from: "cache", to: "queue" }] })).toEqual([]);
   });
 });
 

@@ -14,8 +14,12 @@ export type PlannerAction =
 
 /** Picture diagram (icon nodes with labels, and arrows), laid out by src/library/miss.ts in the house style. */
 export interface FreeformDiagram {
-  /** `icon`: an id from src/library/icons.ts drawn above the label (unknown ids: words only). `color`: an optional hex for the label (else the drawing's ink). */
-  nodes: { id: string; label: string; icon?: string; color?: string }[];
+  /**
+   * `icon`: an id from src/library/icons.ts drawn above the label (unknown ids: words only). `color`: an optional hex
+   * for the label (else the drawing's ink). `group`: the zone the node sits in (a Demo Pack group label, "Our server");
+   * nodes with the same group are drawn inside one hand-drawn loop with that label.
+   */
+  nodes: { id: string; label: string; icon?: string; color?: string; group?: string }[];
   edges: { from: string; to: string; label?: string }[];
 }
 

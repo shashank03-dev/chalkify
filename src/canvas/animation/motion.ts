@@ -18,7 +18,7 @@ export const MOTION = {
   boilVariants: 3,
   /** Per-written-character pen time, and the cap for one drawing's whole draw-on. */
   charMs: 110,
-  maxRevealMs: 2500,
+  maxRevealMs: 1500,
 } as const;
 
 /** Rounds a duration up to whole stop-motion frames (minimum one frame). */

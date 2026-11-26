@@ -13,6 +13,9 @@ export const MOVES: Record<Move, { keyframes: Keyframe[]; frames: number; iterat
   grow: { keyframes: [{ transform: "scale(0.7)" }, { transform: "scale(1)" }], frames: 6, iterations: 1 },
 };
 
+/** A part named again: a small stop-motion wiggle of just that part, about its own centre (frames, at 10 fps). */
+export const WIGGLE = { keyframes: [{ transform: "rotate(0deg)" }, { transform: "rotate(-6deg)" }, { transform: "rotate(5deg)" }, { transform: "rotate(-3deg)" }, { transform: "rotate(0deg)" }], frames: 5 } as const;
+
 /** Web Animations options for a move: whole frames (steps), centred on the drawing. */
 export function moveTiming(m: Move): KeyframeAnimationOptions {
   const { frames, iterations } = MOVES[m];
@@ -54,19 +57,20 @@ const d = (pts: { x: number; y: number }[]) => pts.map((p, i) => `${i ? "L" : "M
  * An overlay svg (in the drawing's own coordinates, `w` x `h`) in which a dot travels each arrow in flow order,
  * hopping in whole frames (SMIL discrete steps), twice. Returns null when there is no arrow to travel.
  */
-export function flowSvg(edges: FlowEdge[], w: number, h: number, color: string): { svg: string; ms: number } | null {
+/** `passes`: how many times the dot runs the whole flow (a spoken flow plays twice, a background packet once). */
+export function flowSvg(edges: FlowEdge[], w: number, h: number, color: string, passes: number = FLOW.passes): { svg: string; ms: number } | null {
   const order = flowOrder(edges).filter((e) => e.points.length >= 2);
   if (!order.length) return null;
   const step = FLOW.framesPerEdge, edgeMs = step * MOTION.frameMs;
   const keys = Array.from({ length: step + 1 }, (_, i) => +(i / step).toFixed(4)).join(";");
   const pass = order.length * edgeMs;
   let dots = "";
-  for (let p = 0; p < FLOW.passes; p++) {
+  for (let p = 0; p < passes; p++) {
     order.forEach((e, i) => {
       const begin = p * pass + i * edgeMs;
       dots += `<circle r="${FLOW.dot}" fill="${color}" opacity="0"><set attributeName="opacity" to="1" begin="${begin}ms" dur="${edgeMs}ms"/>` +
         `<animateMotion path="${d(e.points)}" begin="${begin}ms" dur="${edgeMs}ms" calcMode="discrete" keyPoints="${keys}" keyTimes="${keys}" fill="freeze"/></circle>`;
     });
   }
-  return { svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-hidden="true">${dots}</svg>`, ms: FLOW.passes * pass };
+  return { svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-hidden="true">${dots}</svg>`, ms: passes * pass };
 }

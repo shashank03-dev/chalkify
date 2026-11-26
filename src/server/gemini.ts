@@ -27,7 +27,7 @@ async function attempt(ctx: DecideContext, lane: Lane, pool: Pool, fetchFn: type
 /** The model's calls as a checked plan; in a demo, aliases count as the real names and parts become the prepared ones. */
 export function toPlan(calls: Parameters<typeof parsePlan>[0], ctx: DecideContext, pack?: DemoPack) {
   const plan = parsePlan(calls, ctx.board, { text: pack ? heardWith(ctx.recent, pack) : ctx.recent, unfinished: ctx.unfinished });
-  return pack ? fitPlan(plan, pack, ctx.recent) : plan;
+  return pack ? fitPlan(plan, pack, ctx.recent, ctx.board) : plan;
 }
 
 /**

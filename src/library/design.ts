@@ -252,6 +252,20 @@ export function label(x: number, y: number, s: string, size = DIAGRAM.labelSize,
   return `<g data-label="${esc(s)}" font-size="${size}" transform="translate(${n(left)} ${n(y - HAND.baseline * size)})" stroke-linecap="round" stroke-linejoin="round">${halo}${penGroup(sw, strokePaths(l.strokes, fill))}</g>`;
 }
 
+/**
+ * Several ink strokes (each `<g data-stroke>` of outline pieces) as one stroke, so the draw-on gives them one slot
+ * and reveals their pieces in order over at most DRAW_IN.maxSteps frames: a dashed loop draws around in one go
+ * instead of taking a slot per dash.
+ */
+export const oneStroke = (strokes: string) => strokes.replace(/<\/g><g data-stroke="">/g, "");
+
+/** A crisp solid arrow head with its tip at (x, y), pointing along `angle` (radians), for curved arrows. */
+export function arrowHead(x: number, y: number, angle: number, head = 14, stroke = "currentColor", sw: number = DIAGRAM.stroke.thin) {
+  const h1 = [x - head * Math.cos(angle - 0.4), y - head * Math.sin(angle - 0.4)];
+  const h2 = [x - head * Math.cos(angle + 0.4), y - head * Math.sin(angle + 0.4)];
+  return `<path data-fade="" d="M${n(h1[0])} ${n(h1[1])} L${n(x)} ${n(y)} L${n(h2[0])} ${n(h2[1])} Z" fill="${stroke}" stroke="${stroke}" stroke-width="${sw}" stroke-linejoin="round"/>`;
+}
+
 /** Force / quantity vector: an ink shaft with a crisp solid head (heads stay crisp for legibility; it pops in after the shaft). */
 export function vector(x1: number, y1: number, x2: number, y2: number, sw = DIAGRAM.stroke.vector, o: SketchOpts & { head?: number } = {}) {
   const stroke = o.stroke ?? "currentColor", head = o.head ?? 18;

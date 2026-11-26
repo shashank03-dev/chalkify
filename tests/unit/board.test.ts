@@ -5,7 +5,8 @@ import { fetchAsrToken, fetchPack, postDecide, postResearch } from "@/board/clie
 import { Listener, micErrorState, statusFor, type StartCapture } from "@/board/listener";
 import { arrowRoom } from "@/board/compose";
 import { nextSlot, PLACE } from "@/board/place";
-import { buildShape, domShapeElement, HIGHLIGHT, NOTE, ringShape, SCALE_BY, TldrawBoardPort } from "@/board/tldrawPort";
+import { AMBIENT, buildShape, domShapeElement, HIGHLIGHT, NOTE, ringShape, SCALE_BY, TldrawBoardPort } from "@/board/tldrawPort";
+import { WIGGLE } from "@/canvas/animation/meaning";
 import type { BrowserAsr } from "@/board/asr";
 import type { Plan } from "@/board/plan";
 import { BoardSession } from "@/board/session";
@@ -202,7 +203,12 @@ describe("client", () => {
   });
   it("fetchPack: the checked pack, or every problem the server listed, or why it could not ask", async () => {
     const ok = vi.fn(async () => Response.json({ name: "chalkify", product: "Chalkify", keyterms: ["zoom in"] }));
-    expect(await fetchPack("chalkify", ok as never)).toEqual({ ok: true, name: "chalkify", product: "Chalkify", keyterms: ["zoom in"] });
+    expect(await fetchPack("chalkify", ok as never)).toEqual({ ok: true, name: "chalkify", product: "Chalkify", keyterms: ["zoom in"], look: { names: [] } });
+    // The part names and brand for the background motion: only well-formed names, only a #RRGGBB brand.
+    const look = async (body: object) => ((await fetchPack("c", (async () => Response.json({ name: "c", product: "C", keyterms: [], ...body })) as never)) as { look: unknown }).look;
+    expect(await look({ names: [{ label: "App server", aliases: ["server", 3] }, { label: 1 }, null, { label: "Gemini" }], brand: "#3B3FD8" })).toEqual({ names: [{ label: "App server", aliases: ["server"] }, { label: "Gemini", aliases: [] }], brand: "#3B3FD8" });
+    expect(await look({ names: "x", brand: "red\" onload=\"x" })).toEqual({ names: [] });
+    expect(await look({ brand: 7 })).toEqual({ names: [] });
     expect(ok).toHaveBeenCalledWith("/api/demo/pack?name=chalkify");
     expect(await fetchPack("x", (async () => Response.json({ error: "bad_pack", problems: ["a", "b"] }, { status: 422 })) as never)).toEqual({ ok: false, problems: ["a", "b"] });
     expect(await fetchPack("x", (async () => new Response("oops", { status: 500 })) as never)).toEqual({ ok: false, problems: ["the server answered 500"] });
@@ -887,6 +893,59 @@ describe("TldrawBoardPort", () => {
     expect(port.animate({ id: "shape:nobox" }, "flow")).toBe(false); // nothing to measure, nothing to ring
   });
 
+  it("ambient: a packet runs the arrows once, a mention rings and wiggles one part; never the camera, nothing under reduced motion or off screen", () => {
+    const ed = fakeEditor();
+    const timers: { fn: () => void; ms: number }[] = [];
+    const part = (id: string, animate?: unknown) => ({ getAttribute: () => id, style: {} as Record<string, string>, animate });
+    const a1 = part("a", vi.fn()), b = part("b", vi.fn()), a2 = part("a", vi.fn()), old = part("a"); // two boil copies of "a"; one without WAAPI
+    let el: unknown = { querySelectorAll: vi.fn(() => [a1, b, a2, old]) };
+    const show = vi.fn();
+    let reduced = false;
+    const port = new TldrawBoardPort(ed as never, { show } as never, { setTimeout: (fn, ms) => (timers.push({ fn, ms: ms! }), timers.length), clearTimeout: () => undefined, shapeElement: () => el as never, partScreenRect: () => null, reducedMotion: () => reduced });
+    const d = port.create(pipeline)!, n = port.create(heading)!;
+    show.mockClear();
+    const overlays = () => ed.shapes.filter((x) => x.meta.origin === "motion");
+
+    expect(port.ambient({ id: d }, "packet", "#3B3FD8")).toBe(true);
+    expect(overlays()).toHaveLength(1);
+    const svg = String(overlays()[0]!.props.svg);
+    expect(svg).toContain('fill="#3B3FD8"');
+    expect(svg.match(/<circle/g)).toHaveLength(1); // one arrow, one pass
+    timers.at(-1)!.fn();
+    expect(overlays()).toHaveLength(0);
+    expect(port.ambient({ id: d }, "packet")).toBe(true);
+    expect(String(overlays()[0]!.props.svg)).toContain(`fill="${HIGHLIGHT.color}"`);
+    timers.at(-1)!.fn();
+
+    expect(port.ambient({ id: d, part: "a" }, "mention", "#3B3FD8")).toBe(true);
+    expect(overlays()).toHaveLength(1);
+    expect(String(overlays()[0]!.props.svg)).toContain("#3B3FD8"); // the ring, in the brand
+    expect(timers.at(-1)!.ms).toBe(AMBIENT.ringMs);
+    for (const p of [a1, a2]) {
+      expect(p.animate).toHaveBeenCalledWith([...WIGGLE.keyframes], expect.objectContaining({ easing: `steps(${WIGGLE.frames}, jump-end)` }));
+      expect(p.style).toMatchObject({ transformBox: "fill-box", transformOrigin: "center" });
+    }
+    expect(b.animate).not.toHaveBeenCalled();
+    timers.at(-1)!.fn();
+    el = null; // not rendered: the ring still shows
+    expect(port.ambient({ id: d, part: "b" }, "mention")).toBe(true);
+    timers.at(-1)!.fn();
+    expect(show).not.toHaveBeenCalled(); // background motion never moves the camera
+    expect(port.items().map((i) => i.id)).toEqual([d, n]);
+
+    expect(port.ambient({ id: n }, "packet")).toBe(false); // a note has no arrows
+    expect(port.ambient({ id: d }, "mention")).toBe(false); // a mention is of a part
+    expect(port.ambient({ id: d, part: "nope" }, "mention")).toBe(true); // a part it can't find: the whole drawing rings
+    timers.at(-1)!.fn();
+    expect(port.ambient({ id: "shape:gone" }, "packet")).toBe(false);
+    reduced = true;
+    expect(port.ambient({ id: d }, "packet")).toBe(false);
+    reduced = false;
+    ed.viewport = { x: 50_000, y: 50_000, w: 100, h: 100 };
+    expect(port.ambient({ id: d }, "packet")).toBe(false);
+    expect(overlays()).toHaveLength(0);
+  });
+
   it("the default shape element is the rendered body of the shape in the DOM", () => {
     const body = { tag: "body" };
     const q = vi.fn(() => body);
@@ -898,6 +957,9 @@ describe("TldrawBoardPort", () => {
       const ed = fakeEditor();
       const port = new TldrawBoardPort(ed as never, null, { reducedMotion: () => false });
       const n = port.create(heading)!;
+      // A mention looks the drawing up in the DOM the same way (the body here has no parts to wiggle).
+      const pipe = port.create({ kind: "diagram", title: "P", nodes: [{ id: "a", label: "A" }, { id: "b", label: "B" }], edges: [{ from: "a", to: "b" }] })!;
+      expect(port.ambient({ id: pipe, part: "a" }, "mention")).toBe(true);
       expect(port.animate({ id: n }, "pulse")).toBe(true); // a body without animate(): rings instead
       expect(ed.shapes.some((s) => s.meta.origin === "highlight")).toBe(true);
     } finally {

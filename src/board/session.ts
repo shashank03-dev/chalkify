@@ -36,7 +36,19 @@ export const SESSION = {
   streamWords: 10,
   /** Held half-sentence words kept at most (the newest), so a run-on that never draws can't grow the request. */
   heldWords: 40,
+  /**
+   * A demo stays alive while the presenter talks: a packet runs the newest diagram's arrows at most this often, and
+   * not until this long after the board last acted (its own drawing or flow plays first). A part named again rings
+   * at most once in mentionMs, and at most mentionMax parts ring per line.
+   */
+  packetMs: 5000,
+  settleMs: 5000,
+  mentionMs: 8000,
+  mentionMax: 2,
 } as const;
+
+/** The line asks the board to point at something itself: the AI's red ring answers it, so no mention ring too. */
+const POINTING = /\b(point|highlight|circle|show me|zoom)/;
 
 const wordCount = (s: string) => (s.trim() ? s.trim().split(/\s+/).length : 0);
 
@@ -66,6 +78,8 @@ export interface BoardPort {
   change(t: Target, c: PortChange): boolean;
   /** Motion that matches the meaning (point = the red ring). */
   animate(t: Target, motion: Motion): boolean;
+  /** Background motion in a demo (no camera move, none under reduced motion): a packet on the arrows, or a part named. */
+  ambient(t: Target, kind: "packet" | "mention", color?: string): boolean;
   /** Frames these drawings together with the camera (one move for everything a plan drew). */
   reveal(ids: string[]): void;
   /** Removes drawings (and what was placed inside or around them); null when none of them exist any more. */
@@ -133,6 +147,11 @@ const sendable = ({ key: _key, ...b }: BoardItem): BoardItem => ({
 
 /** Compare names loosely: case, punctuation and apostrophes ("Newton's" = "Newtons") do not matter. */
 const norm = normText;
+/** `name` said as whole words in `text` ("the app server" says "App server"; "servers" does not say "server"). */
+const saidIn = (text: string, name: string) => !!norm(name) && ` ${norm(text)} `.includes(` ${norm(name)} `);
+
+/** What a demo's background motion needs from its pack: each part's names, and the brand colour. */
+export interface DemoLook { names: { label: string; aliases: string[] }[]; brand?: string }
 
 /** One undoable step: drawings it added, drawings it took away, and drawings as they were before it changed them. */
 interface Step {
@@ -169,6 +188,11 @@ export class BoardSession {
   private s: SessionState = { thinking: false, thinkingAt: null, notice: null, noticeId: 0, activity: null };
   /** The Demo Pack this board runs, named in every decide request (the server adds its brief). */
   private pack: string | null = null;
+  /** The pack's part names (label and aliases) and brand colour, for the background motion. */
+  private demo: DemoLook = { names: [] };
+  private lastPacket = -Infinity;
+  private lastActed = -Infinity;
+  private mentioned = new Map<string, number>();
   /** The lesson topic last looked up, and its notes once they came back (sent with every later request). */
   private notesTopic: string | null = null;
   private notes: string | null = null;
@@ -184,8 +208,9 @@ export class BoardSession {
   }
 
   /** Runs this board as a product demo with the named Demo Pack (checked and loaded by the page). */
-  setPack(name: string | null) {
+  setPack(name: string | null, look: DemoLook = { names: [] }) {
     this.pack = name;
+    this.demo = look;
   }
 
   subscribe(fn: (s: SessionState) => void): () => void {
@@ -209,6 +234,7 @@ export class BoardSession {
       if (cmd !== fired) this.runCommand(cmd);
       return;
     }
+    this.alive(t);
     this.finals.push({ text: t, at: this.d.clock.now() });
     this.pending.push(t);
     this.clearTimer("flushTimer");
@@ -226,6 +252,7 @@ export class BoardSession {
    * interims in a row runs at once, without waiting for the final (interim text can still change).
    */
   onSpeech(text = "") {
+    this.alive();
     const cmd = matchCommand(text);
     if (cmd && INTERIM_SAFE.has(cmd)) {
       if (cmd === this.interimCmd && cmd !== this.firedCmd) {
@@ -401,6 +428,7 @@ export class BoardSession {
       this.report(said, [{ k: "unsure" }]);
       return false;
     }
+    this.lastActed = this.d.clock.now();
     const board = this.d.board;
     const refs = new Map<string, string>();
     const resolve = (t: PlanTarget): Target | null => {
@@ -520,6 +548,28 @@ export class BoardSession {
    * A topic heading was written: look the topic up in the background, so later drawings get its key things, icons
    * and links right. Not in a demo (its pack is the research), and once per topic; a new topic replaces the notes.
    */
+  /**
+   * The board stays alive while a demo is presented (SESSION.packetMs): a packet runs the newest diagram on screen
+   * and, for a final line (`said`), each part already drawn that it names (label or pack alias) rings and wiggles.
+   */
+  private alive(said?: string) {
+    if (!this.pack) return;
+    const now = this.d.clock.now(), board = this.d.board, color = this.demo.brand;
+    const diagrams = board.items().filter((i) => i.kind === "diagram" && i.inView !== false && (i.parts?.length ?? 0) > 1);
+    if (said && !POINTING.test(norm(said))) {
+      let rung = 0;
+      for (const d of diagrams) for (const p of d.parts!) {
+        const key = `${d.id}.${p.id}`;
+        const names = [p.label, ...(this.demo.names.find((n) => norm(n.label) === norm(p.label))?.aliases ?? [])];
+        if (rung >= SESSION.mentionMax || now - (this.mentioned.get(key) ?? -Infinity) < SESSION.mentionMs || !names.some((n) => saidIn(said, n))) continue;
+        if (board.ambient({ id: d.id, part: p.id }, "mention", color)) { this.mentioned.set(key, now); rung++; }
+      }
+    }
+    const newest = diagrams.at(-1);
+    if (!newest || now - this.lastPacket < SESSION.packetMs || now - this.lastActed < SESSION.settleMs) return;
+    if (board.ambient({ id: newest.id }, "packet", color)) this.lastPacket = now;
+  }
+
   private lookUp(topic: string) {
     if (this.pack || !this.d.research || norm(topic) === norm(this.notesTopic ?? "")) return;
     this.notesTopic = topic;

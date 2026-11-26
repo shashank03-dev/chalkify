@@ -11,7 +11,7 @@ import { SHAPE_TYPES, shapeForAction } from "@/canvas/shapes/mapping";
 import { placeFormula, toFormulaShape } from "@/layout/formula";
 import { texHasError } from "@/layout/mathjax";
 import { boilMarkup, MOTION } from "@/canvas/animation/motion";
-import { flowSvg, MOVES, moveTiming, type FlowEdge } from "@/canvas/animation/meaning";
+import { flowSvg, MOVES, moveTiming, WIGGLE, type FlowEdge } from "@/canvas/animation/meaning";
 import { sketchPath, toneHex, type Tone } from "@/library/design";
 import { renderDoodle } from "@/library/doodles";
 import { renderShape, type ShapeKind } from "@/library/shapes";
@@ -54,6 +54,8 @@ export type Source =
   | { kind: "shape"; shape: ShapeKind; label?: string };
 
 export const HIGHLIGHT = { ms: 6000, padPx: 18, color: "#E5484D", stroke: 5 } as const;
+/** Background motion in a demo: how long a mention ring stays (short: it only says "this one"). */
+export const AMBIENT = { ringMs: 1800 } as const;
 
 const humanize = (id: string) => id.replace(/[_-]+/g, " ").trim();
 
@@ -72,7 +74,7 @@ function componentParts(component: string, version: string, params: Record<strin
  * A hand-drawn ring around `r`, like a teacher circling something: a loop that overshoots its start.
  * Returns a full <svg> for the freeform shape and its page position.
  */
-export function ringShape(r: Rect): { x: number; y: number; w: number; h: number; svg: string } {
+export function ringShape(r: Rect, color: string = HIGHLIGHT.color): { x: number; y: number; w: number; h: number; svg: string } {
   const pad = HIGHLIGHT.padPx, w = r.w + pad * 4, h = r.h + pad * 4;
   const cx = w / 2, cy = h / 2, rx = r.w / 2 + pad * 1.4, ry = r.h / 2 + pad * 1.4;
   const pts: string[] = [];
@@ -81,7 +83,7 @@ export function ringShape(r: Rect): { x: number; y: number; w: number; h: number
     const k = 1 + 0.06 * Math.sin(i * 1.3); // uneven, as by hand
     pts.push(`${(cx + Math.cos(a) * rx * k).toFixed(1)} ${(cy + Math.sin(a) * ry * k).toFixed(1)}`);
   }
-  const ring = sketchPath(`M${pts.join(" L")}`, HIGHLIGHT.stroke, { stroke: HIGHLIGHT.color });
+  const ring = sketchPath(`M${pts.join(" L")}`, HIGHLIGHT.stroke, { stroke: color });
   return { x: r.x - pad * 2, y: r.y - pad * 2, w, h, svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">${ring}</svg>` };
 }
 
@@ -92,7 +94,7 @@ export function buildShape(item: Item, seed: string): Built | null {
     case "diagram": {
       const action = item.kind === "component"
         ? { type: "create" as const, shape_id: seed, ref: { component: item.component, version: item.version, params: item.params }, segment_id: "voice" }
-        : { type: "create" as const, shape_id: seed, ref: null, freeform: { nodes: item.nodes.map(({ id, label, icon, color }) => ({ id, label, ...(icon ? { icon } : {}), ...(toneHex(color) ? { color: toneHex(color)! } : {}) })), edges: item.edges }, segment_id: "voice" };
+        : { type: "create" as const, shape_id: seed, ref: null, freeform: { nodes: item.nodes.map(({ id, label, icon, color, group }) => ({ id, label, ...(icon ? { icon } : {}), ...(toneHex(color) ? { color: toneHex(color)! } : {}), ...(group ? { group } : {}) })), edges: item.edges }, segment_id: "voice" };
       const spec = shapeForAction(action, "ai");
       if (!spec) return null;
       if (item.kind === "component") return { type: spec.type, props: spec.props, w: spec.props.w, h: spec.props.h, parts: componentParts(item.component, item.version, item.params) };
@@ -652,17 +654,52 @@ export class TldrawBoardPort implements BoardPort {
 
   /** A dot travels the drawing's arrows in order (an overlay, kept out of the lesson and of undo). */
   private flow(shape: TLShape): boolean {
+    if (!this.dots(shape, HIGHLIGHT.color)) return false;
+    this.zoomTo({ id: shape.id });
+    return true;
+  }
+
+  /** The flow dots over a drawing, `passes` times through; false when it has no arrows or no box. */
+  private dots(shape: TLShape, color: string, passes?: number): boolean {
     const edges = shape.meta.edges as FlowEdge[] | undefined;
     const r = this.rect(shape);
     const bw = Number(shape.meta.base_w), bh = Number(shape.meta.base_h);
-    const f = edges?.length && r && bw && bh ? flowSvg(edges, bw, bh, HIGHLIGHT.color) : null;
+    const f = edges?.length && r && bw && bh ? flowSvg(edges, bw, bh, color, passes) : null;
     if (!f || !r) return false;
+    this.overlay(r, f.svg, f.ms + 200);
+    return true;
+  }
+
+  /** A short-lived locked drawing over the board (motion), out of the lesson, undo and the AI's list. */
+  private overlay(r: Rect, svg: string, ms: number) {
     const id = createShapeId();
-    this.editor.run(() => this.editor.createShape({ id, type: SHAPE_TYPES.freeform, x: r.x, y: r.y, isLocked: true, props: { svg: f.svg, w: r.w, h: r.h, ai: true }, meta: { origin: "motion" } } as TLShapePartial), { history: "ignore" });
+    this.editor.run(() => this.editor.createShape({ id, type: SHAPE_TYPES.freeform, x: r.x, y: r.y, isLocked: true, props: { svg, w: r.w, h: r.h, ai: true }, meta: { origin: "motion" } } as TLShapePartial), { history: "ignore" });
     (this.d.setTimeout ?? setTimeout)(() => {
       if (this.editor.getShape(id)) this.editor.run(() => this.editor.deleteShape(id), { history: "ignore", ignoreShapeLock: true });
-    }, f.ms + 200);
-    this.zoomTo({ id: shape.id });
+    }, ms);
+  }
+
+  /**
+   * Background motion while the presenter talks in a demo, so the board stays alive between drawings. Never moves the
+   * camera; nothing under reduced motion, nothing off screen. "packet": one dot runs the drawing's arrows once.
+   * "mention": a short ring in `color` around one part, and that part (only) wiggles in stop motion.
+   */
+  ambient(t: Target, kind: "packet" | "mention", color: string = HIGHLIGHT.color): boolean {
+    const shape = this.editor.getShape(t.id as TLShapeId);
+    const r = shape && this.rect(shape);
+    if (!shape || !r || this.d.reducedMotion?.() || !overlaps(r, this.editor.getViewportPageBounds())) return false;
+    if (kind === "packet") return this.dots(shape, color, 1);
+    const pr = t.part ? this.targetRect(t) : null;
+    if (!pr) return false;
+    const g = ringShape(pr, color);
+    this.overlay(g, g.svg, AMBIENT.ringMs);
+    const el = (this.d.shapeElement ?? domShapeElement)(shape.id);
+    // Every boil variant holds its own copy of the part; each one wiggles, so it does whichever is showing.
+    for (const p of el?.querySelectorAll?.<SVGGElement>("[data-part]") ?? []) {
+      if (p.getAttribute("data-part") !== t.part || typeof p.animate !== "function") continue;
+      Object.assign(p.style, { transformBox: "fill-box", transformOrigin: "center" });
+      p.animate([...WIGGLE.keyframes], { duration: WIGGLE.frames * MOTION.frameMs, easing: `steps(${WIGGLE.frames}, jump-end)` });
+    }
     return true;
   }
 

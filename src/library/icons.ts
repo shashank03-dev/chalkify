@@ -85,6 +85,20 @@ const ART: Record<string, Mark[]> = {
   scales: [["M50.2 14.5 Q50.8 49.6 49.7 83.9"], ["M30 87.8 Q49.1 89.1 70.4 88.2"], ["M13.7 25.6 Q50.8 25.2 86 26.4"], ["M14 26 L6 50 L22 50 Z M86 26 L78 50 L94 50 Z"], ["M23.5 51.8 L24.3 53.6 L21.6 53.8 L20.1 53.7 L16.9 54.2 L13.8 55.3 L10.5 54.1 L8.3 53.9 L5.5 54.5 L5.2 53.1 L3.6 51.6 L5.1 50.9 L6.7 50.8 L8.8 49.4 L10.5 48.8 L13.4 48.2 L16.9 49.3 L19.6 50.1 L22.5 50.9 L23.3 51.1 L23.2 51.6", Y], ["M95.7 51.4 L95.4 52.8 L93.7 53.1 L92.3 54.4 L88.6 54.8 L86.1 55.8 L83.5 55.3 L80.2 54.4 L77.8 53.8 L76.9 53.6 L75.4 51.5 L76.4 50.6 L77.2 50.7 L80 49.8 L82.7 49.7 L85.9 49.2 L89.4 49.4 L92.4 49 L94 50 L95.8 51.6 L94.9 52.1", Y]],
   beaker: [["M28 14 L72 14 M32 14 L32 82 Q32 88 38 88 L62 88 Q68 88 68 82 L68 14"], ["M33 52 L67 52 L67 82 Q67 87 62 87 L38 87 Q33 87 33 82 Z", V, 2], ["M40.5 30.4 Q42.8 30.7 48.3 29.6"], ["M39.5 41.9 Q44.2 40.5 47.5 42"]],
   key: [["M44.3 50.3 L43.5 54.2 L41 59.8 L37.5 63.3 L33.2 64.8 L28.6 65.6 L23.1 64.6 L18 62.3 L15.8 59.8 L12.7 54.4 L12.3 49.3 L12.1 44.3 L15.6 41 L18.6 36.7 L23.9 34.2 L28.7 34.3 L33.6 34.5 L37.4 36.9 L40.2 40.5 L42.9 44.4 L44.8 51.2", Y], ["M33.2 50.4 L32.1 52.1 L32.7 52.3 L31 53.7 L29.7 55 L28.3 54.7 L26.9 54.3 L24.6 53.3 L23.8 52.4 L23.2 52.1 L22.8 50.6 L23.9 48.2 L23.5 47.2 L25.6 46.1 L26 45.6 L28.8 44.5 L30.3 44.5 L30.8 46.7 L32.5 47.8 L33.2 48 L33.8 50.3"], ["M44 49.8 Q65.8 49.3 89.6 50.4"], ["M75.9 50 Q77.5 56.1 76.4 62"], ["M85.5 50.5 Q86.7 53.6 86 60.5"]],
+  // Product demos: software and infrastructure (demo-visuals inventory).
+  server: [["M20 12 L80 12 L80 34 L20 34 Z", S], ["M20 39 L80 39 L80 61 L20 61 Z", S], ["M20 66 L80 66 L80 88 L20 88 Z", S], ["o", 30, 23, 3.5, G], ["o", 30, 50, 3.5, G], ["o", 30, 77, 3.5, Y], ["M44 23 L70 23"], ["M44 50 L70 50"], ["M44 77 L70 77"]],
+  database: [["M18 22 Q50 38 82 22 L82 78 Q50 94 18 78 Z", B], ["M18 22 C18 8 82 8 82 22 C82 36 18 36 18 22 Z", W], ["M18 42 Q50 58 82 42"], ["M18 61 Q50 77 82 61"]],
+  browser: [["M10 16 L90 16 L90 84 L10 84 Z", W], ["M10 16 L90 16 L90 30 L10 30 Z", S], ["o", 18, 23, 2.5, R], ["o", 26, 23, 2.5, Y], ["o", 34, 23, 2.5, G], ["M44 23 L82 23", undefined, 2], ["M20 44 L54 44"], ["M20 56 L80 56"], ["M20 68 L64 68"], ["M62 38 L80 38 L80 50 L62 50 Z", B]],
+  phone: [["M30 8 Q30 4 35 4 L65 4 Q70 4 70 8 L70 92 Q70 96 65 96 L35 96 Q30 96 30 92 Z", S], ["M35 14 L65 14 L65 80 L35 80 Z", B], ["M45 9 L55 9", undefined, 2], ["o", 50, 88, 3, W]],
+  plug: [["M40 36 L40 16", undefined, 5], ["M60 36 L60 16", undefined, 5], ["M28 36 L72 36 L72 56 Q72 72 50 72 Q28 72 28 56 Z", Y], ["M50 72 Q50 90 74 92"]],
+  queue: [["M6 32 L94 32"], ["M6 72 L94 72"], ["M12 40 L32 40 L32 64 L12 64 Z", Y], ["M40 40 L60 40 L60 64 L40 64 Z", Y], ["M68 40 L88 40 L88 64 L68 64 Z", Y], ["M62 16 L90 16"], ["M83 10 L90 16 L83 22"]],
+  lock: [["M32 46 L32 32 Q32 12 50 12 Q68 12 68 32 L68 46", undefined, 5], ["M20 46 L80 46 L80 90 L20 90 Z", Y], ["o", 50, 62, 5, "ink"], ["M50 66 L50 77", undefined, 5]],
+  chip: [["M38 26 L38 12"], ["M50 26 L50 12"], ["M62 26 L62 12"], ["M38 74 L38 88"], ["M50 74 L50 88"], ["M62 74 L62 88"], ["M26 38 L12 38"], ["M26 50 L12 50"], ["M26 62 L12 62"], ["M74 38 L88 38"], ["M74 50 L88 50"], ["M74 62 L88 62"],
+    ["M26 26 L74 26 L74 74 L26 74 Z", V], ["M38 38 L62 38 L62 62 L38 62 Z", W], ["M50 42 L50 58"], ["M42 50 L58 50"]],
+  chart: [["M24 68 L36 68 L36 86 L24 86 Z", B], ["M44 54 L56 54 L56 86 L44 86 Z", B], ["M64 36 L76 36 L76 86 L64 86 Z", G], ["M14 12 L14 86 L92 86"], ["M20 56 L44 40 L58 46 L84 20", undefined, 4], ["M73 19 L84 20 L83 31", undefined, 4]],
+  terminal: [["M8 16 L92 16 L92 84 L8 84 Z", W], ["M8 16 L92 16 L92 30 L8 30 Z", S], ["M20 44 L32 54 L20 64", undefined, 4], ["M40 64 L60 64", undefined, 4]],
+  mic: [["M38 14 Q38 6 50 6 Q62 6 62 14 L62 46 Q62 56 50 56 Q38 56 38 46 Z", S], ["M43 22 L57 22", undefined, 2], ["M43 32 L57 32", undefined, 2], ["M43 42 L57 42", undefined, 2], ["M26 38 Q26 68 50 68 Q74 68 74 38"], ["M50 68 L50 86"], ["M34 88 L66 88", undefined, 4]],
+  mail: [["M10 24 L90 24 L90 78 L10 78 Z", W], ["M10 24 L50 54 L90 24"], ["M10 78 L40 48"], ["M90 78 L60 48"]],
   dna: [["M30 8 C30 30 70 30 70 50 C70 70 30 70 30 92"], ["M70 8 C70 30 30 30 30 50 C30 70 70 70 70 92"], ["M31.8 17.5 Q49.4 17 67.6 17.6"], ["M33.7 82.1 Q51.4 81.8 66.1 82.2"], ["M35.5 35.6 Q48.8 34.9 63.7 36.5"], ["M35.9 64.2 Q50.3 65 64.1 63.8"]],
 };
 
@@ -101,8 +115,12 @@ const MEANS: Record<string, string> = {
   fish: "fish, sea life", bird: "bird, flight, animal", house: "house, home, shelter, family", coin: "money, tax, wealth, trade, price", book: "book, knowledge, education, religion text",
   clock: "time, period, rate", globe: "earth, world, planet, global", atom: "atom, element, particle", battery: "battery, cell, stored energy", magnet: "magnet, magnetism, attraction",
   bulb: "light bulb, idea, light, electricity use", thermometer: "temperature", ice: "ice, cold, freezing, solid", rock: "rock, stone, mineral", apple: "fruit, food, gravity",
-  car: "car, vehicle, motion", rocket: "rocket, space, launch, thrust", computer: "computer, code, data", scales: "balance, justice, equality, weighing", beaker: "chemical, solution, experiment",
+  car: "car, vehicle, motion", rocket: "rocket, space, launch, thrust", computer: "computer, laptop, desktop", scales: "balance, justice, equality, weighing", beaker: "chemical, solution, experiment",
   key: "key, unlock, secret, answer", dna: "DNA, gene, heredity",
+  server: "server, backend, host, data centre", database: "database, storage, records", browser: "website, web app, browser, web page",
+  phone: "phone, mobile app, SMS", plug: "API, integration, connector, plug-in", queue: "queue, pipeline, jobs, buffer",
+  lock: "security, privacy, password, encryption", chip: "AI model, chip, machine learning, processor", chart: "growth, metrics, analytics, revenue",
+  terminal: "code, terminal, command line, script", mic: "microphone, voice, speech, audio", mail: "email, mail, message, newsletter",
 };
 
 export interface IconInfo { id: string; means: string }

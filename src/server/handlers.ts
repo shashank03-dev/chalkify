@@ -149,7 +149,9 @@ export async function packHandler(req: Request, d: Pick<Deps, "limiter" | "packs
   if (!d.packs) return json(503, { error: "packs_not_configured" });
   const r = await d.packs.load(name);
   if (!r.ok) return json(r.status, { error: r.status === 404 ? "not_found" : r.status === 400 ? "bad_name" : "bad_pack", problems: r.problems });
-  return json(200, { name: r.name, product: r.pack.product.name, keyterms: r.keyterms });
+  // The part names and brand colour drive the board's background motion (a part named again rings in the brand).
+  const names = (r.pack.system?.parts ?? []).map((x) => ({ label: x.label, aliases: x.aliases ?? [] }));
+  return json(200, { name: r.name, product: r.pack.product.name, keyterms: r.keyterms, names, brand: r.pack.product.palette.brand });
 }
 
 export { GUARD };

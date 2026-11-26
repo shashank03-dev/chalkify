@@ -31,7 +31,8 @@ export const PLAN = { maxSteps: 8, maxAddNodes: 6, maxNodes: 8, unanalyzed: 0.7 
 /** A drawing already on the board ({ id, part? }) or one made earlier in the same plan ({ ref, part? }). */
 export type PlanTarget = Target | { ref: string; part?: string };
 export interface Placement { relation: Relation; of: PlanTarget }
-export interface DiagramNode { id: string; label: string; icon?: string; color?: Tone }
+/** `group`: the zone it is drawn in (a Demo Pack group label); set only from the pack (fitPlan), never by the model. */
+export interface DiagramNode { id: string; label: string; icon?: string; color?: Tone; group?: string }
 export interface DiagramEdge { from: string; to: string; label?: string }
 
 export type Step =
@@ -236,6 +237,17 @@ export function parsePlan(calls: ToolCall[], board: BoardItem[], said?: { text: 
         };
         const dropped = new Set((p.data.nodes ?? []).map((n) => n.id).filter((id) => !nodes.some((n) => n.id === id)));
         const edges = (p.data.edges ?? []).map((e) => cleanEdge({ ...e, from: end(e.from), to: end(e.to) })).filter((e) => !dropped.has(e.from) && !dropped.has(e.to) && e.from !== e.to);
+        // Only a diagram can grow. Seen live: after a doodle, the model "added" the system to it, and every line failed.
+        // Then it is a new diagram: the new nodes, plus each arrow end they named that is not one of them yet.
+        const grows = "id" in t ? board.find((b) => b.id === t.id)?.kind === "diagram" : drawn?.do === "draw" && drawn.item.kind === "diagram";
+        if (!grows) {
+          const ends = [...new Set(edges.flatMap((e) => [e.from, e.to]))].filter((id) => !nodes.some((n) => n.id === id));
+          const all: DiagramNode[] = [...nodes, ...keepSaid(ends.map((id) => ({ id, label: id.replace(/[_-]+/g, " ") })), true)];
+          const ids = new Set(all.map((n) => n.id));
+          const item: Item = { kind: "diagram", title: all.map((n) => n.label).join(", ").slice(0, LIMITS.title), nodes: all, edges: edges.filter((e) => ids.has(e.from) && ids.has(e.to)) };
+          if (all.length) step = draw(item, undefined, undefined);
+          break;
+        }
         if (nodes.length || edges.length) step = { do: "add_to", target: t, nodes, edges };
         break;
       }

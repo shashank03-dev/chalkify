@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { Pool, lanesFromEnv } from "@/server/pool";
 import { guard, GUARD, RateLimiter, readJson } from "@/server/guard";
-import { decideHandler, packHandler, tokenHandler, type DecideLogEntry, type Deps } from "@/server/handlers";
+import { decideHandler, NotesCache, packHandler, researchHandler, tokenHandler, type DecideLogEntry, type Deps } from "@/server/handlers";
 import { PackStore } from "@/server/packs";
+import { sharedPool } from "@/server/shared";
 import { ITEM_KINDS } from "@/board/types";
 import type { DecideContext } from "@/board/types";
 
@@ -150,6 +151,42 @@ describe("handlers", () => {
     expect([broken.status, b.error, b.problems.length > 3]).toEqual([422, "bad_pack", true]);
     expect((await get("name=chalkify")).status).toBe(503);
     expect((await packHandler(new Request(`${URL_}?name=chalkify`, { headers: { origin: "https://evil.example" } }), { limiter: new RateLimiter(100), packs: new PackStore() })).status).toBe(403);
+  });
+
+  it("POST /api/board/research: notes for a topic, looked up once a day per topic; off without SearXNG; guarded", async () => {
+    const notes = { topic: "Water", things: [{ label: "Sun" }, { label: "Sea" }], links: [], order: [], sources: [] };
+    const research = vi.fn(async () => notes);
+    let t = 0;
+    const cache = new NotesCache(() => t);
+    const env = { GEMINI_API_KEY: "g", SEARCH_URL: "http://s", SEARCH_KEY: "k" };
+    const d = { env, fetchFn: vi.fn() as never, limiter: new RateLimiter(100), pool: new Pool(lanesFromEnv(env)), cache, research };
+    const post = (body: unknown, dd = d) => researchHandler(req(body), dd);
+    const ok = await post({ topic: "Water" });
+    expect([ok.status, await ok.json()]).toEqual([200, { notes }]);
+    expect(research).toHaveBeenCalledWith("Water", { searchUrl: "http://s", searchKey: "k", fetchFn: d.fetchFn, pool: d.pool });
+    await post({ topic: " water " });
+    expect(research).toHaveBeenCalledTimes(1); // same topic: from the cache
+    t += 25 * 3600_000;
+    await post({ topic: "Water" });
+    expect(research).toHaveBeenCalledTimes(2); // a day later: looked up again
+    research.mockResolvedValueOnce(null as never);
+    expect(await (await post({ topic: "Nothing found" })).json()).toEqual({ notes: null });
+    await post({ topic: "Nothing found" });
+    expect(research).toHaveBeenCalledTimes(3); // "nothing found" is remembered too
+    expect((await post({ topic: "x" })).status).toBe(400);
+    expect((await post("{bad")).status).toBe(400);
+    expect((await post({ topic: "Water" }, { ...d, env: { GEMINI_API_KEY: "g" } as typeof env })).status).toBe(503);
+    expect((await post({ topic: "Water" }, { ...d, pool: new Pool([]) })).status).toBe(503);
+    expect((await researchHandler(req({ topic: "Water" }, { origin: "https://evil.example" }), d)).status).toBe(403);
+    // The real research by default: here SearXNG finds nothing, so there are no notes.
+    const real = await researchHandler(req({ topic: "Quiet topic" }), { ...d, research: undefined, fetchFn: (async () => Response.json({ results: [] })) as never });
+    expect(await real.json()).toEqual({ notes: null });
+    // One Gemini pool per process, shared by decide and research.
+    expect(sharedPool({ GEMINI_API_KEY: "g" })).toBe(sharedPool({}));
+    // A full cache forgets its oldest topic.
+    const small = new NotesCache(() => 0, 1000, 2);
+    small.set("a", null); small.set("b", null); small.set("c", null);
+    expect([small.get("a"), small.get("b"), small.get("c")]).toEqual([undefined, null, null]);
   });
 
   it("decide: busy maps to 503", async () => {

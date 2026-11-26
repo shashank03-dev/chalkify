@@ -4,7 +4,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 type Step = Record<string, unknown>;
 type Plan = { heard: string; plan: string; sure: number; steps: Step[] };
-type Ctx = { board: { id: string; title: string; parts?: { id: string }[] }[]; pack?: string };
+type Ctx = { board: { id: string; title: string; parts?: { id: string }[] }[]; pack?: string; notes?: string };
 const plan = (sure: number, ...steps: Step[]): Plan => ({ heard: "", plan: "", sure, steps });
 const draw = (item: unknown, extra: Step = {}): Step => ({ do: "draw", item, ...extra });
 const heading = (text: string, sure = 0.95): Plan => plan(sure, draw({ kind: "note", style: "heading", text }));
@@ -694,6 +694,30 @@ test.describe("with a working mic", () => {
     await say(page, "hello.");
     await expect.poll(() => bad.length).toBe(1);
     expect(bad[0]!.pack).toBeUndefined();
+  });
+
+  test("a topic heading is looked up once in the background, and its notes go with the next request", async ({ page }) => {
+    await fakeDeepgram(page);
+    const topics: string[] = [];
+    const sent: Ctx[] = [];
+    await page.route("**/api/asr/token", (r) => r.fulfill({ json: { token: "t", expiresIn: 30 } }));
+    await page.route("**/api/board/research", (r) => {
+      topics.push((r.request().postDataJSON() as { topic: string }).topic);
+      return r.fulfill({ json: { notes: { topic: "The water cycle", things: [{ label: "Sun", icon: "sun" }, { label: "Clouds", icon: "cloud" }], links: [{ from: "Sun", to: "Clouds", verb: "heats" }], order: ["Sun", "Clouds"], sources: ["https://example.org"] } } });
+    });
+    const answers = [heading("The water cycle"), plan(0)];
+    await page.route("**/api/board/decide", (r) => { sent.push(r.request().postDataJSON() as Ctx); return r.fulfill({ json: { plan: answers.shift() ?? plan(0), ms: 5 } }); });
+    await page.goto("/");
+    await page.waitForFunction(() => !!(window as unknown as { __chalkEditor?: unknown }).__chalkEditor);
+    await page.getByTestId("mic-toggle").click();
+    await expect(page.getByTestId("mic-status")).toHaveAttribute("data-status", "listening");
+    await say(page, "Today we learn the water cycle.");
+    await expect.poll(() => aiShapes(page)).toHaveLength(1);
+    await expect.poll(() => topics).toEqual(["The water cycle"]);
+    await say(page, "The sun heats the sea.");
+    await expect.poll(() => sent.length).toBe(2);
+    expect(sent[0]!.notes).toBeUndefined();
+    expect(sent[1]!.notes).toBe("The water cycle: Sun [sun], Clouds [cloud]\nlinks: Sun -> Clouds (heats)\nusual order: Sun, Clouds");
   });
 
   test("a pointing ring still on the board when the page reloads is gone after the reload", async ({ page }) => {

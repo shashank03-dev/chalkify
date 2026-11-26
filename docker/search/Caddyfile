@@ -1,0 +1,8 @@
+# Only requests that carry the shared key reach SearXNG; everything else is refused.
+:8080 {
+	@key header X-Search-Key {$SEARCH_KEY}
+	handle @key {
+		reverse_proxy searxng:8080
+	}
+	respond 403
+}

@@ -1,13 +1,13 @@
 import { appendFile, mkdir } from "node:fs/promises";
 import { RateLimiter } from "@/server/guard";
 import { type DecideLogEntry, type Env, GUARD, decideHandler } from "@/server/handlers";
-import { Pool, lanesFromEnv } from "@/server/pool";
+import { sharedPool } from "@/server/shared";
 import { PackStore } from "@/server/packs";
 
 export const runtime = "nodejs";
 const limiter = new RateLimiter(GUARD.limitPerMin);
 // One pool per server process: its per-lane minute/day counters must outlive a request.
-const pool = new Pool(lanesFromEnv(process.env as Env));
+const pool = sharedPool(process.env as Env);
 const packs = new PackStore();
 
 // Dev only: every decision appended to logs/decide.jsonl (gitignored; no keys in it). Never in production.

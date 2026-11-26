@@ -4,10 +4,15 @@ import { ITEM_KINDS, PARTS_MAX, SENT } from "@/board/types";
 import { decideWithPool } from "./gemini";
 import type { Pool } from "./pool";
 import { PACK_NAME, type PackStore } from "./packs";
+import { researchTopic } from "./research";
+import type { TopicNotes } from "@/board/types";
 import { guard, RateLimiter, readJson, GUARD } from "./guard";
 
 export interface Env {
   DEEPGRAM_API_KEY?: string;
+  /** SearXNG behind its key gate (docker/search); on Vercel the tunnel address. Unset: no topic research. */
+  SEARCH_URL?: string;
+  SEARCH_KEY?: string;
   GEMINI_API_KEY?: string;
   GEMINI_API_KEYS?: string;
   GEMINI_MODEL?: string;
@@ -71,6 +76,7 @@ const Ctx = z.object({
   unfinished: z.boolean().optional(),
   earlier: z.string().max(2000).optional(),
   pack: z.string().regex(PACK_NAME).optional(),
+  notes: z.string().max(1500).optional(),
   board: z.array(z.object({ id: z.string().max(SENT.id), kind: z.enum(ITEM_KINDS), title: z.string().max(SENT.title), heading: z.boolean().optional(), inView: z.boolean().optional(),
     parts: z.array(z.object({ id: z.string().max(SENT.partId), label: z.string().max(SENT.partLabel) })).max(PARTS_MAX).optional() })).max(20),
 });
@@ -98,6 +104,41 @@ export async function decideHandler(req: Request, d: Deps): Promise<Response> {
   }
   d.log?.(entry(200, { ms: r.ms, via: r.via, raw: r.raw, plan: r.plan }));
   return json(200, { plan: r.plan, ms: r.ms, via: r.via });
+}
+
+/** Researched topics, kept a day (a topic is looked up once, however many boards announce it). */
+export class NotesCache {
+  private m = new Map<string, { at: number; notes: TopicNotes | null }>();
+  constructor(private readonly now: () => number = Date.now, private readonly ttlMs = 24 * 3600_000, private readonly max = 100) {}
+  get(topic: string): TopicNotes | null | undefined {
+    const hit = this.m.get(topic.toLowerCase());
+    return hit && this.now() - hit.at < this.ttlMs ? hit.notes : undefined;
+  }
+  set(topic: string, notes: TopicNotes | null) {
+    if (this.m.size >= this.max) this.m.delete(this.m.keys().next().value!);
+    this.m.set(topic.toLowerCase(), { at: this.now(), notes });
+  }
+}
+
+const Topic = z.object({ topic: z.string().trim().min(2).max(80) });
+
+/**
+ * POST /api/board/research {topic}: the topic's notes from the web, or null when nothing usable was found. Only the
+ * topic leaves the server (to SearXNG; only its snippets are used). 503 when research is not set up.
+ */
+export async function researchHandler(req: Request, d: Pick<Deps, "env" | "fetchFn" | "limiter" | "pool"> & { cache: NotesCache; research?: typeof researchTopic }): Promise<Response> {
+  const blocked = guard(req, d.limiter);
+  if (blocked) return blocked;
+  const body = await readJson(req);
+  if (!body.ok) return body.res;
+  const t = Topic.safeParse(body.value);
+  if (!t.success) return json(400, { error: "bad_request" });
+  if (!d.env.SEARCH_URL || !d.env.SEARCH_KEY || !d.pool?.lanes.length) return json(503, { error: "research_not_configured" });
+  const cached = d.cache.get(t.data.topic);
+  if (cached !== undefined) return json(200, { notes: cached });
+  const notes = await (d.research ?? researchTopic)(t.data.topic, { searchUrl: d.env.SEARCH_URL, searchKey: d.env.SEARCH_KEY, fetchFn: d.fetchFn, pool: d.pool });
+  d.cache.set(t.data.topic, notes);
+  return json(200, { notes });
 }
 
 /** GET /api/demo/pack?name=: loads and checks a Demo Pack for the board, with every problem listed when it fails. */

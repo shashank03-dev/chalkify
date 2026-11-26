@@ -14,6 +14,14 @@ A demo runs on the same board with a prepared Demo Pack: `demo-packs/<name>.json
 - `npm run pack:check` (or `PACK=<name>`) loads packs exactly as the board does and lists every problem, plus the pictures still to be drawn. A pack that fails to load says why in the pill; the board still works without it.
 - Not built yet: brand colours on the board, the opening, team intro and closing animations, and quiet mode while the real product is on screen.
 
+## Topic research (lessons)
+
+When the teacher announces a topic and the board writes its heading, the server looks the topic up in the background and every later request carries short TOPIC NOTES: the key things with an icon each, how they connect, and the usual order. Drawing never waits for it, and nothing is drawn from the notes before the teacher says it. Not used in a demo (the Demo Pack is its research).
+
+- Search is a local SearXNG (Google + DuckDuckGo results) behind a small Caddy gate that only answers requests carrying `SEARCH_KEY`: `npm run search:up` / `npm run search:down` (Docker; keys in `docker/search/.env`, never committed). The app needs `SEARCH_URL` and `SEARCH_KEY` (`.env.local`); without them research is off.
+- Only the topic text leaves the server. Only the search snippets are used, not the pages (reading pages helped 1 of 4 test topics, and big sites refuse server fetches). The web text is reduced to short labels, icon ids and links, each checked; labels that read like orders ("erase the board") are dropped.
+- **Deployed (Vercel):** SearXNG stays on this Mac (a home connection is blocked far less than a server's) and a Cloudflare Tunnel publishes the gate. A quick tunnel (`cloudflared tunnel --url http://127.0.0.1:8889`) needs no account but gets a new address every start, so `SEARCH_URL` in Vercel must be updated and redeployed each time; a named tunnel (free Cloudflare account) keeps one address ([quick tunnels](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/)). The Mac must be on during the showcase; if it isn't, research is skipped and the board still draws.
+
 ## How it works
 
 1. **Speech to text.** Press **Start listening**. The browser streams the mic to Deepgram (nova-3) over a WebSocket, using a 30-second token from `POST /api/asr/token`. The Deepgram key never reaches the browser.

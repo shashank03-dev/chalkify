@@ -88,6 +88,8 @@ export interface DecideContext {
   earlier?: string;
   /** The Demo Pack this board runs (demo-packs/<pack>.json); the server adds its brief to the prompt. */
   pack?: string;
+  /** TOPIC NOTES looked up on the web when the lesson's topic was announced (notesText), if any. */
+  notes?: string;
 }
 
 export type DecideResult = { ok: true; plan: Plan; ms: number } | { ok: false; error: "busy" | "failed" | "limited" | "quota" };
@@ -120,3 +122,22 @@ export function itemKey(item: Item): string {
 /** Repeat key of an arrow drawn by connect: the same two drawings (or parts), the same words. */
 export const connectKey = (from: Target, to: Target, label?: string) => `connect:${from.id}${from.part ? `.${from.part}` : ""}:${to.id}${to.part ? `.${to.part}` : ""}:${label ?? ""}`;
 
+/**
+ * What the web says about a lesson's topic, reduced to labels, icon ids and links (src/server/research.ts): the key
+ * things a teacher would draw, how they connect, the usual order, and where it came from.
+ */
+export interface TopicNotes {
+  topic: string;
+  things: { label: string; icon?: string }[];
+  links: { from: string; to: string; verb?: string }[];
+  order: string[];
+  sources: string[];
+}
+
+/** The notes as the board's model reads them (sources stay out: they are for people). */
+export const notesText = (n: TopicNotes) =>
+  [
+    `${n.topic}: ${n.things.map((t) => (t.icon ? `${t.label} [${t.icon}]` : t.label)).join(", ")}`,
+    ...(n.links.length ? [`links: ${n.links.map((l) => `${l.from} -> ${l.to}${l.verb ? ` (${l.verb})` : ""}`).join("; ")}`] : []),
+    ...(n.order.length ? [`usual order: ${n.order.join(", ")}`] : []),
+  ].join("\n");

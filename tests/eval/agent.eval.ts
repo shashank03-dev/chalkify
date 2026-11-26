@@ -12,7 +12,7 @@ import { SESSION } from "@/board/session";
 import { PackStore } from "@/server/packs";
 
 type Row = [string, string] | [string, string, [string, string][]];
-interface Case { say: string; board?: Row[]; want: string; recent?: string; earlier?: string; unfinished?: boolean; pack?: string; check?: (p: Plan) => string | null }
+interface Case { say: string; board?: Row[]; want: string; recent?: string; earlier?: string; unfinished?: boolean; pack?: string; notes?: string; check?: (p: Plan) => string | null }
 
 const TREE: Row = ["diagram", "Binary tree", [["root", "Root"], ["left", "Left child"], ["right", "Right child"]]];
 const FMA: Row = ["formula", "F = ma", [["v1", "F: net force"], ["v2", "m: mass"]]];
@@ -33,6 +33,13 @@ const parts = (want: Record<string, [string, string]>, extra = (_p: Plan) => nul
 };
 const LISTEN: Row[] = [["diagram", "How Chalkify listens", [["presenter", "Presenter"], ["browser", "Browser"]]]];
 const SYSTEM: Row[] = [["diagram", "How Chalkify works", [["presenter", "Presenter"], ["browser", "Browser"], ["deepgram", "Deepgram"], ["server", "App server"], ["gemini", "Gemini"], ["board", "Board"]]]];
+/** Notes as research returned them for "The water cycle" (logs/research-probe.txt, 2026-11-26). */
+const WATER_NOTES = "The water cycle: Sun [sun], Ocean [sea], Water Vapor [cloud], Clouds [cloud], Precipitation [rain], Rivers and Lakes\nlinks: Sun -> Ocean (heats); Ocean -> Water Vapor (evaporates into); Water Vapor -> Clouds (forms); Clouds -> Precipitation (produces); Precipitation -> Rivers and Lakes (collects in); Rivers and Lakes -> Ocean (flows into)\nusual order: Sun, Ocean, Water Vapor, Clouds, Precipitation, Rivers and Lakes";
+/** Only the things FRESH names: nothing from the notes that was not said yet. */
+const onlySaid = (unsaid: RegExp) => (p: Plan) => {
+  const extra = newNodes(p).filter((n) => unsaid.test(n.label));
+  return extra.length ? `drew from the notes before it was said: ${extra.map((n) => n.label).join(", ")}` : null;
+};
 const COMPOSED: Row[] = [["shape", "circle"], ["shape", "square inside circle"]];
 const noLabel = (p: Plan) => (p.steps.some((s) => s.do === "draw" && s.item.kind === "shape" && s.item.label) ? "shape got a label nobody said" : null);
 
@@ -84,6 +91,9 @@ const CASES: Case[] = [
   { say: "And the earth keeps spinning on its axis, once every day.", board: [["doodle", "Earth"]], want: "animate:spin:s1" },
   { say: "Draw an arrow from the sun to the flower.", board: [["doodle", "Sun"], ["doodle", "Flower"]], want: "connect" },
   { say: "Put that on the board.", recent: "Ohm's law says voltage equals current times resistance. Put that on the board.", want: "formula" },
+  // Topic notes from research: names and pictures help; nothing is drawn before it is said
+  { notes: WATER_NOTES, say: "The sun heats the sea and the water rises into the clouds.", board: [["note", "The water cycle"]], want: "(picture|diagram|doodle|component)(@below)?|add_to:s\\d", check: onlySaid(/precip|rain|river|lake/i) },
+  { notes: WATER_NOTES, say: "First, the sun heats the sea.", board: [["note", "The water cycle"]], want: "(picture|diagram)(@below)?", check: onlySaid(/cloud|vapou?r|precip|rain|river|lake/i) },
   // Product demo with a Demo Pack (demo-packs/chalkify.json): prepared parts, drawn only when named
   { pack: "chalkify", say: "Everything starts with me, the speaker, talking to the browser.", want: "picture", check: parts({ presenter: ["Presenter", "person"], browser: ["Browser", "computer"] }) },
   { pack: "chalkify", say: "Then the browser streams your audio to Deepgram.", board: LISTEN, want: "add_to:s1", check: parts({ deepgram: ["Deepgram", "cloud"] }, (p) => (p.steps.some((s) => s.do === "add_to" && s.edges.some((e) => e.from === "browser" && e.to === "deepgram")) ? null : "no arrow browser -> deepgram")) },
@@ -153,7 +163,8 @@ it("agent decision quality", async () => {
         const key = keys[call++ % keys.length]!; // spread over the keys (separate projects), like the pool
         const loaded = c.pack ? await packs.load(c.pack) : null;
         if (loaded && !loaded.ok) throw new Error(`pack ${c.pack}: ${loaded.problems.join("; ")}`);
-        const a = await askAgent({ recent: c.recent ?? c.say, fresh: c.say, board, ...(c.earlier ? { earlier: c.earlier } : {}), ...(c.unfinished ? { unfinished: true } : {}) }, { key, model }, fetch, AbortSignal.timeout(20000), undefined, loaded?.ok ? loaded.brief : undefined);
+        const notes = process.env.NO_NOTES ? undefined : c.notes;
+        const a = await askAgent({ recent: c.recent ?? c.say, fresh: c.say, board, ...(c.earlier ? { earlier: c.earlier } : {}), ...(notes ? { notes } : {}), ...(c.unfinished ? { unfinished: true } : {}) }, { key, model }, fetch, AbortSignal.timeout(20000), undefined, loaded?.ok ? loaded.brief : undefined);
         if (a.ok) ({ calls, turns } = a);
         else { why.push(a.kind); await new Promise((res) => setTimeout(res, 1500)); }
       }

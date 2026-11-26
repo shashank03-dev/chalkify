@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Rect } from "@contracts/types";
 import { CAMERA, CameraFollow, easeInOutCubic, type CameraEditor } from "@/board/camera";
-import { fetchAsrToken, fetchPack, postDecide } from "@/board/client";
+import { fetchAsrToken, fetchPack, postDecide, postResearch } from "@/board/client";
 import { Listener, micErrorState, statusFor, type StartCapture } from "@/board/listener";
 import { arrowRoom } from "@/board/compose";
 import { nextSlot, PLACE } from "@/board/place";
@@ -211,6 +211,17 @@ describe("client", () => {
     expect(await fetchPack("a b", (async (u: string) => Response.json({ problems: [u] }, { status: 400 })) as never)).toEqual({ ok: false, problems: ["/api/demo/pack?name=a%20b"] });
   });
 
+  it("postResearch: the notes, or null whatever goes wrong", async () => {
+    const notes = { topic: "T", things: [{ label: "A" }], links: [], order: [], sources: [] };
+    const f = vi.fn(async (_u: string, init?: RequestInit) => { expect(JSON.parse(String(init!.body))).toEqual({ topic: "T" }); return Response.json({ notes }); });
+    expect(await postResearch("T", f as never)).toEqual(notes);
+    expect(f.mock.calls[0]![0]).toBe("/api/board/research");
+    expect(await postResearch("T", (async () => Response.json({ notes: null })) as never)).toBeNull();
+    expect(await postResearch("T", (async () => Response.json({ error: "research_not_configured" }, { status: 503 })) as never)).toBeNull();
+    expect(await postResearch("T", (async () => new Response("x")) as never)).toBeNull();
+    expect(await postResearch("T", (async () => { throw new Error("offline"); }) as never)).toBeNull();
+  });
+
   it("defaults to the global fetch", async () => {
     const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(res(200, { token: "t" }));
     expect(await fetchAsrToken()).toBe("t");
@@ -218,6 +229,7 @@ describe("client", () => {
     expect(await postDecide({ recent: "", fresh: "f", board: [] })).toEqual({ ok: false, error: "busy" });
     spy.mockResolvedValue(res(404, { problems: ["gone"] }));
     expect(await fetchPack("x")).toEqual({ ok: false, problems: ["gone"] });
+    expect(await postResearch("x")).toBeNull();
     spy.mockRestore();
   });
 });

@@ -7,7 +7,7 @@ import "tldraw/tldraw.css";
 import { startCapture } from "@/ai/audio/capture";
 import { BrowserAsr, type AsrStatus, type WsLike } from "@/board/asr";
 import { CameraFollow } from "@/board/camera";
-import { fetchAsrToken, fetchPack, postDecide } from "@/board/client";
+import { fetchAsrToken, fetchPack, postDecide, postResearch } from "@/board/client";
 import { Listener, statusFor, type MicState } from "@/board/listener";
 import { BoardSession, type Clock, type SessionState } from "@/board/session";
 import { TldrawBoardPort } from "@/board/tldrawPort";
@@ -52,7 +52,7 @@ export function BoardPage() {
     if (process.env.NODE_ENV !== "production") (window as unknown as { __chalkEditor?: Editor }).__chalkEditor = editor;
     const camera = new CameraFollow(editor, Date.now, reducedMotion);
     const port = new TldrawBoardPort(editor, camera, { reducedMotion });
-    const s = new BoardSession({ decide: (ctx) => postDecide(ctx), board: port, clock });
+    const s = new BoardSession({ decide: (ctx) => postDecide(ctx), research: (topic) => postResearch(topic), board: port, clock });
     sessionRef.current = s;
     const offSession = s.subscribe(setSession);
 

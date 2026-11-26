@@ -348,6 +348,55 @@ describe("BoardSession: deciding", () => {
     expect(last.board.map((b) => !!b.parts)).toEqual([...Array(12).fill(false), ...Array(8).fill(true)]);
   });
 
+  it("a topic heading is looked up once in the background; its notes go with every later request; a new topic replaces them; never in a demo", async () => {
+    const notes = (topic: string) => ({ topic, things: [{ label: "Sun", icon: "sun" }, { label: "Sea" }], links: [], order: [], sources: [] });
+    let answer: (n: ReturnType<typeof notes> | null) => void = () => undefined;
+    const research = vi.fn((topic: string) => new Promise<ReturnType<typeof notes> | null>((res) => { answer = res; void topic; }));
+    const c = fakeClock();
+    const board = new FakeBoard();
+    const calls: DecideContext[] = [];
+    const answers = [ok(draw(0.9, note("The water cycle", "heading"))), ok(draw(0.9, note("The Water Cycle", "heading"))), ok(NOTHING), ok(draw(0.9, note("Volcanoes", "heading"))), ok(NOTHING), ok(draw(0.9, note("Pack topic", "heading")))];
+    const s = new BoardSession({ decide: async (ctx) => { calls.push(ctx); return answers.shift()!; }, research, board, clock: c.clock });
+    s.onFinal("Today we learn the water cycle.", true);
+    await settle();
+    expect(research).toHaveBeenCalledWith("The water cycle");
+    expect(calls[0]!.notes).toBeUndefined();
+    s.onFinal("The water cycle again.", true); // same topic, other spelling: not looked up twice
+    await settle();
+    expect(research).toHaveBeenCalledTimes(1);
+    answer(notes("The water cycle"));
+    await settle();
+    s.onFinal("The sun heats the sea.", true);
+    await settle();
+    expect(calls[2]!.notes).toBe("The water cycle: Sun [sun], Sea");
+    s.onFinal("Now, volcanoes.", true); // a new topic: the old notes go at once, the new ones come later (or never)
+    await settle();
+    expect(research).toHaveBeenLastCalledWith("Volcanoes");
+    answer(null);
+    await settle();
+    s.onFinal("Lava comes out.", true);
+    await settle();
+    expect(calls[4]!.notes).toBeUndefined();
+    s.setPack("chalkify");
+    s.onFinal("Pack topic.", true);
+    await settle();
+    expect(research).toHaveBeenCalledTimes(2); // a demo has its pack: no web research
+  });
+
+  it("a failed or late lookup changes nothing; a board without research never looks anything up", async () => {
+    const research = vi.fn(async () => { throw new Error("offline"); });
+    const s = new BoardSession({ decide: async () => ok(draw(0.9, note("Forces", "heading"))), research, board: new FakeBoard(), clock: fakeClock().clock });
+    s.onFinal("Today, forces.", true);
+    await settle();
+    expect(research).toHaveBeenCalledTimes(1);
+    const r = rig([ok(draw(0.9, note("Forces", "heading"))), ok(NOTHING)]);
+    r.s.onFinal("Today, forces.", true);
+    await settle();
+    r.s.onFinal("Push and pull.", true);
+    await settle();
+    expect(r.calls[1]!.notes).toBeUndefined();
+  });
+
   it("a board running a Demo Pack names it in every request; without one, no pack is sent", async () => {
     const r = rig();
     r.s.onFinal("hello there.", true);

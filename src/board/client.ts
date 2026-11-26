@@ -1,6 +1,6 @@
 // Browser side of the two routes.
 import type { Plan } from "./plan";
-import type { DecideContext, DecideResult } from "./types";
+import type { DecideContext, DecideResult, TopicNotes } from "./types";
 
 export async function fetchAsrToken(f: typeof fetch = fetch): Promise<string> {
   const res = await f("/api/asr/token", { method: "POST" });
@@ -21,6 +21,17 @@ export async function fetchPack(name: string, f: typeof fetch = fetch): Promise<
     return { ok: false, problems: body.problems?.length ? body.problems : [`the server answered ${res.status}`] };
   } catch {
     return { ok: false, problems: ["the server could not be reached"] };
+  }
+}
+
+/** The topic's notes from the web, or null (nothing found, research not set up, or the server unreachable). */
+export async function postResearch(topic: string, f: typeof fetch = fetch): Promise<TopicNotes | null> {
+  try {
+    const res = await f("/api/board/research", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ topic }) });
+    const body = (await res.json().catch(() => ({}))) as { notes?: TopicNotes | null };
+    return res.ok && body.notes && Array.isArray(body.notes.things) ? body.notes : null;
+  } catch {
+    return null;
   }
 }
 

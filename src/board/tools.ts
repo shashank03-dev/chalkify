@@ -155,5 +155,6 @@ function boardLine(b: BoardItem, i: number, all: BoardItem[]): string {
 export function agentUserPrompt(ctx: DecideContext): string {
   const board = ctx.board.length ? ctx.board.map(boardLine).join("\n") : "(empty)";
   const earlier = ctx.earlier ? `EARLIER (said before RECENT, this session):\n${ctx.earlier}\n\n` : "";
-  return `${earlier}BOARD:\n${board}\n\nRECENT:\n${ctx.recent}\n\nFRESH${ctx.unfinished ? " (UNFINISHED: they are still mid-sentence)" : ""}:\n${ctx.fresh}`;
+  const notes = ctx.notes ? `TOPIC NOTES (looked up on the web when the topic was announced; reference only: when they talk about these things, use these names, icons and links. Never draw anything from here before FRESH says it):\n${ctx.notes}\n\n` : "";
+  return `${earlier}${notes}BOARD:\n${board}\n\nRECENT:\n${ctx.recent}\n\nFRESH${ctx.unfinished ? " (UNFINISHED: they are still mid-sentence)" : ""}:\n${ctx.fresh}`;
 }

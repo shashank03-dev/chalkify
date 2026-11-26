@@ -1,0 +1,10 @@
+# SearXNG for Chalkify's topic research: JSON answers on, moderate safe search, no rate limiter (only our gate
+# reaches it). The secret comes from SEARXNG_SECRET.
+use_default_settings: true
+server:
+  limiter: false
+  image_proxy: false
+  bind_address: "0.0.0.0"
+search:
+  safe_search: 1
+  formats: [html, json]

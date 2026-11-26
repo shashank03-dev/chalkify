@@ -5,7 +5,7 @@ import type { Tone } from "@/library/design";
 import { INTERIM_SAFE, matchCommand, type FastCommand } from "./commands";
 import { isDestructive, type DiagramEdge, type DiagramNode, type Motion, type Plan, type PlanTarget, type Relation } from "./plan";
 import type { BoardItem, DecideContext, DecideResult, Item, Target } from "./types";
-import { connectKey, itemKey, itemTitle, normText, SENT } from "./types";
+import { connectKey, itemKey, itemTitle, normText, notesText, SENT, type TopicNotes } from "./types";
 
 export const SESSION = {
   /** Erasing (one drawing or the whole board) needs this much certainty: it can lose work. */
@@ -115,6 +115,8 @@ export interface SessionState {
 
 export interface SessionDeps {
   decide(ctx: DecideContext): Promise<DecideResult>;
+  /** Looks a lesson topic up on the web in the background (src/server/research.ts); optional. */
+  research?(topic: string): Promise<TopicNotes | null>;
   board: BoardPort;
   clock: Clock;
 }
@@ -167,6 +169,9 @@ export class BoardSession {
   private s: SessionState = { thinking: false, thinkingAt: null, notice: null, noticeId: 0, activity: null };
   /** The Demo Pack this board runs, named in every decide request (the server adds its brief). */
   private pack: string | null = null;
+  /** The lesson topic last looked up, and its notes once they came back (sent with every later request). */
+  private notesTopic: string | null = null;
+  private notes: string | null = null;
   private activityId = 0;
 
   constructor(private readonly d: SessionDeps) {
@@ -383,7 +388,7 @@ export class BoardSession {
     const items = this.d.board.items().slice(-SESSION.boardItems).map(sendable);
     // Parts only for the newest drawings: older ones are listed by name (still a ref the model can use).
     const board = items.map((b, i) => (i < items.length - SESSION.partsFor ? (({ parts: _p, ...rest }) => rest)(b) : b));
-    return { recent, fresh: fresh.slice(-2000), board, ...(earlier ? { earlier } : {}), ...(this.pack ? { pack: this.pack } : {}), ...(unfinished ? { unfinished: true } : {}) };
+    return { recent, fresh: fresh.slice(-2000), board, ...(earlier ? { earlier } : {}), ...(this.pack ? { pack: this.pack } : {}), ...(this.notes ? { notes: this.notes } : {}), ...(unfinished ? { unfinished: true } : {}) };
   }
 
   /**
@@ -439,6 +444,7 @@ export class BoardSession {
             step.created.push(id);
             if (s.ref) refs.set(s.ref, id);
             did.push({ k: "drew", what: itemTitle(s.item) });
+            if (s.item.kind === "note" && s.item.style === "heading") this.lookUp(s.item.text);
             break;
           }
           case "add_to": {
@@ -508,6 +514,20 @@ export class BoardSession {
     if (did.length) this.report(said, did);
     const nothingRan = new Set<Did["k"]>(["missing", "failed", "repeat", "whole_only", "unsure"]);
     return did.some((x) => !nothingRan.has(x.k));
+  }
+
+  /**
+   * A topic heading was written: look the topic up in the background, so later drawings get its key things, icons
+   * and links right. Not in a demo (its pack is the research), and once per topic; a new topic replaces the notes.
+   */
+  private lookUp(topic: string) {
+    if (this.pack || !this.d.research || norm(topic) === norm(this.notesTopic ?? "")) return;
+    this.notesTopic = topic;
+    this.notes = null;
+    void this.d.research(topic).then(
+      (n) => { if (this.notesTopic === topic && n) this.notes = notesText(n).slice(0, 1500); },
+      () => undefined, // research is a bonus: a failure changes nothing
+    );
   }
 
   private report(said: string, did: Did[]) {

@@ -10,3 +10,4 @@ playwright-report/
 .dev.vars
 supabase/.temp/
 logs/
+docker/search/.env

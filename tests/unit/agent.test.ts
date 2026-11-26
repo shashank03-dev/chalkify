@@ -56,6 +56,12 @@ describe("board tools", () => {
     expect(paramsLine({ type: "object" })).toBe("none");
   });
 
+  it("topic notes go before the board, marked as reference only", () => {
+    const u = agentUserPrompt({ ...CTX, notes: "Water: Sun [sun], Sea [sea]" });
+    expect(u.startsWith("TOPIC NOTES (looked up on the web when the topic was announced; reference only")).toBe(true);
+    expect(u).toContain("Never draw anything from here before FRESH says it):\nWater: Sun [sun], Sea [sea]\n\nBOARD:");
+  });
+
   it("speech from earlier in the session goes first, as EARLIER", () => {
     expect(agentUserPrompt({ ...CTX, earlier: "Today we learn the water cycle." })).toBe("EARLIER (said before RECENT, this session):\nToday we learn the water cycle.\n\nBOARD:\n(empty)\n\nRECENT:\nDraw a circle.\n\nFRESH:\nDraw a circle.");
   });

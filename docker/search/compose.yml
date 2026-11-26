@@ -1,0 +1,21 @@
+# SearXNG for the board's topic research, behind a small Caddy gate that only lets requests with the shared key
+# through (the key matters once a tunnel makes this reachable from the deployed app).
+# Start: npm run search:up   Stop: npm run search:down   Keys: docker/search/.env (see README, never committed)
+services:
+  searxng:
+    image: searxng/searxng:2026.11.11-626105eec
+    restart: unless-stopped
+    environment:
+      SEARXNG_SECRET: ${SEARXNG_SECRET:?set SEARXNG_SECRET in docker/search/.env}
+    volumes:
+      - ./settings.yml:/etc/searxng/settings.yml:ro
+  gate:
+    image: caddy:2.11.7-alpine
+    restart: unless-stopped
+    depends_on: [searxng]
+    environment:
+      SEARCH_KEY: ${SEARCH_KEY:?set SEARCH_KEY in docker/search/.env}
+    ports:
+      - "127.0.0.1:8889:8080" # this Mac only; a tunnel publishes it when the deployed app needs it
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro

@@ -14,6 +14,7 @@ import { texToText } from "../handwriting/tex";
 import { exportInk, formulaExportSvg, formulaMarkup, freeformExportSvg, handExportSvg, type FormulaPayloadLike } from "../../export/shapeSvg";
 import { SHAPE_TYPES } from "./mapping";
 import { CHALK_SHAPE_PROPS } from "./schema";
+import { morphCss, morphSvg, OPENING, openingLookOf, openingSvg, type OpeningLook } from "@/demo/opening";
 
 declare module "tldraw" {
   interface TLGlobalShapePropsMap {
@@ -22,6 +23,7 @@ declare module "tldraw" {
     "chalk-formula": { payload: string; w: number; h: number; ai: boolean };
     "chalk-hand": { text: string; w: number; h: number; fontPx: number; fontUrl: string; ai: boolean; seed: string };
     "chalk-freeform": { svg: string; w: number; h: number; ai: boolean };
+    "chalk-opening": { stage: string; text: string; fontPx: number; ink: string; underline: boolean; logo: string; w: number; h: number; seed: string };
   }
 }
 
@@ -30,6 +32,7 @@ type StickerShape = TLShape<"chalk-sticker">;
 type FormulaShape = TLShape<"chalk-formula">;
 type HandShape = TLShape<"chalk-hand">;
 type FreeformShape = TLShape<"chalk-freeform">;
+type OpeningShape = TLShape<"chalk-opening">;
 
 const inkVar = (ai: boolean) => (ai ? `var(--color-ai-ink, ${aiInkTint("#1C1D22")})` : "var(--color-ink, #1C1D22)");
 /** The drawing's meaning colour (meta.tone, set by the AI) or the normal ink. */
@@ -69,11 +72,12 @@ function MotionDefs() {
     <>
       <g dangerouslySetInnerHTML={{ __html: grainFilter() }} />
       <style>{boilCss()}</style>
+      <style>{morphCss()}</style>
     </>
   );
 }
 
-abstract class BoxUtil<S extends ComponentShape | StickerShape | FormulaShape | HandShape | FreeformShape> extends ShapeUtil<S> {
+abstract class BoxUtil<S extends ComponentShape | StickerShape | FormulaShape | HandShape | FreeformShape | OpeningShape> extends ShapeUtil<S> {
   override isAspectRatioLocked = () => true;
   override canResize = () => true;
   getGeometry(shape: S) { return box(shape.props.w, shape.props.h); }
@@ -219,5 +223,36 @@ export class FreeformShapeUtil extends BoxUtil<FreeformShape> {
   }
 }
 
+/**
+ * A demo's opening: the step as it rests, written on when it first appears; right after a step changed, the morph
+ * from the step before (meta.morph) plays once instead. A reload later shows the step, without replaying either.
+ */
+function OpeningBody({ shape }: { shape: OpeningShape }) {
+  const p = shape.props;
+  const seed = p.seed || shape.id;
+  const morph = shape.meta?.morph as { from?: OpeningLook; at?: number } | undefined;
+  const [live] = useState(() => !!morph?.from && typeof morph.at === "number" && Math.abs(Date.now() - morph.at) < OPENING.liveMs);
+  const fresh = live ? morph : undefined;
+  const markup = useMemo(() => {
+    const look = openingLookOf(p);
+    return fresh?.from ? morphSvg(fresh.from, look, seed).svg : openingSvg(look, seed).svg;
+  }, [p, seed, fresh]);
+  const drawRef = useDrawIn<SVGSVGElement>(shape.meta?.appear_at);
+  return <svg ref={drawRef} width={p.w} height={p.h} role="img" aria-label={p.text} style={{ overflow: "visible" }} dangerouslySetInnerHTML={{ __html: markup }} />;
+}
+
+export class OpeningShapeUtil extends BoxUtil<OpeningShape> {
+  static override type = SHAPE_TYPES.opening;
+  static override props: RecordProps<OpeningShape> = CHALK_SHAPE_PROPS[SHAPE_TYPES.opening];
+  getDefaultProps(): OpeningShape["props"] { return { stage: "name", text: "", fontPx: 96, ink: "#1C1D22", underline: false, logo: "", w: 400, h: 120, seed: "" }; }
+  component(shape: OpeningShape) {
+    // A new step remounts the body (key), so it decides afresh whether its morph is still live.
+    return <HTMLContainer><OpeningBody key={`${shape.props.stage}:${shape.props.text}`} shape={shape} /></HTMLContainer>;
+  }
+  override toSvg(shape: OpeningShape) {
+    return <g dangerouslySetInnerHTML={{ __html: staticMarkup(openingSvg(openingLookOf(shape.props), shape.props.seed || shape.id).svg) }} />;
+  }
+}
+
 /** Pass to <Tldraw shapeUtils={CHALK_SHAPE_UTILS} />. */
-export const CHALK_SHAPE_UTILS = [ComponentShapeUtil, StickerShapeUtil, FormulaShapeUtil, HandShapeUtil, FreeformShapeUtil];
+export const CHALK_SHAPE_UTILS = [ComponentShapeUtil, StickerShapeUtil, FormulaShapeUtil, HandShapeUtil, FreeformShapeUtil, OpeningShapeUtil];

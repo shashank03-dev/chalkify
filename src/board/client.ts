@@ -1,4 +1,5 @@
 // Browser side of the two routes.
+import type { OpeningCues } from "@/demo/opening";
 import type { DemoLook } from "./session";
 import type { Plan } from "./plan";
 import type { DecideContext, DecideResult, TopicNotes } from "./types";
@@ -19,16 +20,33 @@ export type PackResult = { ok: true; name: string; product: string; keyterms: st
 
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
 
-/** Only well-formed names and a #RRGGBB brand are kept (the colour goes into SVG). */
-function lookOf(body: { names?: unknown; brand?: unknown }): DemoLook {
+const HEX = /^#[0-9A-Fa-f]{6}$/;
+const str = (v: unknown) => (typeof v === "string" && v.trim() ? v : undefined);
+
+/** The opening's words, when the pack sent well-formed ones (a name and a #RRGGBB brand at least). */
+function openingOf(v: unknown): OpeningCues | undefined {
+  const o = (v ?? {}) as Record<string, unknown>;
+  const product = str(o.product), brand = str(o.brand);
+  if (!product || !brand || !HEX.test(brand)) return undefined;
+  const next = (o.next ?? {}) as Record<string, unknown>, title = str(next.title);
+  const opt = (k: string, x: string | undefined) => (x ? { [k]: x } : {});
+  return {
+    product, brand, lineCues: strings(o.lineCues), ...opt("saidAs", str(o.saidAs)), ...opt("problem", str(o.problem)), ...opt("line", str(o.line)), ...opt("logo", str(o.logo)),
+    ...(title ? { next: { title, cues: strings(next.cues) } } : {}),
+  };
+}
+
+/** Only well-formed names, a #RRGGBB brand and a well-formed opening are kept (colours go into SVG). */
+function lookOf(body: { names?: unknown; brand?: unknown; opening?: unknown }): DemoLook {
   const names = (Array.isArray(body.names) ? body.names : []).flatMap((n: { label?: unknown; aliases?: unknown }) => (typeof n?.label === "string" ? [{ label: n.label, aliases: strings(n.aliases) }] : []));
-  return typeof body.brand === "string" && /^#[0-9A-Fa-f]{6}$/.test(body.brand) ? { names, brand: body.brand } : { names };
+  const opening = openingOf(body.opening);
+  return { names, ...(typeof body.brand === "string" && HEX.test(body.brand) ? { brand: body.brand } : {}), ...(opening ? { opening } : {}) };
 }
 
 export async function fetchPack(name: string, f: typeof fetch = fetch): Promise<PackResult> {
   try {
     const res = await f(`/api/demo/pack?name=${encodeURIComponent(name)}`);
-    const body = (await res.json().catch(() => ({}))) as { name?: string; product?: string; keyterms?: string[]; problems?: string[]; names?: unknown; brand?: unknown };
+    const body = (await res.json().catch(() => ({}))) as { name?: string; product?: string; keyterms?: string[]; problems?: string[]; names?: unknown; brand?: unknown; opening?: unknown };
     if (res.ok && body.name && body.product && Array.isArray(body.keyterms)) return { ok: true, name: body.name, product: body.product, keyterms: body.keyterms, look: lookOf(body) };
     return { ok: false, problems: body.problems?.length ? body.problems : [`the server answered ${res.status}`] };
   } catch {

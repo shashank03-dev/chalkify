@@ -145,6 +145,7 @@ describe("handlers", () => {
     // What the board's background motion needs: each part's names, and the brand colour.
     expect(body.names).toContainEqual({ label: "App server", aliases: ["server", "backend", "next js"] });
     expect(body.brand).toBe("#3B3FD8");
+    expect(body.opening).toMatchObject({ product: "Chalkify", problem: "slide decks", line: "Say it. See it.", next: { title: "How it listens" }, brand: "#3B3FD8" });
     // A pack with no system has no names; a part with no aliases has an empty list.
     const pack = (edit: (p: Record<string, any>) => void) => { // eslint-disable-line @typescript-eslint/no-explicit-any
       const p = JSON.parse(readFileSync("demo-packs/chalkify.json", "utf8"));

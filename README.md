@@ -16,7 +16,8 @@ A demo runs on the same board with a prepared Demo Pack: `demo-packs/<name>.json
 - When the model tries to add parts to a drawing that is not a diagram (seen live: after a doodle), the plan check turns it into a new diagram, with each arrow end that was said.
 - Alive while you talk: a packet in the brand colour runs the newest diagram's arrows (at most every 5 s, not right after the board acted), and a part named again rings briefly in the brand and wiggles. No camera moves, nothing under reduced motion.
 - `?clean` (for recording, e.g. `/?pack=chalkify&clean`) hides tldraw's menus and toolbars; the mic pill and the activity line stay. Record from `pnpm build && pnpm start` so the Next.js dev badge is not in the video.
-- Not built yet: brand colours on drawings (only the packet and mention ring use the brand), the opening, team intro and closing animations, and quiet mode while the real product is on screen.
+- The opening ("Problem to product", `src/demo/opening.ts`), played by the board from the presenter's words with no model call: the problem (`talk.problem`, at most 3 words) writes on in grey; when they say the product name, one scratch crosses it and its strokes slide into the name in the brand colour (8 stop-motion frames) with an underline and the logo; the tagline (`talk.opening`, at most 5 words) and "Up next: <first topic>" follow the same way. A line that says several steps plays them one after another (1.2 s hold). Forward only; Z undoes a step; a reload shows the step without replaying; reduced motion cross-fades. The model's own copy of those words (a heading or picture) is dropped; its diagrams never are.
+- Not built yet: brand colours on drawings (the opening, packet and mention ring use the brand), the team intro and closing animations, and quiet mode while the real product is on screen.
 
 ## Topic research (lessons)
 

@@ -1,7 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { NOTHING, type Plan, type Step } from "@/board/plan";
 import { BoardSession, SESSION, type BoardPort, type Clock, type PortChange, type PortPlacement, type Removed, type SessionState } from "@/board/session";
-import { itemKey, type BoardItem, type DecideContext, type DecideResult, type Item, type Target } from "@/board/types";
+import type { OpeningCues, OpeningLook } from "@/demo/opening";
+import { OPENING } from "@/demo/opening";
+import { MOTION } from "@/canvas/animation/motion";
+import { itemKey, itemTitle, type BoardItem, type DecideContext, type DecideResult, type Item, type Target } from "@/board/types";
 
 const note = (text: string, style: "heading" | "text" = "text"): Item => ({ kind: "note", style, text });
 const formula = (title: string): Item => ({ kind: "formula", tex: "F = m a", variables: [], title });
@@ -50,7 +53,7 @@ class FakeBoard implements BoardPort {
     if (at && !this.found(at.of)) return null;
     if (this.throwOn && item.kind === "note" && item.text === this.throwOn) throw new Error("tldraw validation");
     const id = `s${++this.n}`;
-    this.list.push({ id, kind: item.kind, title: item.kind === "note" ? item.text : item.title, item });
+    this.list.push({ id, kind: item.kind, title: itemTitle(item), item });
     if (at) this.placed.push({ id, at });
     return id;
   }
@@ -118,6 +121,14 @@ class FakeBoard implements BoardPort {
   }
   private found(t: Target) { return this.list.some((x) => x.id === t.id) && !this.missing.has(t.id); }
   zoomTo(t: Target) { this.ops.push(`zoom_to ${t.id}${t.part ? "." + t.part : ""}`); return this.found(t); }
+  /** The opening: drawn the first time, then the same row takes each next step (the real board morphs it). */
+  open(look: OpeningLook) {
+    const row = this.list.find((x) => x.kind === "opening");
+    this.ops.push(`open ${look.stage}`);
+    if (!row) return this.create({ kind: "opening", look });
+    Object.assign(row, { title: look.text, item: { kind: "opening", look } });
+    return row.id;
+  }
   /** Background motion: logged with its colour; `still` plays the board under reduced motion (nothing moves). */
   still = false;
   ambient(t: Target, kind: string, color?: string) {
@@ -1168,5 +1179,136 @@ describe("BoardSession: a demo stays alive while the presenter talks", () => {
     const p = system(plain);
     plain.s.onFinal("The backend and the App server.", false);
     expect(motion(plain).filter((o) => o.startsWith("mention"))).toEqual([`mention ${p}.server`]);
+  });
+});
+
+describe("BoardSession: the demo opening plays from the presenter's words", () => {
+  const CUES: OpeningCues = {
+    product: "Chalkify", problem: "slide decks", line: "Say it. See it.", lineCues: ["say it see it"],
+    next: { title: "How it listens", cues: ["it listens"] }, brand: "#3B3FD8",
+  };
+  const demo = (answers: Parameters<typeof rig>[0] = []) => {
+    const r = rig(answers);
+    r.s.setPack("chalkify", { names: [], opening: CUES });
+    return r;
+  };
+  const opening = (r: ReturnType<typeof rig>) => r.board.list.filter((x) => x.kind === "opening").map((x) => x.title);
+  const gap = OPENING.holdMs + MOTION.maxRevealMs;
+
+  it("each line moves it one step: problem, name, tagline, up next; the activity line says so; the model still hears every line", async () => {
+    const r = demo();
+    r.s.onFinal("Nobody wants another slide deck.", true);
+    expect(opening(r)).toEqual(["slide decks"]);
+    expect(r.s.state.activity?.did).toEqual([{ k: "drew", what: "slide decks" }]);
+    expect(r.board.revealed.at(-1)).toEqual([r.board.list[0]!.id]);
+    r.s.onFinal("So we built Chalkify.", true);
+    r.s.onFinal("Say it, see it.", true);
+    r.s.onFinal("First, how it listens.", true);
+    expect(opening(r)).toEqual(["Up next: How it listens"]);
+    expect(r.board.ops.filter((o) => o.startsWith("open"))).toEqual(["open problem", "open name", "open line", "open next"]);
+    for (let i = 0; i < 5; i++) await settle(); // the first call returns, then the rest go out together
+    const heard = r.calls.map((c) => c.fresh).join(" ");
+    for (const line of ["slide deck", "Chalkify", "see it", "listens"]) expect(heard).toContain(line); // lines said quickly are sent together
+  });
+
+  it("a line that says several plays them one after another, the next once the one before has drawn and been read", async () => {
+    const r = demo();
+    r.s.onFinal("Slide decks are dead, so we built Chalkify. Say it, see it.", true);
+    expect(opening(r)).toEqual(["slide decks"]);
+    await r.advance(gap - 1);
+    expect(opening(r)).toEqual(["slide decks"]);
+    await r.advance(1);
+    expect(opening(r)).toEqual(["Chalkify"]);
+    await r.advance(gap);
+    expect(opening(r)).toEqual(["Say it. See it."]);
+  });
+
+  it("a waiting step is skipped when a later line moved the opening on, and Z cancels the steps still waiting", async () => {
+    const r = demo();
+    r.s.onFinal("Slide decks? We built Chalkify.", true); // the name waits its turn
+    r.s.onFinal("Chalkify: say it, see it.", true); // says the name again: it plays now, the tagline waits
+    expect(opening(r)).toEqual(["Chalkify"]);
+    await r.advance(gap);
+    expect(opening(r)).toEqual(["Say it. See it."]);
+    expect(r.board.ops.filter((o) => o === "open name")).toHaveLength(1); // the first line's name was passed by
+    // Erased while a step waits (by hand, by the AI or "erase the board"): it stays erased.
+    const gone = demo();
+    gone.s.onFinal("Slide decks are dead, so we built Chalkify.", true);
+    gone.board.list = [];
+    await gone.advance(gap);
+    expect(opening(gone)).toEqual([]);
+    // Closing the board leaves no step waiting.
+    const closed = demo();
+    closed.s.onFinal("Slide decks are dead, so we built Chalkify.", true);
+    expect(closed.pending()).toBeGreaterThan(0);
+    closed.s.dispose();
+    expect(closed.pending()).toBe(0);
+    const u = demo();
+    u.s.onFinal("Slide decks are dead, so we built Chalkify.", true);
+    u.s.undo();
+    await u.advance(gap);
+    expect(opening(u)).toEqual([]);
+  });
+
+  it("Z takes back one step at a time: the step before comes back, then the opening goes", () => {
+    const r = demo();
+    r.s.onFinal("Slide decks.", true);
+    r.s.onFinal("Chalkify.", true);
+    expect(r.s.undo()).toBe(true);
+    expect(opening(r)).toEqual(["slide decks"]);
+    expect(r.s.undo()).toBe(true);
+    expect(opening(r)).toEqual([]);
+  });
+
+  it("the model's own copy of the opening's words is dropped; everything else it draws stays", async () => {
+    const diagram: Item = { kind: "diagram", title: "How it listens", nodes: [{ id: "b", label: "Browser" }], edges: [] }; // the topic's title, but content
+    const r = demo([ok(plan(0.9, { do: "draw", item: note("Chalkify", "heading") }, { do: "draw", item: { kind: "doodle", doodle: "person-teaching", title: "Say it, see it" } }, { do: "draw", item: diagram }, { do: "draw", item: note("Up next: listening", "heading") }, { do: "draw", item: note("How it listens", "heading") }))]);
+    r.s.onFinal("This is Chalkify.", true);
+    await settle();
+    expect(r.board.titles()).toEqual(["Chalkify", "How it listens"]); // the opening, and the model's diagram
+    // Before any opening is on the board, the model may write the name like any heading.
+    const lesson = rig([ok(draw(0.9, note("Chalkify", "heading")))]);
+    lesson.s.setPack("chalkify", { names: [], opening: CUES });
+    lesson.s.onFinal("Hello everyone.", true);
+    await settle();
+    expect(lesson.board.titles()).toEqual(["Chalkify"]);
+    expect(lesson.board.list[0]!.kind).toBe("note");
+  });
+
+  it("no opening in a lesson, without the pack's opening, or for a tagline or topic alone; never again once it finished", () => {
+    const lesson = rig();
+    lesson.s.onFinal("Slide decks. This is Chalkify.", true);
+    expect(opening(lesson)).toEqual([]);
+    const bare = rig();
+    bare.s.setPack("chalkify", { names: [] });
+    bare.s.onFinal("This is Chalkify.", true);
+    expect(opening(bare)).toEqual([]);
+    const r = demo();
+    r.s.onFinal("Say it, see it. It listens.", true);
+    expect(opening(r)).toEqual([]);
+    r.s.onFinal("This is Chalkify. It listens.", true);
+    expect(opening(r)).toEqual(["Chalkify"]);
+    return r.advance(gap).then(() => {
+      expect(opening(r)).toEqual(["Up next: How it listens"]); // no tagline said: name, then the topic
+      r.s.runCommand("clear");
+      r.s.onFinal("Slide decks. This is Chalkify.", true);
+      expect(opening(r)).toEqual([]); // finished: erasing the board doesn't start it again
+    });
+  });
+
+  it("after a reload it carries on from the step on the board; a step the board can't draw is not counted", () => {
+    const r = demo();
+    r.board.create({ kind: "opening", look: { stage: "name", text: "Chalkify", fontPx: 112, ink: "#3B3FD8", underline: true } });
+    r.s.onFinal("Say it, see it.", true);
+    expect(opening(r)).toEqual(["Say it. See it."]);
+    const odd = demo();
+    odd.board.create({ kind: "opening", look: { stage: "name", text: "Renamed by hand", fontPx: 112, ink: "#3B3FD8", underline: true } });
+    odd.s.onFinal("Slide decks. Chalkify. It listens.", true); // a step it can't place reads as finished
+    expect(opening(odd)).toEqual(["Renamed by hand"]);
+    const failing = demo();
+    failing.board.failNext = true;
+    failing.s.onFinal("Slide decks.", true);
+    expect(opening(failing)).toEqual([]);
+    expect(failing.s.undo()).toBe(false);
   });
 });

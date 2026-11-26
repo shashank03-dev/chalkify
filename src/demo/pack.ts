@@ -6,9 +6,10 @@ import { z } from "zod";
 import { doodleCatalog } from "@/library/doodles";
 import { ICON_IDS } from "@/library/icons";
 import type { DiagramEdge, DiagramNode, Plan, Step } from "@/board/plan";
-import type { BoardItem } from "@/board/types";
+import { normText, type BoardItem } from "@/board/types";
+import type { OpeningCues } from "./opening";
 
-export const PACK_LIMITS = { glossary: 60, team: 12, groups: 5, parts: 24, links: 40, flows: 12, topics: 30, facts: 80, inventory: 60, labelWords: 3, labelChars: 24, cues: 8 } as const;
+export const PACK_LIMITS = { glossary: 60, team: 12, groups: 5, parts: 24, links: 40, flows: 12, topics: 30, facts: 80, inventory: 60, labelWords: 3, labelChars: 24, headingWords: 5, cues: 8 } as const;
 
 /** The board's paper: brand, accent and ring colours must stand out on it (WCAG 3:1 for graphics and large text). */
 export const PAPER = "#FCFBF7";
@@ -25,7 +26,7 @@ const Pack = z.object({
     name: text(40), saidAs: text(60).optional(), oneLiner: text(160), logoSvg: z.string().max(100_000).optional(),
     palette: z.object({ brand: hex, accent: hex.optional(), fill: hex, ring: hex.optional() }).strict(),
   }).strict(),
-  talk: z.object({ minutes: z.number().positive().max(180), explainShare: z.number().min(0).max(1), audience: text(80), opening: text(160).optional(), cta: text(160).optional() }).strict(),
+  talk: z.object({ minutes: z.number().positive().max(180), explainShare: z.number().min(0).max(1), audience: text(80), opening: text(160).optional(), problem: text(40).optional(), cta: text(160).optional() }).strict(),
   glossary: z.array(z.object({ term: text(40), aliases: z.array(text(40)).max(8), meaning: text(120) }).strict()).max(PACK_LIMITS.glossary),
   facts: z.array(z.object({ id, text: text(200), source: text(300), kind: z.enum(["given", "found", "inferred"]), approved: z.boolean() }).strict()).max(PACK_LIMITS.facts),
   team: z.array(z.object({ name: text(40), saidAs: text(60).optional(), role: text(40).optional(), photo: z.string().max(300).optional() }).strict()).max(PACK_LIMITS.team).optional(),
@@ -119,6 +120,10 @@ export function checkPack(raw: unknown): PackCheck {
     if (item.status === "exists" && !has) problems.push(`inventory: "${item.picture}" is marked exists but is not a doodle or icon`);
     if (item.status === "needed" && has) problems.push(`inventory: "${item.picture}" is marked needed but already exists`);
   }
+  // The opening writes these big on the board (demo-visuals text budget).
+  const over = (s: string, max: number) => s.trim().split(/\s+/).length > max;
+  if (p.talk.problem && over(p.talk.problem, PACK_LIMITS.labelWords)) problems.push(`talk.problem: "${p.talk.problem}" is over the text budget (${PACK_LIMITS.labelWords} words)`);
+  if (p.talk.opening && over(p.talk.opening, PACK_LIMITS.headingWords)) problems.push(`talk.opening: "${p.talk.opening}" is over the text budget (${PACK_LIMITS.headingWords} words)`);
   const pal = p.product.palette;
   for (const [name, c] of [["brand", pal.brand], ["accent", pal.accent], ["ring", pal.ring]] as const) {
     if (c && contrast(c, PAPER) < 3) problems.push(`product.palette.${name}: ${c} is too light on the paper (contrast ${contrast(c, PAPER).toFixed(2)}, needs 3)`);
@@ -144,6 +149,7 @@ export function briefOf(p: DemoPack): string {
     "- A FLOW described (its cues, or the path in their words): animate flow on the system diagram, after add_to of any part of its path not on BOARD yet that they named.",
     "- Words that sound like a GLOSSARY term or alias mean that term: write the term.",
     "- Numbers, customers and claims: only what FRESH says or FACTS lists. A teammate introduced: write their name as a note, with their role.",
+    `- OPENING: the board writes the opening itself (${[p.talk.problem && `the problem "${p.talk.problem}"`, `the name "${p.product.name}"`, p.talk.opening && `the tagline "${p.talk.opening}"`, `"Up next: <first topic>"`].filter(Boolean).join(", ")}). Never write, draw or picture any of them; for a line that only says them, call nothing. The BOARD lists it as kind opening.`,
     `PRODUCT: ${p.product.name}${p.product.saidAs ? ` (said "${p.product.saidAs}")` : ""}: ${p.product.oneLiner} Audience: ${p.talk.audience}.`,
   ];
   if (sys?.parts.length) {
@@ -273,4 +279,22 @@ export function fitPlan(plan: Plan, p: DemoPack, spoken: string, board: BoardIte
     return [s];
   });
   return { ...plan, steps };
+}
+
+/**
+ * What the page needs to play the opening (src/demo/opening.ts): the name and how it is said, the problem, the
+ * tagline and the ways of saying it (cues of the opening topics that don't name the product), the first topic of the
+ * talk proper, the brand and the logo.
+ */
+export function openingCuesOf(p: DemoPack): OpeningCues {
+  const name = ` ${normText(p.product.name)} `;
+  const opens = (t: DemoPack["topics"][number]) => t.expect.includes("opening");
+  const first = p.topics.find((t) => !opens(t));
+  return {
+    product: p.product.name, ...(p.product.saidAs ? { saidAs: p.product.saidAs } : {}),
+    ...(p.talk.problem ? { problem: p.talk.problem } : {}), ...(p.talk.opening ? { line: p.talk.opening } : {}),
+    lineCues: p.topics.filter(opens).flatMap((t) => t.cues).filter((q) => !` ${normText(q)} `.includes(name)),
+    ...(first ? { next: { title: first.title, cues: first.cues } } : {}),
+    brand: p.product.palette.brand, ...(p.product.logoSvg ? { logo: p.product.logoSvg } : {}),
+  };
 }

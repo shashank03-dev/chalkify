@@ -7,6 +7,7 @@ import { arrowRoom } from "@/board/compose";
 import { nextSlot, PLACE } from "@/board/place";
 import { AMBIENT, buildShape, domShapeElement, HIGHLIGHT, NOTE, ringShape, SCALE_BY, TldrawBoardPort } from "@/board/tldrawPort";
 import { WIGGLE } from "@/canvas/animation/meaning";
+import type { OpeningLook } from "@/demo/opening";
 import type { BrowserAsr } from "@/board/asr";
 import type { Plan } from "@/board/plan";
 import { BoardSession } from "@/board/session";
@@ -209,6 +210,12 @@ describe("client", () => {
     expect(await look({ names: [{ label: "App server", aliases: ["server", 3] }, { label: 1 }, null, { label: "Gemini" }], brand: "#3B3FD8" })).toEqual({ names: [{ label: "App server", aliases: ["server"] }, { label: "Gemini", aliases: [] }], brand: "#3B3FD8" });
     expect(await look({ names: "x", brand: "red\" onload=\"x" })).toEqual({ names: [] });
     expect(await look({ brand: 7 })).toEqual({ names: [] });
+    // The opening's words: kept when there is a name and a #RRGGBB brand; the rest only when well-formed.
+    const full = { product: "Chalkify", saidAs: "chalk if eye", problem: "slide decks", line: "Say it. See it.", lineCues: ["say it see it", 4], next: { title: "How it listens", cues: ["it listens"] }, brand: "#3B3FD8", logo: "<svg/>" };
+    expect(await look({ opening: full })).toEqual({ names: [], opening: { ...full, lineCues: ["say it see it"] } });
+    expect(await look({ opening: { product: "Chalkify", brand: "#3B3FD8", problem: " ", next: { cues: ["x"] } } })).toEqual({ names: [], opening: { product: "Chalkify", brand: "#3B3FD8", lineCues: [] } });
+    expect(await look({ opening: { product: "Chalkify", brand: "#3B3FD8" } })).toEqual({ names: [], opening: { product: "Chalkify", brand: "#3B3FD8", lineCues: [] } });
+    for (const bad of [null, "x", { product: "C" }, { brand: "#3B3FD8" }, { product: "C", brand: "blue" }, { product: 3, brand: "#3B3FD8" }]) expect(await look({ opening: bad })).toEqual({ names: [] });
     expect(ok).toHaveBeenCalledWith("/api/demo/pack?name=chalkify");
     expect(await fetchPack("x", (async () => Response.json({ error: "bad_pack", problems: ["a", "b"] }, { status: 422 })) as never)).toEqual({ ok: false, problems: ["a", "b"] });
     expect(await fetchPack("x", (async () => new Response("oops", { status: 500 })) as never)).toEqual({ ok: false, problems: ["the server answered 500"] });
@@ -685,6 +692,28 @@ describe("TldrawBoardPort", () => {
   });
 
   const pipeline: Item = { kind: "diagram", title: "Pipeline", nodes: [{ id: "a", label: "App" }, { id: "b", label: "API" }], edges: [{ from: "a", to: "b" }] };
+
+  it("open: the first opening step is drawn like any drawing; the next morphs it in place and pushes what it now covers", () => {
+    const ed = fakeEditor();
+    let t = 1;
+    const port = new TldrawBoardPort(ed as never, null, { now: () => t++ });
+    const problem: OpeningLook = { stage: "problem", text: "slide decks", fontPx: 72, ink: "#6B6C75", underline: false };
+    const name: OpeningLook = { stage: "name", text: "Chalkify and friends", fontPx: 112, ink: "#3B3FD8", underline: true, logo: "<svg/>" };
+    const id = port.open(problem)!;
+    const s = () => ed.shapes.find((x) => x.id === id)!;
+    expect(s()).toMatchObject({ type: "chalk-opening", props: { stage: "problem", text: "slide decks", logo: "" }, meta: { ai_kind: "opening", title: "slide decks", appear_at: 1 } });
+    expect(port.items()).toEqual([expect.objectContaining({ id, kind: "opening", title: "slide decks" })]);
+    const below = port.create({ kind: "note", style: "text", text: "next thing" })!;
+    const at = [s().x, s().y];
+    expect(port.open(name)).toBe(id);
+    expect([s().x, s().y]).toEqual(at); // turns into the name where it is
+    expect(s().props).toMatchObject({ stage: "name", text: "Chalkify and friends", ink: "#3B3FD8", underline: true, logo: "<svg/>" });
+    expect(s().meta).toMatchObject({ title: "Chalkify and friends", ai_key: "opening:name", appear_at: 1, morph: { from: problem, at: expect.any(Number) } });
+    expect(overlaps(box(ed, id), box(ed, below))).toBe(false); // the bigger name pushed the note below aside
+    expect(port.open({ ...name, stage: "line", text: "Say it", logo: undefined })).toBe(id);
+    expect((s().meta.morph as { from: OpeningLook }).from).toEqual(name); // each step morphs from the one before
+    expect(port.items().filter((i) => i.kind === "opening")).toHaveLength(1);
+  });
 
   it("add_to grows a diagram in place, draws in only the new parts, and pushes what it now covers out of the way", () => {
     const ed = fakeEditor();

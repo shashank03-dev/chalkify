@@ -15,6 +15,7 @@ import { flowSvg, MOVES, moveTiming, WIGGLE, type FlowEdge } from "@/canvas/anim
 import { sketchPath, toneHex, type Tone } from "@/library/design";
 import { renderDoodle } from "@/library/doodles";
 import { renderShape, type ShapeKind } from "@/library/shapes";
+import { openingLookOf, openingProps, openingSvg, type OpeningLook } from "@/demo/opening";
 import { edgePart, layoutFreeform } from "@/library/miss";
 import { registry } from "@/library/registry";
 import { CAMERA, easeInOutCubic, type CameraFollow } from "./camera";
@@ -131,6 +132,10 @@ export function buildShape(item: Item, seed: string): Built | null {
       if (!d) return null;
       const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${d.w}" height="${d.h}" viewBox="0 0 ${d.w} ${d.h}" aria-label="${item.title.replace(/[<>&"]/g, "")}">${boilMarkup(v.map((x) => x!.svg))}</svg>`;
       return { type: SHAPE_TYPES.freeform, props: { svg, w: d.w, h: d.h, ai: true }, w: d.w, h: d.h, parts: d.parts.map(({ id, label, bbox }) => ({ id, label, bbox })) };
+    }
+    case "opening": {
+      const o = openingSvg(item.look, seed);
+      return { type: SHAPE_TYPES.opening, props: openingProps(item.look, seed, o.w, o.h), w: o.w, h: o.h };
     }
     case "shape": {
       const s = renderShape(item.shape, item.label);
@@ -576,6 +581,25 @@ export class TldrawBoardPort implements BoardPort {
       this.rewire();
     }
     return true;
+  }
+
+  /**
+   * A demo's opening step. The first is drawn like any drawing (written on, in reading order); a later one turns the
+   * opening on the board into it in place: the morph from the step before plays once (meta.morph), and anything the
+   * new words now crowd is pushed aside.
+   */
+  open(look: OpeningLook): string | null {
+    const shape = this.aiShapes().find((s) => s.type === SHAPE_TYPES.opening);
+    if (!shape) return this.create({ kind: "opening", look });
+    const p = shape.props as unknown as ReturnType<typeof openingProps>;
+    const seed = p.seed; // the board gave it one when it drew the first step
+    const o = openingSvg(look, seed);
+    const before = this.groupRect(shape.id);
+    const meta = { ...shape.meta, title: look.text, ai_key: itemKey({ kind: "opening", look }), base_w: o.w, base_h: o.h, morph: { from: openingLookOf(p), at: this.now() } };
+    this.editor.updateShape({ id: shape.id, type: shape.type, props: openingProps(look, seed, o.w, o.h), meta } as unknown as TLShapePartial);
+    this.makeRoom(shape.id, before);
+    this.rewire();
+    return shape.id;
   }
 
   /** New words for a whole drawing: a note's text, a shape's label, a diagram's name. */

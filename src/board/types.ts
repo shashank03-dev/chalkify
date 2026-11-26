@@ -1,6 +1,7 @@
 // Shared types for the voice board: what the model decides and what the board holds.
 import type { Tone } from "@/library/design";
 import type { ShapeKind } from "@/library/shapes";
+import type { OpeningLook } from "@/demo/opening";
 import type { Plan } from "./plan";
 
 export type Item =
@@ -13,10 +14,12 @@ export type Item =
   /** A labelled illustration from the doodle library (src/library/doodles). */
   | { kind: "doodle"; doodle: string; title: string }
   /** A plain shape asked for by name ("draw a circle"), optionally labelled (src/library/shapes.ts). */
-  | { kind: "shape"; shape: ShapeKind; title: string; label?: string; color?: Tone };
+  | { kind: "shape"; shape: ShapeKind; title: string; label?: string; color?: Tone }
+  /** A demo's opening (src/demo/opening.ts): drawn by the board from the presenter's words, never by the model. */
+  | { kind: "opening"; look: OpeningLook };
 
 /** Every drawing kind, for checks that must accept all of them (the decide route's board list). */
-export const ITEM_KINDS = ["component", "formula", "diagram", "note", "doodle", "shape"] as const satisfies readonly Item["kind"][];
+export const ITEM_KINDS = ["component", "formula", "diagram", "note", "doodle", "shape", "opening"] as const satisfies readonly Item["kind"][];
 // Compile error here when a kind is added to Item but not to ITEM_KINDS.
 const _allKinds: Record<Item["kind"], true> = Object.fromEntries(ITEM_KINDS.map((k) => [k, true])) as Record<(typeof ITEM_KINDS)[number], true>;
 void _allKinds;
@@ -97,7 +100,7 @@ export type DecideResult = { ok: true; plan: Plan; ms: number } | { ok: false; e
 export const NONE: Decision = { action: "none", confidence: 0, items: [] };
 
 export function itemTitle(item: Item): string {
-  return item.kind === "note" ? item.text : item.title;
+  return item.kind === "note" ? item.text : item.kind === "opening" ? item.look.text : item.title;
 }
 
 /** Loose text compare: case, punctuation and apostrophes ("Newton's" = "Newtons") do not matter. */
@@ -116,6 +119,7 @@ export function itemKey(item: Item): string {
     case "diagram": return `diagram:${item.nodes.map((n) => normText(n.label)).join("|")}`;
     case "doodle": return `doodle:${item.doodle}`;
     case "shape": return `shape:${item.shape}:${normText(item.label ?? "")}`;
+    case "opening": return `opening:${item.look.stage}`;
   }
 }
 

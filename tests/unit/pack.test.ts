@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { KEYTERMS } from "@/board/asr";
-import { briefOf, checkPack, contrast, fitPlan, heardWith, KEYTERM_BUDGET, keytermsOf, keytermTokens, PAPER, pictureExists, type DemoPack } from "@/demo/pack";
+import { briefOf, checkPack, contrast, fitPlan, heardWith, KEYTERM_BUDGET, keytermsOf, keytermTokens, openingCuesOf, PAPER, pictureExists, type DemoPack } from "@/demo/pack";
 import type { Plan } from "@/board/plan";
 import { packFile, PackStore } from "@/server/packs";
 
@@ -94,6 +94,30 @@ describe("Demo Pack checks", () => {
   });
 });
 
+describe("the opening's words", () => {
+  it("the problem and tagline are written big, so they keep to the text budget", () => {
+    const p = sample();
+    p.talk.problem = "four words is too many";
+    p.talk.opening = "Say it and see it right away";
+    expect(problems(p)).toEqual([
+      'talk.problem: "four words is too many" is over the text budget (3 words)',
+      'talk.opening: "Say it and see it right away" is over the text budget (5 words)',
+    ]);
+  });
+  it("what the page needs: name, problem, tagline and its other cues, the first topic of the talk proper, brand and logo", () => {
+    expect(openingCuesOf(sample())).toEqual({
+      product: "Chalkify", saidAs: "chalk if eye", problem: "slide decks", line: "Say it. See it.",
+      lineCues: ["say it see it"], // "this is chalkify" names the product: that is the name step, not the tagline
+      next: { title: "How it listens", cues: ["it listens", "speech to text"] }, brand: "#3B3FD8",
+    });
+    const p = sample();
+    delete p.product.saidAs; delete p.talk.problem; delete p.talk.opening;
+    p.product.logoSvg = "<svg/>";
+    p.topics = p.topics.map((t) => ({ ...t, expect: ["opening"] }));
+    expect(openingCuesOf(p)).toEqual({ product: "Chalkify", lineCues: expect.any(Array), brand: "#3B3FD8", logo: "<svg/>" });
+  });
+});
+
 describe("the DEMO BRIEF", () => {
   it("carries the demo's rules, product, parts with pictures, links, flows, topics, team, glossary and usable facts", () => {
     const p = sample();
@@ -107,6 +131,10 @@ describe("the DEMO BRIEF", () => {
       "LINKS: presenter -> browser (speaks); browser -> deepgram (audio)", "- From voice to drawing: presenter -> browser -> server -> gemini | cues: what happens when I speak",
       "TOPICS (talk order): What Chalkify is; How it listens; How it decides; Undo and try it", "TEAM: Asha Rao (engineer); Ben",
       "GLOSSARY: Chalkify (chalk if eye, chalkified, chalk a fly): this product", "Runs in any modern browser."]) expect(b).toContain(s);
+    expect(b).toContain('- OPENING: the board writes the opening itself (the problem "slide decks", the name "Chalkify", the tagline "Say it. See it.", "Up next: <first topic>"). Never write, draw or picture any of them');
+    const plain = sample();
+    delete plain.talk.problem; delete plain.talk.opening;
+    expect(briefOf(plain)).toContain('- OPENING: the board writes the opening itself (the name "Chalkify", "Up next: <first topic>").');
     expect(b).not.toContain("10,000"); // an inferred fact nobody approved never reaches the model
   });
 

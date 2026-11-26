@@ -739,6 +739,42 @@ test.describe("with a working mic", () => {
     expect(await aiShapes(page)).toEqual(["chalk-freeform"]); // motion is never a drawing of the lesson
   });
 
+  test("the opening: problem, then its strokes morph into the name; the model's copy is dropped; a reload doesn't replay; reduced motion fades", async ({ page }) => {
+    await fakeDeepgram(page);
+    // The model also writes the name and a picture titled with the tagline: the board draws the opening itself.
+    await mockRoutes(page, [plan(0.95, draw({ kind: "note", style: "heading", text: "Chalkify" }), draw({ kind: "doodle", doodle: "person-teaching", title: "Say it, see it" }))]);
+    await page.goto("/?pack=chalkify");
+    await page.waitForFunction(() => !!(window as unknown as { __chalkEditor?: unknown }).__chalkEditor);
+    await expect(page.getByTestId("mic-status")).toHaveText("Demo: Chalkify");
+    await page.getByTestId("mic-toggle").click();
+    await expect(page.getByTestId("mic-status")).toHaveAttribute("data-status", "listening");
+    const opening = () => page.evaluate(() => (window as unknown as { __chalkEditor: { getCurrentPageShapes(): { type: string; props: Record<string, unknown> }[] } }).__chalkEditor
+      .getCurrentPageShapes().filter((s) => s.type === "chalk-opening").map((s) => String(s.props.text)));
+    await say(page, "Slide decks are dead, so we built Chalkify.");
+    await expect.poll(opening).toEqual(["slide decks"]);
+    await expect(page.locator('[data-shape-type="chalk-opening"] path[stroke="#6B6C75"]').first()).toBeAttached(); // grey
+    await expect.poll(opening, { timeout: 6000 }).toEqual(["Chalkify"]);
+    await expect(page.locator(".chalk-mf")).toHaveCount(10); // 2 scratch frames + 8 morph frames
+    await expect(page.locator(".chalk-mend")).toHaveCSS("opacity", "1", { timeout: 3000 }); // and the name stays
+    await expect(page.locator('.chalk-mend path[stroke="#3B3FD8"]').first()).toBeAttached();
+    expect(await aiShapes(page)).toEqual(["chalk-opening"]); // the model's heading and picture were dropped
+    await expect(page.getByTestId("activity")).toContainText("Drew Chalkify");
+    // A reload shows the name as it rests, without playing the morph again.
+    await page.reload();
+    await page.waitForFunction(() => !!(window as unknown as { __chalkEditor?: unknown }).__chalkEditor);
+    await expect.poll(opening).toEqual(["Chalkify"]);
+    await expect(page.locator('[data-shape-type="chalk-opening"] path').first()).toBeAttached();
+    await expect(page.locator(".chalk-mf")).toHaveCount(0);
+    // Reduced motion: no frames, the next step fades in.
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.getByTestId("mic-toggle").click();
+    await expect(page.getByTestId("mic-status")).toHaveAttribute("data-status", "listening");
+    await say(page, "Say it. See it.");
+    await expect.poll(opening).toEqual(["Say it. See it."]);
+    await expect(page.locator(".chalk-mf").first()).toHaveCSS("display", "none");
+    await expect(page.locator(".chalk-mend")).toHaveCSS("opacity", "1", { timeout: 1000 });
+  });
+
   test("?clean hides tldraw's menus and toolbars for recording; the mic pill and activity line stay", async ({ page }) => {
     await fakeDeepgram(page);
     await mockRoutes(page, []);

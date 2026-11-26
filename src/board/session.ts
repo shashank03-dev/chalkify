@@ -2,6 +2,8 @@
 // the next call, so every utterance is decided exactly once. The AI answers with a Plan (tool calls, plan.ts);
 // the session carries it out step by step, keeps one undo step per plan, and reports what it did.
 import type { Tone } from "@/library/design";
+import { lookOf as openingLook, OPENING, openingSteps, STAGES as STAGES_ORDER, stageOf, type OpeningCues, type OpeningLook, type OpeningStage } from "@/demo/opening";
+import { MOTION } from "@/canvas/animation/motion";
 import { INTERIM_SAFE, matchCommand, type FastCommand } from "./commands";
 import { isDestructive, type DiagramEdge, type DiagramNode, type Motion, type Plan, type PlanTarget, type Relation } from "./plan";
 import type { BoardItem, DecideContext, DecideResult, Item, Target } from "./types";
@@ -78,6 +80,8 @@ export interface BoardPort {
   change(t: Target, c: PortChange): boolean;
   /** Motion that matches the meaning (point = the red ring). */
   animate(t: Target, motion: Motion): boolean;
+  /** A demo's opening step: drawn the first time, then the opening on the board morphs into each next step. Its id. */
+  open(look: OpeningLook): string | null;
   /** Background motion in a demo (no camera move, none under reduced motion): a packet on the arrows, or a part named. */
   ambient(t: Target, kind: "packet" | "mention", color?: string): boolean;
   /** Frames these drawings together with the camera (one move for everything a plan drew). */
@@ -151,7 +155,7 @@ const norm = normText;
 const saidIn = (text: string, name: string) => !!norm(name) && ` ${norm(text)} `.includes(` ${norm(name)} `);
 
 /** What a demo's background motion needs from its pack: each part's names, and the brand colour. */
-export interface DemoLook { names: { label: string; aliases: string[] }[]; brand?: string }
+export interface DemoLook { names: { label: string; aliases: string[] }[]; brand?: string; opening?: OpeningCues }
 
 /** One undoable step: drawings it added, drawings it took away, and drawings as they were before it changed them. */
 interface Step {
@@ -191,6 +195,10 @@ export class BoardSession {
   /** The pack's part names (label and aliases) and brand colour, for the background motion. */
   private demo: DemoLook = { names: [] };
   private lastPacket = -Infinity;
+  /** The opening reached "Up next": it never starts again this session (erasing the board doesn't restart it). */
+  private openingDone = false;
+  /** Opening steps waiting their turn (a line that said several plays them one after another). */
+  private openingTimers: unknown[] = [];
   private lastActed = -Infinity;
   private mentioned = new Map<string, number>();
   /** The lesson topic last looked up, and its notes once they came back (sent with every later request). */
@@ -235,6 +243,7 @@ export class BoardSession {
       return;
     }
     this.alive(t);
+    this.opening(t);
     this.finals.push({ text: t, at: this.d.clock.now() });
     this.pending.push(t);
     this.clearTimer("flushTimer");
@@ -281,6 +290,9 @@ export class BoardSession {
   /** Z or "scratch that": take back the last step (drawings, removals, a cleared board or changes) that still applies. */
   undo(): boolean {
     this.lastWasCamera = false;
+    // Opening steps still waiting are part of what is being taken back.
+    for (const t of this.openingTimers) this.d.clock.clearTimeout(t);
+    this.openingTimers = [];
     while (this.history.length) {
       const step = this.history.pop()!;
       // Newest first, so each drawing ends as it was before the plan (not after its first change); erased ones
@@ -330,6 +342,8 @@ export class BoardSession {
   dispose() {
     this.clearTimer("flushTimer");
     this.clearTimer("retryTimer");
+    for (const t of this.openingTimers) this.d.clock.clearTimeout(t);
+    this.openingTimers = [];
     this.listeners.clear();
   }
 
@@ -423,6 +437,11 @@ export class BoardSession {
    * may be gone); a failed step never stops the others. One undo step for the whole plan. True if anything ran.
    */
   private execute(plan: Plan, said: string): boolean {
+    // The board draws the opening itself: the model's own copy of its words (a heading, a picture titled with the
+    // tagline) is dropped, so the opening is never drawn twice. Only words and pictures: a diagram is content even
+    // when its title is the topic's (seen live: the "How it listens" system diagram).
+    const echo = this.openingEcho();
+    if (echo) plan = { ...plan, steps: plan.steps.filter((s) => s.do !== "draw" || (s.item.kind !== "note" && s.item.kind !== "doodle") || !echo(itemTitle(s.item))) };
     if (!plan.steps.length) return false;
     if (plan.sure < SESSION.minSure) {
       this.report(said, [{ k: "unsure" }]);
@@ -548,6 +567,58 @@ export class BoardSession {
    * A topic heading was written: look the topic up in the background, so later drawings get its key things, icons
    * and links right. Not in a demo (its pack is the research), and once per topic; a new topic replaces the notes.
    */
+  /** The opening step on the board now (null: not started; "next" once it has finished, even if erased since). */
+  private openingAt(c: OpeningCues): OpeningStage | null {
+    const o = this.d.board.items().find((i) => i.kind === "opening");
+    if (o) return stageOf(c, o.title) ?? "next";
+    return this.openingDone ? "next" : null;
+  }
+
+  /**
+   * A demo's opening, played from the presenter's words (src/demo/opening.ts), no model call: the first step the line
+   * says now, each further one after the one before has drawn and been read (OPENING.holdMs).
+   */
+  private opening(said: string) {
+    const c = this.demo.opening;
+    if (!this.pack || !c) return;
+    const steps = openingSteps(c, this.openingAt(c), said);
+    steps.forEach((stage, i) => {
+      if (!i) return this.playOpening(c, stage, said);
+      const t = this.d.clock.setTimeout(() => {
+        this.openingTimers = this.openingTimers.filter((x) => x !== t);
+        // Still on the board, and still ahead of the step there? A later line may have moved it on meanwhile, and an
+        // opening erased since (by hand or by the AI) stays erased.
+        const at = this.openingAt(c);
+        if (at && STAGES_ORDER.indexOf(stage) > STAGES_ORDER.indexOf(at)) this.playOpening(c, stage, said);
+      }, i * (OPENING.holdMs + MOTION.maxRevealMs));
+      this.openingTimers.push(t);
+    });
+  }
+
+  /** One opening step on the board, undoable on its own (Z puts the step before back, or removes the first). */
+  private playOpening(c: OpeningCues, stage: OpeningStage, said: string) {
+    const board = this.d.board;
+    const look = openingLook(c, stage)!; // openingSteps only gives steps the pack has words for
+    const had = board.items().some((i) => i.kind === "opening");
+    const wide = had ? board.snapshot(board.items().map((b) => b.id)) : null;
+    const id = board.open(look);
+    if (!id) return;
+    const changed = wide && board.trim(wide);
+    this.history.push({ created: had ? [] : [id], removed: [], before: changed ? [changed] : [] });
+    this.lastActed = this.d.clock.now();
+    if (stage === "next") this.openingDone = true;
+    board.reveal([id]);
+    this.report(said, [{ k: "drew", what: look.text }]);
+  }
+
+  /** Whether a drawing's title is the opening's own words, once the opening is on the board; null when it isn't. */
+  private openingEcho(): ((title: string) => boolean) | null {
+    const c = this.demo.opening;
+    if (!c || !this.d.board.items().some((i) => i.kind === "opening")) return null;
+    const own = new Set([c.product, c.saidAs, c.problem, c.line, c.next?.title].filter((x): x is string => !!x).map(norm));
+    return (title) => own.has(norm(title)) || norm(title).startsWith("up next");
+  }
+
   /**
    * The board stays alive while a demo is presented (SESSION.packetMs): a packet runs the newest diagram on screen
    * and, for a final line (`said`), each part already drawn that it names (label or pack alias) rings and wiggles.

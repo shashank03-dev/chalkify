@@ -20,8 +20,16 @@ export interface Capture {
   stop(): void;
 }
 
+/**
+ * The mic with no browser processing. The board plays no sound, so echo cancellation has nothing to cancel, and on
+ * macOS turning it on starts the system's call voice processing, which changes the mic for every app (a screen
+ * recorder like Screen Studio heard the voice much quieter once listening started). Deepgram takes raw audio and the
+ * VAD adapts to the room by itself.
+ */
+export const MIC: MediaTrackConstraints = { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false };
+
 export async function startCapture(onFrame: (pcm: ArrayBuffer, isSpeech: boolean, raw: Float32Array) => void): Promise<Capture> {
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: false } });
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: MIC });
   let ctx: AudioContext | null = null;
   try {
     ctx = new AudioContext({ sampleRate: 16000 });

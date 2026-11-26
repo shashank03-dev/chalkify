@@ -55,4 +55,10 @@ describe("startCapture", () => {
     expect(track.stop).toHaveBeenCalledTimes(1);
     expect(ctx.close).toHaveBeenCalledTimes(1);
   });
+
+  it("opens the mic with no browser processing, so macOS call voice processing never starts (it lowered the mic for screen recorders)", async () => {
+    fakeAudio(null);
+    (await startCapture(() => undefined)).stop();
+    expect(navigator.mediaDevices.getUserMedia).toHaveBeenCalledWith({ audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+  });
 });

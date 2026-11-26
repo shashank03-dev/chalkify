@@ -31,7 +31,7 @@ export interface OpeningCues {
 
 /** Sizes and inks of the steps. The problem is in a quiet grey; everything after it is the brand. */
 export const OPENING = {
-  fontPx: { problem: 72, name: 112, line: 80, next: 64 } as Record<OpeningStage, number>,
+  fontPx: { problem: 72, name: 112, line: 80, next: 64, cta: 80, end: 112 } as Record<OpeningStage | ClosingStage, number>,
   problemInk: "#6B6C75",
   maxWidth: 1400,
   /** Frames of the scratch across the problem before it turns into the name. */
@@ -48,13 +48,13 @@ export const OPENING = {
 const words = (s: string) => normText(s).split(" ").filter(Boolean);
 const stem = (w: string) => (w.length > 3 && w.endsWith("s") ? w.slice(0, -1) : w);
 /** Every word of `phrase` is in `said` (plural or not): "slide deck" says "slide decks". */
-const saysAll = (said: string, phrase: string) => {
+export const saysAll = (said: string, phrase: string) => {
   const have = new Set(words(said).map(stem));
   const need = words(phrase).map(stem);
   return need.length > 0 && need.every((w) => have.has(w));
 };
 /** `phrase` said as whole words, in order. */
-const saysExactly = (said: string, phrase: string) => !!normText(phrase) && ` ${normText(said)} `.includes(` ${normText(phrase)} `);
+export const saysExactly = (said: string, phrase: string) => !!normText(phrase) && ` ${normText(said)} `.includes(` ${normText(phrase)} `);
 
 /** Which steps this line says, in order. */
 function said(c: OpeningCues, line: string): Set<OpeningStage> {
@@ -90,8 +90,11 @@ export function stageOf(c: OpeningCues, text: string): OpeningStage | null {
 
 const nextText = (title: string) => `Up next: ${title}`;
 
-/** What one step looks like. */
-export interface OpeningLook { stage: OpeningStage; text: string; fontPx: number; ink: string; underline: boolean; logo?: string }
+/** The closing's two steps (Bookend): the call to action, then the product name it turns back into. */
+export type ClosingStage = "cta" | "end";
+
+/** What one step looks like (of the opening, or of the closing, which reuses its look and morph). */
+export interface OpeningLook { stage: OpeningStage | ClosingStage; text: string; fontPx: number; ink: string; underline: boolean; logo?: string }
 
 /** The look of a step (null for a step this pack has no words for). */
 export function lookOf(c: OpeningCues, stage: OpeningStage): OpeningLook | null {
@@ -99,6 +102,15 @@ export function lookOf(c: OpeningCues, stage: OpeningStage): OpeningLook | null 
   if (!text) return null;
   const brand = stage !== "problem";
   return { stage, text, fontPx: OPENING.fontPx[stage], ink: brand ? c.brand : OPENING.problemInk, underline: brand, ...(stage === "name" && c.logo ? { logo: c.logo } : {}) };
+}
+
+/**
+ * The closing's look: the call to action in the brand, no underline yet; then the product name it morphs back into,
+ * with the underline and the logo, as the opening's name was (the bookend).
+ */
+export function closingLook(c: { product: string; brand: string; logo?: string; cta: string }, stage: ClosingStage): OpeningLook {
+  if (stage === "cta") return { stage, text: c.cta, fontPx: OPENING.fontPx.cta, ink: c.brand, underline: false };
+  return { stage, text: c.product, fontPx: OPENING.fontPx.end, ink: c.brand, underline: true, ...(c.logo ? { logo: c.logo } : {}) };
 }
 
 /** The strokes of a step (text, then the underline), its box, and where the logo goes. Deterministic. */
@@ -137,7 +149,7 @@ export const openingProps = (look: OpeningLook, seed: string, w: number, h: numb
 
 /** The step an opening shape shows, back from its stored props. */
 export function openingLookOf(p: { stage: string; text: string; fontPx: number; ink: string; underline: boolean; logo: string }): OpeningLook {
-  return { stage: p.stage as OpeningStage, text: p.text, fontPx: p.fontPx, ink: p.ink, underline: p.underline, ...(p.logo ? { logo: p.logo } : {}) };
+  return { stage: p.stage as OpeningLook["stage"], text: p.text, fontPx: p.fontPx, ink: p.ink, underline: p.underline, ...(p.logo ? { logo: p.logo } : {}) };
 }
 
 /** Class of a stop-motion frame, and of the finished step shown after the frames (see morphCss). */

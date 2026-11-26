@@ -16,6 +16,8 @@ import { sketchPath, toneHex, type Tone } from "@/library/design";
 import { renderDoodle } from "@/library/doodles";
 import { renderShape, type ShapeKind } from "@/library/shapes";
 import { openingLookOf, openingProps, openingSvg, type OpeningLook } from "@/demo/opening";
+import { teamSvg, type TeamDrawing } from "@/demo/team";
+import { recapPicPart, recapSvg } from "@/demo/closing";
 import { edgePart, layoutFreeform } from "@/library/miss";
 import { registry } from "@/library/registry";
 import { CAMERA, easeInOutCubic, type CameraFollow } from "./camera";
@@ -52,7 +54,8 @@ interface Built {
 /** Stored in meta.source. */
 export type Source =
   | { kind: "diagram"; title: string; nodes: DiagramNode[]; edges: DiagramEdge[]; color?: Tone }
-  | { kind: "shape"; shape: ShapeKind; label?: string };
+  | { kind: "shape"; shape: ShapeKind; label?: string }
+  | { kind: "team"; team: TeamDrawing };
 
 export const HIGHLIGHT = { ms: 6000, padPx: 18, color: "#E5484D", stroke: 5 } as const;
 /** Background motion in a demo: how long a mention ring stays (short: it only says "this one"). */
@@ -133,6 +136,15 @@ export function buildShape(item: Item, seed: string): Built | null {
       const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${d.w}" height="${d.h}" viewBox="0 0 ${d.w} ${d.h}" aria-label="${item.title.replace(/[<>&"]/g, "")}">${boilMarkup(v.map((x) => x!.svg))}</svg>`;
       return { type: SHAPE_TYPES.freeform, props: { svg, w: d.w, h: d.h, ai: true }, w: d.w, h: d.h, parts: d.parts.map(({ id, label, bbox }) => ({ id, label, bbox })) };
     }
+    case "team": {
+      const t = teamSvg(item.team, seed);
+      return { type: SHAPE_TYPES.freeform, props: { svg: t.svg, w: t.w, h: t.h, ai: true }, w: t.w, h: t.h, parts: t.parts, source: { kind: "team", team: item.team } };
+    }
+    case "recap": {
+      const r = recapSvg(item.titles, []);
+      return { type: SHAPE_TYPES.freeform, props: { svg: r.svg, w: r.w, h: r.h, ai: true }, w: r.w, h: r.h, parts: r.parts };
+    }
+    case "closing":
     case "opening": {
       const o = openingSvg(item.look, seed);
       return { type: SHAPE_TYPES.opening, props: openingProps(item.look, seed, o.w, o.h), w: o.w, h: o.h };
@@ -588,18 +600,55 @@ export class TldrawBoardPort implements BoardPort {
    * opening on the board into it in place: the morph from the step before plays once (meta.morph), and anything the
    * new words now crowd is pushed aside.
    */
-  open(look: OpeningLook): string | null {
-    const shape = this.aiShapes().find((s) => s.type === SHAPE_TYPES.opening);
-    if (!shape) return this.create({ kind: "opening", look });
+  open(look: OpeningLook, at?: PortPlacement): string | null {
+    // The closing's lockup is its own drawing, with the same look and morph as the opening.
+    const kind = look.stage === "cta" || look.stage === "end" ? "closing" : "opening";
+    const shape = this.aiShapes().find((s) => s.type === SHAPE_TYPES.opening && s.meta.ai_kind === kind);
+    if (!shape) return this.create({ kind, look }, at);
     const p = shape.props as unknown as ReturnType<typeof openingProps>;
     const seed = p.seed; // the board gave it one when it drew the first step
     const o = openingSvg(look, seed);
     const before = this.groupRect(shape.id);
-    const meta = { ...shape.meta, title: look.text, ai_key: itemKey({ kind: "opening", look }), base_w: o.w, base_h: o.h, morph: { from: openingLookOf(p), at: this.now() } };
+    const meta = { ...shape.meta, title: look.text, ai_key: itemKey({ kind, look }), base_w: o.w, base_h: o.h, morph: { from: openingLookOf(p), at: this.now() } };
     this.editor.updateShape({ id: shape.id, type: shape.type, props: openingProps(look, seed, o.w, o.h), meta } as unknown as TLShapePartial);
     this.makeRoom(shape.id, before);
     this.rewire();
     return shape.id;
+  }
+
+  /**
+   * A demo's team. The first teammate draws the team like any drawing; each one named after joins it in place, and
+   * only the new member draws in (meta.grow); anything the bigger team now covers is pushed aside.
+   */
+  team(t: TeamDrawing): string | null {
+    const shape = this.aiShapes().find((s) => (s.meta.source as Source | undefined)?.kind === "team");
+    if (!shape) return this.create({ kind: "team", team: t });
+    const had = ((shape.meta.source as Extract<Source, { kind: "team" }>).team.members).length;
+    const b = buildShape({ kind: "team", team: t }, shape.id)!; // seeded by its id, as when it was first drawn
+    const before = this.groupRect(shape.id);
+    const fresh = b.parts!.slice(had).map((p) => p.id);
+    const meta = { ...shape.meta, ai_key: itemKey({ kind: "team", team: t }), base_w: b.w, base_h: b.h, parts: b.parts, source: b.source, grow: { at: this.now(), parts: fresh } };
+    this.editor.updateShape({ id: shape.id, type: shape.type, props: b.props, meta } as unknown as TLShapePartial);
+    this.makeRoom(shape.id, before);
+    this.rewire();
+    return shape.id;
+  }
+
+  /**
+   * A demo's recap row: one small picture of each drawing, captioned. The captions draw on at once; each picture
+   * fades in once the board has exported that drawing (an SVG of how it looks now). Its id.
+   */
+  recap(picks: { id: string; title: string }[]): string {
+    const titles = picks.map((p) => p.title);
+    const id = this.create({ kind: "recap", titles })!; // a recap always builds
+    void Promise.all(picks.map((p) => this.editor.getSvgString([p.id as TLShapeId], { background: false, padding: 12 }).catch(() => undefined))).then((pics) => {
+      const shape = this.editor.getShape(id as TLShapeId);
+      if (!shape) return; // taken back meanwhile
+      const r = recapSvg(titles, pics.map((x) => x ?? null));
+      const grow = pics.flatMap((x, i) => (x ? [recapPicPart(i)] : []));
+      this.editor.updateShape({ id: shape.id, type: shape.type, props: { svg: r.svg }, meta: { ...shape.meta, grow: { at: this.now(), parts: grow } } } as unknown as TLShapePartial);
+    });
+    return id;
   }
 
   /** New words for a whole drawing: a note's text, a shape's label, a diagram's name. */
@@ -739,11 +788,16 @@ export class TldrawBoardPort implements BoardPort {
   }
 
   /** One camera move that frames all of them, so a formula drawn with a diagram is not left off screen. */
-  reveal(ids: string[]) {
+  reveal(ids: string[], force = false) {
     const rects = ids.map((id) => this.editor.getShape(id as TLShapeId)).filter((s): s is TLShape => !!s).map((s) => this.rect(s)).filter((r): r is Rect => r !== null);
     if (rects.length === 0) return;
     const x = Math.min(...rects.map((r) => r.x)), y = Math.min(...rects.map((r) => r.y));
-    this.focus({ x, y, w: Math.max(...rects.map((r) => r.x + r.w)) - x, h: Math.max(...rects.map((r) => r.y + r.h)) - y });
+    const at = { x, y, w: Math.max(...rects.map((r) => r.x + r.w)) - x, h: Math.max(...rects.map((r) => r.y + r.h)) - y };
+    // Forced: even right after a camera move (the closing frames itself after "show everything").
+    if (force) {
+      this.remember();
+      this.follow?.show(at);
+    } else this.focus(at);
   }
 
   private take(shapes: TLShape[]): Snapshot | null {

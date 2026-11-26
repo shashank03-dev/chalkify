@@ -775,6 +775,57 @@ test.describe("with a working mic", () => {
     await expect(page.locator(".chalk-mend")).toHaveCSS("opacity", "1", { timeout: 1000 });
   });
 
+  test("the team intro: each teammate named joins the team, only they draw in; a photo is clipped to the circle; the model's name note is dropped", async ({ page }) => {
+    await fakeDeepgram(page);
+    await page.route("**/api/demo/pack**", async (r) => {
+      const body = await (await r.fetch()).json();
+      body.team = { product: "Chalkify", brand: "#3B3FD8", members: [{ name: "Asha Rao", role: "engineer", photo: "/stickers/apple.svg" }, { name: "Ben Ito", role: "design" }] };
+      await r.fulfill({ json: body });
+    });
+    await mockRoutes(page, [plan(0.95, draw({ kind: "note", style: "text", text: "Asha Rao" })), plan(0)]);
+    await page.goto("/?pack=chalkify");
+    await page.waitForFunction(() => !!(window as unknown as { __chalkEditor?: unknown }).__chalkEditor);
+    await expect(page.getByTestId("mic-status")).toHaveText("Demo: Chalkify");
+    await page.getByTestId("mic-toggle").click();
+    await expect(page.getByTestId("mic-status")).toHaveAttribute("data-status", "listening");
+    await say(page, "I built this with Asha.");
+    await expect.poll(() => aiShapes(page)).toEqual(["chalk-freeform"]);
+    const team = page.locator('[data-shape-type="chalk-freeform"]').first();
+    await expect(team.locator('[data-part="member:0"]').first()).toBeAttached();
+    await expect(team.locator('image[href="/stickers/apple.svg"][clip-path]').first()).toBeAttached();
+    await expect(page.getByTestId("activity")).toContainText("Drew Asha Rao");
+    await page.waitForTimeout(1600); // the model's note "Asha Rao" came back meanwhile, and was dropped
+    expect(await aiShapes(page)).toEqual(["chalk-freeform"]);
+    await say(page, "And Ben Ito does design.");
+    await expect(team.locator('[data-part="member:1"]').first()).toBeAttached();
+    await expect(team.locator('[data-part="member:1"] [data-label="B"]').first()).toBeAttached(); // no photo: the initial
+    expect(await aiShapes(page)).toEqual(["chalk-freeform"]); // one team drawing, grown
+  });
+
+  test("the closing: everything shows, the recap pictures what was drawn, then the call to action turns back into the name", async ({ page }) => {
+    await fakeDeepgram(page);
+    const system = { kind: "diagram", title: "How it listens", nodes: [{ id: "browser", label: "Browser", icon: "browser" }, { id: "deepgram", label: "Deepgram", icon: "mic" }], edges: [{ from: "browser", to: "deepgram", label: "audio" }] };
+    await mockRoutes(page, [plan(0.95, draw(system)), plan(0.95, draw({ kind: "note", style: "heading", text: "Try Chalkify today" }))]);
+    await page.goto("/?pack=chalkify");
+    await page.waitForFunction(() => !!(window as unknown as { __chalkEditor?: unknown }).__chalkEditor);
+    await expect(page.getByTestId("mic-status")).toHaveText("Demo: Chalkify");
+    await page.getByTestId("mic-toggle").click();
+    await expect(page.getByTestId("mic-status")).toHaveAttribute("data-status", "listening");
+    await say(page, "First, it listens: the browser streams audio to Deepgram.");
+    await expect.poll(() => aiShapes(page)).toEqual(["chalk-freeform"]);
+    await say(page, "So, try Chalkify today.");
+    const closing = () => page.evaluate(() => (window as unknown as { __chalkEditor: { getCurrentPageShapes(): { type: string; meta: Record<string, unknown>; props: Record<string, unknown> }[] } }).__chalkEditor
+      .getCurrentPageShapes().filter((s) => s.meta.ai_kind === "recap" || s.meta.ai_kind === "closing").map((s) => `${String(s.meta.ai_kind)}:${String(s.meta.title)}`));
+    await expect.poll(closing, { timeout: 4000 }).toEqual(["recap:Recap", "closing:Try Chalkify today"]);
+    const recap = page.locator('[data-part="recap:0"]').first();
+    await expect(recap.locator('[data-label="How it listens"]')).toBeAttached(); // the topic it pictures
+    await expect(page.locator('[data-part="recap:0:pic"] image').first()).toBeAttached({ timeout: 4000 }); // the exported drawing
+    await expect.poll(closing, { timeout: 5000 }).toEqual(["recap:Recap", "closing:Chalkify"]);
+    await expect(page.locator(".chalk-mf")).toHaveCount(8); // the bookend morph
+    await expect(page.locator(".chalk-mend")).toHaveCSS("opacity", "1", { timeout: 3000 });
+    expect((await aiShapes(page)).filter((t) => t === "chalk-hand")).toEqual([]); // the model's copy of the call to action was dropped
+  });
+
   test("?clean hides tldraw's menus and toolbars for recording; the mic pill and activity line stay", async ({ page }) => {
     await fakeDeepgram(page);
     await mockRoutes(page, []);

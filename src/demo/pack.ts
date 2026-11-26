@@ -8,6 +8,8 @@ import { ICON_IDS } from "@/library/icons";
 import type { DiagramEdge, DiagramNode, Plan, Step } from "@/board/plan";
 import { normText, type BoardItem } from "@/board/types";
 import type { OpeningCues } from "./opening";
+import type { ClosingCues } from "./closing";
+import { safePhoto, type TeamCues } from "./team";
 
 export const PACK_LIMITS = { glossary: 60, team: 12, groups: 5, parts: 24, links: 40, flows: 12, topics: 30, facts: 80, inventory: 60, labelWords: 3, labelChars: 24, headingWords: 5, cues: 8 } as const;
 
@@ -120,9 +122,14 @@ export function checkPack(raw: unknown): PackCheck {
     if (item.status === "exists" && !has) problems.push(`inventory: "${item.picture}" is marked exists but is not a doodle or icon`);
     if (item.status === "needed" && has) problems.push(`inventory: "${item.picture}" is marked needed but already exists`);
   }
-  // The opening writes these big on the board (demo-visuals text budget).
   const over = (s: string, max: number) => s.trim().split(/\s+/).length > max;
+  for (const m of p.team ?? []) {
+    if (m.role && over(m.role, PACK_LIMITS.labelWords)) problems.push(`team.${m.name}: role "${m.role}" is over the text budget (${PACK_LIMITS.labelWords} words)`);
+    if (m.photo && !safePhoto(m.photo)) problems.push(`team.${m.name}: photo "${m.photo}" must be a web address (https://...) or a path on the site (/team/asha.jpg)`);
+  }
+  // The opening writes these big on the board (demo-visuals text budget).
   if (p.talk.problem && over(p.talk.problem, PACK_LIMITS.labelWords)) problems.push(`talk.problem: "${p.talk.problem}" is over the text budget (${PACK_LIMITS.labelWords} words)`);
+  if (p.talk.cta && over(p.talk.cta, PACK_LIMITS.headingWords)) problems.push(`talk.cta: "${p.talk.cta}" is over the text budget (${PACK_LIMITS.headingWords} words)`);
   if (p.talk.opening && over(p.talk.opening, PACK_LIMITS.headingWords)) problems.push(`talk.opening: "${p.talk.opening}" is over the text budget (${PACK_LIMITS.headingWords} words)`);
   const pal = p.product.palette;
   for (const [name, c] of [["brand", pal.brand], ["accent", pal.accent], ["ring", pal.ring]] as const) {
@@ -148,7 +155,9 @@ export function briefOf(p: DemoPack): string {
     "- Only parts they have named. Never add a part, link or step from this brief before they say it.",
     "- A FLOW described (its cues, or the path in their words): animate flow on the system diagram, after add_to of any part of its path not on BOARD yet that they named.",
     "- Words that sound like a GLOSSARY term or alias mean that term: write the term.",
-    "- Numbers, customers and claims: only what FRESH says or FACTS lists. A teammate introduced: write their name as a note, with their role.",
+    "- Numbers, customers and claims: only what FRESH says or FACTS lists.",
+    "- TEAM: the board draws each teammate itself as they are named (name, portrait, role). Never write or draw a teammate's name or role.",
+    ...(p.talk.cta ? [`- CLOSING: the board draws the closing itself (a recap, the call to action "${p.talk.cta}", the name). Never write or draw them.`] : []),
     `- OPENING: the board writes the opening itself (${[p.talk.problem && `the problem "${p.talk.problem}"`, `the name "${p.product.name}"`, p.talk.opening && `the tagline "${p.talk.opening}"`, `"Up next: <first topic>"`].filter(Boolean).join(", ")}). Never write, draw or picture any of them; for a line that only says them, call nothing. The BOARD lists it as kind opening.`,
     `PRODUCT: ${p.product.name}${p.product.saidAs ? ` (said "${p.product.saidAs}")` : ""}: ${p.product.oneLiner} Audience: ${p.talk.audience}.`,
   ];
@@ -296,5 +305,22 @@ export function openingCuesOf(p: DemoPack): OpeningCues {
     lineCues: p.topics.filter(opens).flatMap((t) => t.cues).filter((q) => !` ${normText(q)} `.includes(name)),
     ...(first ? { next: { title: first.title, cues: first.cues } } : {}),
     brand: p.product.palette.brand, ...(p.product.logoSvg ? { logo: p.product.logoSvg } : {}),
+  };
+}
+
+/** What the page needs for the team intro (src/demo/team.ts); null when the pack has no team. */
+export function teamCuesOf(p: DemoPack): TeamCues | null {
+  if (!p.team?.length) return null;
+  return { product: p.product.name, brand: p.product.palette.brand, ...(p.product.logoSvg ? { logo: p.product.logoSvg } : {}), members: p.team };
+}
+
+/** What the page needs for the closing (src/demo/closing.ts); null when the pack has no call to action. */
+export function closingCuesOf(p: DemoPack): ClosingCues | null {
+  if (!p.talk.cta) return null;
+  const part = (t: DemoPack["topics"][number]) => (t.expect.includes("closing") ? "closing" : t.expect.includes("opening") ? "opening" : "talk");
+  return {
+    product: p.product.name, brand: p.product.palette.brand, ...(p.product.logoSvg ? { logo: p.product.logoSvg } : {}), cta: p.talk.cta,
+    cues: p.topics.filter((t) => part(t) === "closing").flatMap((t) => t.cues),
+    topics: p.topics.map((t) => ({ title: t.title, cues: t.cues, part: part(t) })),
   };
 }

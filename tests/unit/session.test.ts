@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { NOTHING, type Plan, type Step } from "@/board/plan";
-import { BoardSession, SESSION, type BoardPort, type Clock, type PortChange, type PortPlacement, type Removed, type SessionState } from "@/board/session";
+import { BoardSession, SESSION, type BoardPort, type Clock, type DemoLook, type PortChange, type PortPlacement, type Removed, type SessionState } from "@/board/session";
 import type { OpeningCues, OpeningLook } from "@/demo/opening";
+import type { TeamCues, TeamDrawing } from "@/demo/team";
+import { CLOSING, type ClosingCues } from "@/demo/closing";
 import { OPENING } from "@/demo/opening";
 import { MOTION } from "@/canvas/animation/motion";
 import { itemKey, itemTitle, type BoardItem, type DecideContext, type DecideResult, type Item, type Target } from "@/board/types";
@@ -45,11 +47,14 @@ class FakeBoard implements BoardPort {
   throwOn: string | null = null;
   private n = 0;
   focus(at: unknown) { this.focused.push(at); }
-  reveal(ids: string[]) { this.revealed.push(ids); }
+  reveal(ids: string[], force?: boolean) { this.revealed.push(force ? [...ids, "forced"] : ids); }
   items() { return this.list.map(({ id, kind, title, item, parts, inView }) => ({ id, kind, title, key: itemKey(item), ...(parts ? { parts } : {}), ...(inView !== undefined ? { inView } : {}) })); }
   slotFor() { return { x: 0, y: this.list.length * 100, w: 300, h: 80 }; }
+  /** Kinds this board can't draw (a create of one fails). */
+  failKinds = new Set<string>();
   create(item: Item, at?: PortPlacement) {
     if (this.failNext) { this.failNext = false; return null; }
+    if (this.failKinds.has(item.kind)) return null;
     if (at && !this.found(at.of)) return null;
     if (this.throwOn && item.kind === "note" && item.text === this.throwOn) throw new Error("tldraw validation");
     const id = `s${++this.n}`;
@@ -122,11 +127,29 @@ class FakeBoard implements BoardPort {
   private found(t: Target) { return this.list.some((x) => x.id === t.id) && !this.missing.has(t.id); }
   zoomTo(t: Target) { this.ops.push(`zoom_to ${t.id}${t.part ? "." + t.part : ""}`); return this.found(t); }
   /** The opening: drawn the first time, then the same row takes each next step (the real board morphs it). */
-  open(look: OpeningLook) {
-    const row = this.list.find((x) => x.kind === "opening");
-    this.ops.push(`open ${look.stage}`);
-    if (!row) return this.create({ kind: "opening", look });
-    Object.assign(row, { title: look.text, item: { kind: "opening", look } });
+  open(look: OpeningLook, at?: PortPlacement) {
+    const kind = look.stage === "cta" || look.stage === "end" ? "closing" : "opening";
+    const row = this.list.find((x) => x.kind === kind);
+    this.ops.push(`open ${look.stage}${at ? ` ${at.relation} ${at.of.id}` : ""}`);
+    if (!row) return this.create({ kind, look }, at);
+    Object.assign(row, { title: look.text, item: { kind, look } });
+    return row.id;
+  }
+  /** The recap row: logged with the drawings it pictures. */
+  recap(picks: { id: string; title: string }[]) {
+    this.ops.push(`recap ${picks.map((p) => `${p.id}:${p.title}`).join(", ")}`);
+    return this.create({ kind: "recap", titles: picks.map((p) => p.title) });
+  }
+  /** The team: drawn the first time, then the same row is the whole team named so far. */
+  team(t: TeamDrawing) {
+    const row = this.list.find((x) => x.kind === "team");
+    this.ops.push(`team ${t.members.map((m) => m.name).join(", ")}`);
+    if (!row) {
+      const id = this.create({ kind: "team", team: t });
+      if (id) this.list.find((x) => x.id === id)!.parts = t.members.map((m, i) => ({ id: `member:${i}`, label: m.name }));
+      return id;
+    }
+    Object.assign(row, { item: { kind: "team", team: t }, parts: t.members.map((m, i) => ({ id: `member:${i}`, label: m.name })) });
     return row.id;
   }
   /** Background motion: logged with its colour; `still` plays the board under reduced motion (nothing moves). */
@@ -1296,6 +1319,29 @@ describe("BoardSession: the demo opening plays from the presenter's words", () =
     });
   });
 
+  it("it only opens the talk: never once a topic, a drawing of the talk or the closing has begun (seen live at the very end)", async () => {
+    const CL: ClosingCues = { product: "Chalkify", brand: "#3B3FD8", cta: "Try Chalkify today", cues: [], topics: [{ title: "How it listens", cues: ["it listens"], part: "talk" }] };
+    const closingLine = demo();
+    closingLine.s.setPack("chalkify", { names: [], opening: CUES, closing: CL });
+    closingLine.s.onFinal("So, try Chalkify today.", true);
+    expect(opening(closingLine)).toEqual([]);
+    const topic = demo();
+    topic.s.setPack("chalkify", { names: [], opening: CUES, closing: CL });
+    topic.s.onFinal("It listens.", true);
+    topic.s.onFinal("Chalkify.", true);
+    expect(opening(topic)).toEqual([]);
+    const drawn = demo([ok(draw(0.9, { kind: "diagram", title: "D", nodes: [{ id: "a", label: "A" }], edges: [] }))]);
+    drawn.s.onFinal("Here is how it works.", true);
+    await settle();
+    drawn.s.onFinal("Chalkify.", true);
+    expect(opening(drawn)).toEqual([]);
+    const words = demo([ok(draw(0.9, note("Hello", "heading")))]); // a heading the model wrote first doesn't count
+    words.s.onFinal("Hello everyone.", true);
+    await settle();
+    words.s.onFinal("This is Chalkify.", true);
+    expect(opening(words)).toEqual(["Chalkify"]);
+  });
+
   it("after a reload it carries on from the step on the board; a step the board can't draw is not counted", () => {
     const r = demo();
     r.board.create({ kind: "opening", look: { stage: "name", text: "Chalkify", fontPx: 112, ink: "#3B3FD8", underline: true } });
@@ -1310,5 +1356,191 @@ describe("BoardSession: the demo opening plays from the presenter's words", () =
     failing.s.onFinal("Slide decks.", true);
     expect(opening(failing)).toEqual([]);
     expect(failing.s.undo()).toBe(false);
+  });
+});
+
+describe("BoardSession: the team intro draws each teammate as they are named", () => {
+  const TEAMC: TeamCues = { product: "Chalkify", brand: "#3B3FD8", members: [
+    { name: "Asha Rao", role: "engineer", photo: "/team/asha.jpg" }, { name: "Ben Ito", saidAs: "benny", role: "design" }, { name: "Chen Wei" },
+  ] };
+  const demo = (answers: Parameters<typeof rig>[0] = [], look: Partial<DemoLook> = {}) => {
+    const r = rig(answers);
+    r.s.setPack("chalkify", { names: [], team: TEAMC, ...look });
+    return r;
+  };
+  const team = (r: ReturnType<typeof rig>) => r.board.list.filter((x) => x.kind === "team").flatMap((x) => (x.item as { team: TeamDrawing }).team.members.map((m) => m.name));
+
+  it("each name joins the team, in the order said; how it's said and a first name count; the activity line names them", () => {
+    const r = demo();
+    r.s.onFinal("I'm here with benny and Asha.", true);
+    expect(team(r)).toEqual(["Ben Ito", "Asha Rao"]);
+    expect(r.s.state.activity?.did).toEqual([{ k: "drew", what: "Ben Ito" }, { k: "drew", what: "Asha Rao" }]);
+    const t = r.board.list.find((x) => x.kind === "team")!.item as { team: TeamDrawing };
+    expect(t.team).toEqual({ product: "Chalkify", brand: "#3B3FD8", members: [{ name: "Ben Ito", role: "design" }, { name: "Asha Rao", role: "engineer", photo: "/team/asha.jpg" }] }); // "how it's said" is not drawn
+    r.s.onFinal("And Chen Wei runs research. Asha again.", true);
+    expect(team(r)).toEqual(["Ben Ito", "Asha Rao", "Chen Wei"]); // each once
+    expect(r.board.ops.filter((o) => o.startsWith("team"))).toEqual(["team Ben Ito, Asha Rao", "team Ben Ito, Asha Rao, Chen Wei"]);
+    expect(r.board.revealed.at(-1)).toEqual([r.board.list[0]!.id]);
+  });
+
+  it("Z takes back the last line's teammates, then the team; the logo goes with the team", () => {
+    const r = demo([], {});
+    r.s.setPack("chalkify", { names: [], team: { ...TEAMC, logo: "<svg/>" } });
+    r.s.onFinal("Meet Asha.", true);
+    r.s.onFinal("And Ben Ito.", true);
+    expect((r.board.list[0]!.item as { team: TeamDrawing }).team.logo).toBe("<svg/>");
+    r.s.undo();
+    expect(team(r)).toEqual(["Asha Rao"]);
+    r.s.undo();
+    expect(team(r)).toEqual([]);
+  });
+
+  it("the model's own notes of names and roles are dropped once the team is drawn; its other drawings stay", async () => {
+    const r = demo([ok(plan(0.9, { do: "draw", item: note("Asha Rao") }, { do: "draw", item: note("engineer") }, { do: "draw", item: note("Asha Rao engineer") }, { do: "draw", item: note("Launch plan", "heading") }))]);
+    r.s.onFinal("Asha Rao is our engineer.", true);
+    await settle();
+    expect(r.board.titles()).toEqual(["Team", "Launch plan"]);
+  });
+
+  it("nothing in a lesson, without a team in the pack, for a name not on the team, or when the board can't draw it", () => {
+    const lesson = rig();
+    lesson.s.onFinal("Meet Asha Rao.", true);
+    expect(team(lesson)).toEqual([]);
+    const none = rig();
+    none.s.setPack("chalkify", { names: [] });
+    none.s.onFinal("Meet Asha Rao.", true);
+    expect(team(none)).toEqual([]);
+    const r = demo();
+    r.s.onFinal("Meet Dana.", true);
+    expect(team(r)).toEqual([]);
+    r.board.failNext = true;
+    r.s.onFinal("Meet Asha.", true);
+    expect(team(r)).toEqual([]);
+    expect(r.s.undo()).toBe(false);
+  });
+});
+
+describe("BoardSession: the closing (Bookend) recaps the talk, then the call to action turns back into the name", () => {
+  const CL: ClosingCues = { product: "Chalkify", brand: "#3B3FD8", logo: "<svg/>", cta: "Try Chalkify today", cues: ["thank you"], topics: [
+    { title: "What it is", cues: ["this is chalkify"], part: "opening" },
+    { title: "How it listens", cues: ["it listens"], part: "talk" },
+    { title: "How it decides", cues: ["it decides"], part: "talk" },
+    { title: "Wrap up", cues: ["thank you"], part: "closing" },
+  ] };
+  const diagram = (title: string): Item => ({ kind: "diagram", title, nodes: [{ id: "a", label: title }], edges: [] });
+  const demo = (answers: Parameters<typeof rig>[0] = [], look: Partial<DemoLook> = {}) => {
+    const r = rig(answers);
+    r.s.setPack("chalkify", { names: [], closing: CL, ...look });
+    return r;
+  };
+  const after = MOTION.maxRevealMs + CLOSING.holdMs;
+
+  it("shows everything, then one picture per topic and the call to action under it; once read, it turns into the name", async () => {
+    const r = demo([ok(draw(0.9, diagram("Mic flow"), note("A note"))), ok(draw(0.9, diagram("Model call"))), ok(plan(0.9, { do: "draw", item: note("Try Chalkify today", "heading") }))]);
+    r.s.onFinal("First, it listens.", true);
+    await settle();
+    r.s.onFinal("Then it decides.", true);
+    await settle();
+    r.s.onFinal("Thank you, and try Chalkify today.", true);
+    expect(r.board.ops.at(-1)).toBe("zoom_fit"); // the whole board first
+    await settle();
+    expect(r.board.titles()).toEqual(["Mic flow", "A note", "Model call"]); // the model's copy of the call to action is dropped
+    await r.advance(CLOSING.showMs);
+    const [mic, , model] = r.board.list;
+    const recap = r.board.list.find((x) => x.kind === "recap")!;
+    expect(r.board.ops).toContain(`recap ${mic!.id}:How it listens, ${model!.id}:How it decides`); // the diagram over the note
+    expect(r.board.ops).toContain(`open cta below ${recap.id}`);
+    expect(r.board.list.find((x) => x.kind === "closing")!.title).toBe("Try Chalkify today");
+    expect(r.board.revealed.at(-1)).toEqual([recap.id, r.board.list.find((x) => x.kind === "closing")!.id, "forced"]);
+    await r.advance(after);
+    expect(r.board.list.find((x) => x.kind === "closing")!.title).toBe("Chalkify");
+    expect((r.board.list.find((x) => x.kind === "closing")!.item as { look: OpeningLook }).look).toMatchObject({ stage: "end", underline: true, logo: "<svg/>" });
+    expect(r.s.state.activity?.did).toEqual([{ k: "drew", what: "Chalkify" }]);
+    r.s.onFinal("Thank you again.", true); // once a session
+    expect(r.board.ops.filter((o) => o === "zoom_fit")).toHaveLength(1);
+  });
+
+  it("Z takes back the name (the call to action comes back), then the recap and call to action", async () => {
+    const r = demo([ok(draw(0.9, diagram("Mic flow")))]);
+    r.s.onFinal("It listens.", true);
+    await settle();
+    r.s.onFinal("Try Chalkify today!", true);
+    await r.advance(CLOSING.showMs + after);
+    r.s.undo();
+    expect(r.board.list.find((x) => x.kind === "closing")!.title).toBe("Try Chalkify today");
+    r.s.undo();
+    expect(r.board.list.map((x) => x.kind)).toEqual(["diagram"]);
+  });
+
+  it("Z while it waits cancels it, and it can start again; a step whose drawing is gone does nothing", async () => {
+    const r = demo();
+    r.s.onFinal("Thank you.", true);
+    r.s.undo();
+    await r.advance(CLOSING.showMs + after);
+    expect(r.board.list).toEqual([]);
+    r.s.onFinal("Thank you.", true);
+    await r.advance(CLOSING.showMs);
+    expect(r.board.list.map((x) => x.kind)).toEqual(["closing"]); // nothing to recap: just the call to action
+    r.board.list = [];
+    await r.advance(after);
+    expect(r.board.list).toEqual([]);
+    // Z while the call to action is read: it goes, and saying it again plays the closing again.
+    const held = demo([ok(draw(0.9, diagram("Mic flow")))]);
+    held.s.onFinal("It listens.", true);
+    await settle();
+    held.s.onFinal("Thank you.", true);
+    await held.advance(CLOSING.showMs);
+    held.s.undo();
+    await held.advance(after);
+    expect(held.board.list.map((x) => x.kind)).toEqual(["diagram"]);
+    held.s.onFinal("Thank you.", true);
+    await held.advance(CLOSING.showMs + after);
+    expect(held.board.list.find((x) => x.kind === "closing")!.title).toBe("Chalkify");
+    // The lockup can't be drawn: the recap still is, and nothing waits to morph.
+    const half = demo([ok(draw(0.9, diagram("Mic flow")))]);
+    half.s.onFinal("It listens.", true);
+    await settle();
+    half.board.failKinds.add("closing");
+    half.s.onFinal("Thank you.", true);
+    await half.advance(CLOSING.showMs);
+    expect(half.board.list.map((x) => x.kind)).toEqual(["diagram", "recap"]);
+    expect(half.pending()).toBe(0);
+    const closed = demo();
+    closed.s.onFinal("Thank you.", true);
+    closed.s.dispose();
+    expect(closed.pending()).toBe(0);
+  });
+
+  it("drawings made before any topic, the opening's 'Up next' topic, and a board that can't draw", async () => {
+    const r = demo([ok(draw(0.9, diagram("Early")))], { opening: { product: "Chalkify", lineCues: [], next: { title: "How it decides", cues: ["it decides"] }, brand: "#3B3FD8" } });
+    r.s.onFinal("Chalkify.", true);
+    r.s.onFinal("It decides.", true); // "Up next: How it decides", and that topic
+    await settle();
+    r.s.onFinal("Thank you.", true);
+    await r.advance(CLOSING.showMs);
+    expect(r.board.ops.find((o) => o.startsWith("recap"))).toBe(`recap ${r.board.list.find((x) => x.title === "Early")!.id}:How it decides`);
+    const none = demo([ok(draw(0.9, diagram("Untopical")))]);
+    none.s.onFinal("Hello.", true);
+    await settle();
+    none.s.onFinal("Thank you.", true);
+    await none.advance(CLOSING.showMs);
+    expect(none.board.ops.find((o) => o.startsWith("recap"))).toBe(`recap ${none.board.list[0]!.id}:`); // no topics known: the drawings themselves
+    const failing = demo();
+    failing.s.onFinal("Thank you.", true);
+    failing.board.failNext = true;
+    await failing.advance(CLOSING.showMs);
+    expect(failing.board.list).toEqual([]);
+    expect(failing.s.undo()).toBe(false);
+  });
+
+  it("nothing in a lesson, without a call to action, or for a line that doesn't close", () => {
+    const lesson = rig();
+    lesson.s.onFinal("Thank you, try Chalkify today.", true);
+    const bare = rig();
+    bare.s.setPack("chalkify", { names: [] });
+    bare.s.onFinal("Thank you, try Chalkify today.", true);
+    const r = demo();
+    r.s.onFinal("Thanks for coming.", true);
+    for (const x of [lesson, bare, r]) expect(x.board.ops).not.toContain("zoom_fit");
   });
 });

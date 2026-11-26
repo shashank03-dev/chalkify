@@ -8,6 +8,7 @@ import type { FreeformDiagram } from "@contracts/types";
 import { BOIL } from "@/canvas/animation/motion";
 import { ICONS, iconSvg } from "@/library/icons";
 import { layoutFreeform, renderFreeformSvg } from "@/library/miss";
+import { teamSvg } from "@/demo/team";
 
 const OUT = resolve(process.env.DIAGRAM_SHEET_DIR ?? "test-results/diagrams");
 
@@ -61,6 +62,9 @@ it("writes the diagram and icon contact sheets", async () => {
     await tab.screenshot({ path: join(OUT, `${name}.png`), fullPage: true });
   };
   for (const [name, fd] of Object.entries(DEMO)) await shoot(`<figure>${renderFreeformSvg(layoutFreeform(fd))}<figcaption>${name}</figcaption></figure>`, name);
+  const team = (n: number, photo?: string) => teamSvg({ product: "Chalkify", brand: "#3B3FD8", members: Array.from({ length: n }, (_, i) => ({ name: ["Shashank", "Asha Rao", "Ben Ito", "Chen Wei", "Dana Cruz", "Eli Park", "Fatima Noor"][i % 7]!, role: ["builder", "engineer", "design", "research", "growth", "infra", "sales"][i % 7]!, ...(photo && i === 1 ? { photo } : {}) })) }, `team${n}`).svg;
+  await shoot(`<figure>${team(3)}<figcaption>team of 3</figcaption></figure>`, "team-3");
+  await shoot(`<figure>${team(8)}<figcaption>team of 8</figcaption></figure><figure>${team(12)}<figcaption>team of 12 (the most a pack has)</figcaption></figure>`, "team-many");
   await shoot(ICONS.map((i) => `<figure><svg viewBox="0 0 100 100" width="130" height="130" style="color:#1C1D22">${iconSvg(i.id)}</svg><figcaption>${i.id}</figcaption></figure>`).join(""), "icons");
   await browser.close();
 });

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { KEYTERMS } from "@/board/asr";
-import { briefOf, checkPack, contrast, fitPlan, heardWith, KEYTERM_BUDGET, keytermsOf, keytermTokens, openingCuesOf, PAPER, pictureExists, type DemoPack } from "@/demo/pack";
+import { briefOf, checkPack, contrast, fitPlan, heardWith, KEYTERM_BUDGET, keytermsOf, keytermTokens, openingCuesOf, PAPER, teamCuesOf, closingCuesOf, pictureExists, type DemoPack } from "@/demo/pack";
 import type { Plan } from "@/board/plan";
 import { packFile, PackStore } from "@/server/packs";
 
@@ -118,6 +118,52 @@ describe("the opening's words", () => {
   });
 });
 
+describe("the team", () => {
+  it("roles keep to the label budget and photos are web addresses or site paths", () => {
+    const p = sample();
+    p.team = [{ name: "Asha", role: "principal staff software engineer", photo: "javascript:alert(1)" }, { name: "Ben", role: "design", photo: "/team/ben.jpg" }];
+    expect(problems(p)).toEqual([
+      'team.Asha: role "principal staff software engineer" is over the text budget (3 words)',
+      'team.Asha: photo "javascript:alert(1)" must be a web address (https://...) or a path on the site (/team/asha.jpg)',
+    ]);
+  });
+  it("what the page needs: the product, brand, logo and the team; none without a team", () => {
+    const p = sample();
+    expect(teamCuesOf(p)).toBeNull();
+    p.team = [{ name: "Asha Rao", role: "engineer" }];
+    p.product.logoSvg = "<svg/>";
+    expect(teamCuesOf(p)).toEqual({ product: "Chalkify", brand: "#3B3FD8", logo: "<svg/>", members: [{ name: "Asha Rao", role: "engineer" }] });
+    delete p.product.logoSvg;
+    expect(teamCuesOf(p)).not.toHaveProperty("logo");
+    p.team = [];
+    expect(teamCuesOf(p)).toBeNull();
+  });
+});
+
+describe("the closing", () => {
+  it("the call to action keeps to the heading budget", () => {
+    const p = sample();
+    p.talk.cta = "Go and try Chalkify for free today";
+    expect(problems(p)).toEqual(['talk.cta: "Go and try Chalkify for free today" is over the text budget (5 words)']);
+  });
+  it("what the page needs: the call to action, the closing cues and every topic with its part of the talk; none without a call to action", () => {
+    expect(closingCuesOf(sample())).toEqual({
+      product: "Chalkify", brand: "#3B3FD8", cta: "Try Chalkify today", cues: ["scratch that", "try it"],
+      topics: [
+        { title: "What Chalkify is", cues: ["this is chalkify", "say it see it"], part: "opening" },
+        { title: "How it listens", cues: ["it listens", "speech to text"], part: "talk" },
+        { title: "How it decides", cues: ["the model decides", "what to draw"], part: "talk" },
+        { title: "Undo and try it", cues: ["scratch that", "try it"], part: "closing" },
+      ],
+    });
+    const p = sample();
+    p.product.logoSvg = "<svg/>";
+    expect(closingCuesOf(p)!.logo).toBe("<svg/>");
+    delete p.talk.cta;
+    expect(closingCuesOf(p)).toBeNull();
+  });
+});
+
 describe("the DEMO BRIEF", () => {
   it("carries the demo's rules, product, parts with pictures, links, flows, topics, team, glossary and usable facts", () => {
     const p = sample();
@@ -129,11 +175,13 @@ describe("the DEMO BRIEF", () => {
       'PRODUCT: Chalkify (said "chalk if eye"): A whiteboard that listens', "Audience: developers (sample pack).",
       "- deepgram: Deepgram [mic] Cloud services: turns speech into text | speech to text, deep gram",
       "LINKS: presenter -> browser (speaks); browser -> deepgram (audio)", "- From voice to drawing: presenter -> browser -> server -> gemini | cues: what happens when I speak",
-      "TOPICS (talk order): What Chalkify is; How it listens; How it decides; Undo and try it", "TEAM: Asha Rao (engineer); Ben",
+      "TOPICS (talk order): What Chalkify is; How it listens; How it decides; Undo and try it", "TEAM: Asha Rao (engineer); Ben", "- TEAM: the board draws each teammate itself as they are named",
       "GLOSSARY: Chalkify (chalk if eye, chalkified, chalk a fly): this product", "Runs in any modern browser."]) expect(b).toContain(s);
+    expect(b).toContain('- CLOSING: the board draws the closing itself (a recap, the call to action "Try Chalkify today", the name).');
     expect(b).toContain('- OPENING: the board writes the opening itself (the problem "slide decks", the name "Chalkify", the tagline "Say it. See it.", "Up next: <first topic>"). Never write, draw or picture any of them');
     const plain = sample();
-    delete plain.talk.problem; delete plain.talk.opening;
+    delete plain.talk.problem; delete plain.talk.opening; delete plain.talk.cta;
+    expect(briefOf(plain)).not.toContain("CLOSING");
     expect(briefOf(plain)).toContain('- OPENING: the board writes the opening itself (the name "Chalkify", "Up next: <first topic>").');
     expect(b).not.toContain("10,000"); // an inferred fact nobody approved never reaches the model
   });

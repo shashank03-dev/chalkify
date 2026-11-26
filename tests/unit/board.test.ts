@@ -8,6 +8,7 @@ import { nextSlot, PLACE } from "@/board/place";
 import { AMBIENT, buildShape, domShapeElement, HIGHLIGHT, NOTE, ringShape, SCALE_BY, TldrawBoardPort } from "@/board/tldrawPort";
 import { WIGGLE } from "@/canvas/animation/meaning";
 import type { OpeningLook } from "@/demo/opening";
+import type { TeamDrawing } from "@/demo/team";
 import type { BrowserAsr } from "@/board/asr";
 import type { Plan } from "@/board/plan";
 import { BoardSession } from "@/board/session";
@@ -216,6 +217,16 @@ describe("client", () => {
     expect(await look({ opening: { product: "Chalkify", brand: "#3B3FD8", problem: " ", next: { cues: ["x"] } } })).toEqual({ names: [], opening: { product: "Chalkify", brand: "#3B3FD8", lineCues: [] } });
     expect(await look({ opening: { product: "Chalkify", brand: "#3B3FD8" } })).toEqual({ names: [], opening: { product: "Chalkify", brand: "#3B3FD8", lineCues: [] } });
     for (const bad of [null, "x", { product: "C" }, { brand: "#3B3FD8" }, { product: "C", brand: "blue" }, { product: 3, brand: "#3B3FD8" }]) expect(await look({ opening: bad })).toEqual({ names: [] });
+    // The team: kept with a name, a #RRGGBB brand and at least one named member; an unsafe photo is left out.
+    const team = { product: "Chalkify", brand: "#3B3FD8", logo: "<svg/>", members: [{ name: "Asha Rao", saidAs: "asha", role: "engineer", photo: "/team/asha.jpg" }, { name: "Ben", photo: "javascript:x" }, { role: "nameless" }, null] };
+    expect(await look({ team })).toEqual({ names: [], team: { product: "Chalkify", brand: "#3B3FD8", logo: "<svg/>", members: [{ name: "Asha Rao", saidAs: "asha", role: "engineer", photo: "/team/asha.jpg" }, { name: "Ben" }] } });
+    expect(await look({ team: { product: "C", brand: "#3B3FD8", members: [{ name: "A" }] } })).toEqual({ names: [], team: { product: "C", brand: "#3B3FD8", members: [{ name: "A" }] } }); // no logo
+    // The closing: kept with a name, a #RRGGBB brand and a call to action; topics only with a title and a known part.
+    const closing = { product: "C", brand: "#3B3FD8", cta: "Try C", logo: "<svg/>", cues: ["thank you", 1], topics: [{ title: "T", cues: ["t"], part: "talk" }, { title: "X", part: "other" }, { part: "talk" }, null] };
+    expect(await look({ closing })).toEqual({ names: [], closing: { product: "C", brand: "#3B3FD8", cta: "Try C", logo: "<svg/>", cues: ["thank you"], topics: [{ title: "T", cues: ["t"], part: "talk" }] } });
+    expect(await look({ closing: { product: "C", brand: "#3B3FD8", cta: "Try C" } })).toEqual({ names: [], closing: { product: "C", brand: "#3B3FD8", cta: "Try C", cues: [], topics: [] } });
+    for (const bad of [null, { product: "C", brand: "#3B3FD8" }, { product: "C", brand: "x", cta: "Try" }, { brand: "#3B3FD8", cta: "Try" }]) expect(await look({ closing: bad })).toEqual({ names: [] });
+    for (const bad of [null, { product: "C", brand: "#3B3FD8", members: [] }, { product: "C", brand: "blue", members: [{ name: "A" }] }, { brand: "#3B3FD8", members: [{ name: "A" }] }, { product: "C", brand: "#3B3FD8", members: "A" }]) expect(await look({ team: bad })).toEqual({ names: [] });
     expect(ok).toHaveBeenCalledWith("/api/demo/pack?name=chalkify");
     expect(await fetchPack("x", (async () => Response.json({ error: "bad_pack", problems: ["a", "b"] }, { status: 422 })) as never)).toEqual({ ok: false, problems: ["a", "b"] });
     expect(await fetchPack("x", (async () => new Response("oops", { status: 500 })) as never)).toEqual({ ok: false, problems: ["the server answered 500"] });
@@ -692,6 +703,70 @@ describe("TldrawBoardPort", () => {
   });
 
   const pipeline: Item = { kind: "diagram", title: "Pipeline", nodes: [{ id: "a", label: "App" }, { id: "b", label: "API" }], edges: [{ from: "a", to: "b" }] };
+
+  it("reveal frames drawings by following the camera, or, forced, at once even right after a camera move", () => {
+    const ed = fakeEditor();
+    const follow = vi.fn(), show = vi.fn();
+    const port = new TldrawBoardPort(ed as never, { follow, show } as never, {});
+    const a = port.create(heading)!;
+    port.reveal([a]);
+    expect(follow).toHaveBeenCalledTimes(1);
+    expect(show).not.toHaveBeenCalled();
+    port.reveal([a], true);
+    expect(show).toHaveBeenCalledWith(expect.objectContaining({ w: expect.any(Number) }));
+    expect(port.camera("back")).toBe(true); // a forced move can be gone back from
+    port.reveal(["shape:gone"], true);
+    expect(show).toHaveBeenCalledTimes(1);
+  });
+
+  it("recap: captions at once, each picture once the board exported it; a closing lockup is its own drawing, under the recap", async () => {
+    const ed = fakeEditor() as ReturnType<typeof fakeEditor> & { getSvgString: unknown };
+    let t = 1;
+    ed.getSvgString = vi.fn(async ([id]: string[]) => { if (id === "shape:broken") throw new Error("no"); return { svg: `<svg data-of="${id}"/>`, width: 10, height: 10 }; });
+    const port = new TldrawBoardPort(ed as never, null, { now: () => t++ });
+    const d = port.create(pipeline)!;
+    const opening = port.open({ stage: "name", text: "Chalkify", fontPx: 112, ink: "#3B3FD8", underline: true })!;
+    const id = port.recap([{ id: d, title: "How it works" }, { id: "shape:broken", title: "Gone" }])!;
+    const s = () => ed.shapes.find((x) => x.id === id)!;
+    expect(s().meta).toMatchObject({ ai_kind: "recap", title: "Recap", parts: [{ id: "recap:0", label: "How it works" }, { id: "recap:1", label: "Gone" }] });
+    expect(String(s().props.svg)).not.toContain("<image");
+    await vi.waitFor(() => expect(String(s().props.svg)).toContain(encodeURIComponent(`<svg data-of="${d}"/>`)));
+    expect(s().meta.grow).toEqual({ at: expect.any(Number), parts: ["recap:0:pic"] }); // the one that could not be exported keeps its caption only
+    expect(ed.getSvgString).toHaveBeenCalledWith([d], { background: false, padding: 12 });
+    // Taken back before the pictures came: nothing comes back.
+    const gone = port.recap([{ id: d, title: "Again" }])!;
+    port.remove([gone]);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(ed.shapes.find((x) => x.id === gone)).toBeUndefined();
+    const lockup = port.open({ stage: "cta", text: "Try it", fontPx: 80, ink: "#3B3FD8", underline: false }, { relation: "below", of: { id } })!;
+    expect(lockup).not.toBe(opening);
+    expect(box(ed, lockup).y).toBeGreaterThanOrEqual(box(ed, id).y + box(ed, id).h);
+    expect(ed.shapes.find((x) => x.id === lockup)!.meta.ai_kind).toBe("closing");
+    expect(port.open({ stage: "end", text: "Chalkify", fontPx: 112, ink: "#3B3FD8", underline: true })).toBe(lockup); // morphs the lockup, not the opening
+    expect(ed.shapes.find((x) => x.id === opening)!.props.text).toBe("Chalkify");
+    expect(ed.shapes.find((x) => x.id === lockup)!.meta).toMatchObject({ ai_key: "closing:end", morph: { from: { stage: "cta", text: "Try it" } } });
+    expect(buildShape({ kind: "recap", titles: [] }, "x")!.w).toBe(32);
+  });
+
+  it("team: the first teammate draws the team; each next one joins in place, only the new member draws in, and neighbours move aside", () => {
+    const ed = fakeEditor();
+    let t = 1;
+    const port = new TldrawBoardPort(ed as never, null, { now: () => t++ });
+    const one: TeamDrawing = { product: "Chalkify", brand: "#3B3FD8", members: [{ name: "Asha Rao", role: "engineer" }] };
+    const id = port.team(one)!;
+    const s = () => ed.shapes.find((x) => x.id === id)!;
+    expect(s()).toMatchObject({ type: "chalk-freeform", meta: { ai_kind: "team", title: "Team", appear_at: 1, source: { kind: "team", team: one } } });
+    expect(port.items()).toEqual([expect.objectContaining({ id, kind: "team", parts: [{ id: "member:0", label: "Asha Rao" }] })]);
+    const right = port.create({ kind: "note", style: "text", text: "beside" }, { relation: "right_of", of: { id } })!;
+    const at = [s().x, s().y];
+    const two: TeamDrawing = { ...one, members: [...one.members, { name: "Ben Ito" }] };
+    expect(port.team(two)).toBe(id);
+    expect([s().x, s().y]).toEqual(at);
+    expect(s().meta).toMatchObject({ ai_key: "team:asha rao|ben ito", grow: { at: expect.any(Number), parts: ["member:1"] }, source: { kind: "team", team: two } });
+    expect(String(s().props.svg)).toContain('data-label="Ben Ito"');
+    expect(overlaps(box(ed, id), box(ed, right))).toBe(false); // the wider team pushed the note aside
+    expect(buildShape({ kind: "team", team: two }, "x")!.parts!.map((p) => p.label)).toEqual(["Asha Rao", "Ben Ito"]);
+  });
 
   it("open: the first opening step is drawn like any drawing; the next morphs it in place and pushes what it now covers", () => {
     const ed = fakeEditor();

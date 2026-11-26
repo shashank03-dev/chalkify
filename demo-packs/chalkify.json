@@ -7,7 +7,7 @@
     "oneLiner": "A whiteboard that listens to a teacher or presenter and draws what they explain, in stop motion.",
     "palette": { "brand": "#3B3FD8", "accent": "#2A2DA8", "fill": "#EBEAF4" }
   },
-  "talk": { "minutes": 5, "explainShare": 0.8, "audience": "developers (sample pack)", "opening": "Say it. See it.", "problem": "slide decks" },
+  "talk": { "minutes": 5, "explainShare": 0.8, "audience": "developers (sample pack)", "opening": "Say it. See it.", "problem": "slide decks", "cta": "Try Chalkify today" },
   "glossary": [
     { "term": "Chalkify", "aliases": ["chalk if eye", "chalkified", "chalk a fly"], "meaning": "this product" },
     { "term": "Deepgram", "aliases": ["deep gram", "deep graham"], "meaning": "the speech-to-text service" },

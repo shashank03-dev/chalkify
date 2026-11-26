@@ -2,8 +2,10 @@
 // the next call, so every utterance is decided exactly once. The AI answers with a Plan (tool calls, plan.ts);
 // the session carries it out step by step, keeps one undo step per plan, and reports what it did.
 import type { Tone } from "@/library/design";
-import { lookOf as openingLook, OPENING, openingSteps, STAGES as STAGES_ORDER, stageOf, type OpeningCues, type OpeningLook, type OpeningStage } from "@/demo/opening";
+import { closingLook, lookOf as openingLook, OPENING, openingSteps, STAGES as STAGES_ORDER, stageOf, type OpeningCues, type OpeningLook, type OpeningStage } from "@/demo/opening";
 import { MOTION } from "@/canvas/animation/motion";
+import { namedIn, type TeamCues, type TeamDrawing } from "@/demo/team";
+import { CLOSING, closingSaid, pickRecap, topicSaid, type ClosingCues } from "@/demo/closing";
 import { INTERIM_SAFE, matchCommand, type FastCommand } from "./commands";
 import { isDestructive, type DiagramEdge, type DiagramNode, type Motion, type Plan, type PlanTarget, type Relation } from "./plan";
 import type { BoardItem, DecideContext, DecideResult, Item, Target } from "./types";
@@ -80,12 +82,19 @@ export interface BoardPort {
   change(t: Target, c: PortChange): boolean;
   /** Motion that matches the meaning (point = the red ring). */
   animate(t: Target, motion: Motion): boolean;
-  /** A demo's opening step: drawn the first time, then the opening on the board morphs into each next step. Its id. */
-  open(look: OpeningLook): string | null;
+  /**
+   * A demo's opening (or closing) step: drawn the first time (at `at`, else in reading order), then that drawing
+   * morphs into each next step. Its id.
+   */
+  open(look: OpeningLook, at?: PortPlacement): string | null;
+  /** A demo's recap row: a small picture of each of these drawings, captioned. Its id. */
+  recap(picks: { id: string; title: string }[]): string | null;
+  /** A demo's team, all members named so far: drawn the first time, then only the new members draw in. Its id. */
+  team(t: TeamDrawing): string | null;
   /** Background motion in a demo (no camera move, none under reduced motion): a packet on the arrows, or a part named. */
   ambient(t: Target, kind: "packet" | "mention", color?: string): boolean;
-  /** Frames these drawings together with the camera (one move for everything a plan drew). */
-  reveal(ids: string[]): void;
+  /** Frames these drawings together with the camera (one move for everything a plan drew); `force`: even right after a camera move. */
+  reveal(ids: string[], force?: boolean): void;
   /** Removes drawings (and what was placed inside or around them); null when none of them exist any more. */
   remove(ids: string[]): Removed | null;
   /** Removes everything on the board (hand drawings too); null when it was already empty. */
@@ -155,7 +164,7 @@ const norm = normText;
 const saidIn = (text: string, name: string) => !!norm(name) && ` ${norm(text)} `.includes(` ${norm(name)} `);
 
 /** What a demo's background motion needs from its pack: each part's names, and the brand colour. */
-export interface DemoLook { names: { label: string; aliases: string[] }[]; brand?: string; opening?: OpeningCues }
+export interface DemoLook { names: { label: string; aliases: string[] }[]; brand?: string; opening?: OpeningCues; team?: TeamCues; closing?: ClosingCues }
 
 /** One undoable step: drawings it added, drawings it took away, and drawings as they were before it changed them. */
 interface Step {
@@ -199,6 +208,12 @@ export class BoardSession {
   private openingDone = false;
   /** Opening steps waiting their turn (a line that said several plays them one after another). */
   private openingTimers: unknown[] = [];
+  /** The talk topic being presented (its index in the pack's topics), and the topic each drawing was made in. */
+  private topicNow: number | null = null;
+  private topicOf = new Map<string, number | null>();
+  /** The closing started (once a session), and its steps still waiting. */
+  private closingStarted = false;
+  private closingTimers: unknown[] = [];
   private lastActed = -Infinity;
   private mentioned = new Map<string, number>();
   /** The lesson topic last looked up, and its notes once they came back (sent with every later request). */
@@ -244,6 +259,10 @@ export class BoardSession {
     }
     this.alive(t);
     this.opening(t);
+    this.teamIntro(t);
+    const k = this.demo.closing ? topicSaid(this.demo.closing, t) : null;
+    if (k !== null) this.topicNow = k;
+    this.closing(t);
     this.finals.push({ text: t, at: this.d.clock.now() });
     this.pending.push(t);
     this.clearTimer("flushTimer");
@@ -290,9 +309,18 @@ export class BoardSession {
   /** Z or "scratch that": take back the last step (drawings, removals, a cleared board or changes) that still applies. */
   undo(): boolean {
     this.lastWasCamera = false;
-    // Opening steps still waiting are part of what is being taken back.
+    // Opening and closing steps still waiting are part of what is being taken back; a closing no longer on the board
+    // can start again.
     for (const t of this.openingTimers) this.d.clock.clearTimeout(t);
     this.openingTimers = [];
+    for (const t of this.closingTimers) this.d.clock.clearTimeout(t);
+    this.closingTimers = [];
+    const done = this.undoStep();
+    this.closingStarted = this.d.board.items().some((i) => i.kind === "closing");
+    return done;
+  }
+
+  private undoStep(): boolean {
     while (this.history.length) {
       const step = this.history.pop()!;
       // Newest first, so each drawing ends as it was before the plan (not after its first change); erased ones
@@ -342,8 +370,8 @@ export class BoardSession {
   dispose() {
     this.clearTimer("flushTimer");
     this.clearTimer("retryTimer");
-    for (const t of this.openingTimers) this.d.clock.clearTimeout(t);
-    this.openingTimers = [];
+    for (const t of [...this.openingTimers, ...this.closingTimers]) this.d.clock.clearTimeout(t);
+    this.openingTimers = this.closingTimers = [];
     this.listeners.clear();
   }
 
@@ -437,9 +465,9 @@ export class BoardSession {
    * may be gone); a failed step never stops the others. One undo step for the whole plan. True if anything ran.
    */
   private execute(plan: Plan, said: string): boolean {
-    // The board draws the opening itself: the model's own copy of its words (a heading, a picture titled with the
-    // tagline) is dropped, so the opening is never drawn twice. Only words and pictures: a diagram is content even
-    // when its title is the topic's (seen live: the "How it listens" system diagram).
+    // The board draws the opening and the team itself: the model's own copy of their words (a heading, a name note,
+    // a picture titled with the tagline) is dropped, so they are never drawn twice. Only words and pictures: a diagram
+    // is content even when its title is the topic's (seen live: the "How it listens" system diagram).
     const echo = this.openingEcho();
     if (echo) plan = { ...plan, steps: plan.steps.filter((s) => s.do !== "draw" || (s.item.kind !== "note" && s.item.kind !== "doodle") || !echo(itemTitle(s.item))) };
     if (!plan.steps.length) return false;
@@ -556,6 +584,7 @@ export class BoardSession {
       this.lastWasCamera = moved;
       this.history.push(step);
     }
+    for (const id of step.created) this.topicOf.set(id, this.topicNow); // for the closing's recap
     if (step.created.length && !moved) board.reveal(step.created);
     if (guessed) did.push({ k: "unsure" });
     if (did.length) this.report(said, did);
@@ -581,7 +610,14 @@ export class BoardSession {
   private opening(said: string) {
     const c = this.demo.opening;
     if (!this.pack || !c) return;
-    const steps = openingSteps(c, this.openingAt(c), said);
+    const at = this.openingAt(c);
+    // It only ever opens the talk: never once a topic, a drawing of the talk or the closing has begun (seen in a
+    // run: "So, try Chalkify today" named the product and started an opening at the very end).
+    const cl = this.demo.closing;
+    const underway = this.topicNow !== null || this.closingStarted || (!!cl && closingSaid(cl, said)) ||
+      this.d.board.items().some((i) => ["diagram", "doodle", "component", "formula"].includes(i.kind));
+    if (!at && underway) return;
+    const steps = openingSteps(c, at, said);
     steps.forEach((stage, i) => {
       if (!i) return this.playOpening(c, stage, said);
       const t = this.d.clock.setTimeout(() => {
@@ -606,17 +642,92 @@ export class BoardSession {
     const changed = wide && board.trim(wide);
     this.history.push({ created: had ? [] : [id], removed: [], before: changed ? [changed] : [] });
     this.lastActed = this.d.clock.now();
-    if (stage === "next") this.openingDone = true;
+    if (stage === "next") {
+      this.openingDone = true;
+      // "Up next: <topic>" starts that topic.
+      const k = this.demo.closing?.topics.findIndex((t) => t.title === c.next!.title) ?? -1;
+      if (k >= 0) this.topicNow = k;
+    }
     board.reveal([id]);
     this.report(said, [{ k: "drew", what: look.text }]);
   }
 
-  /** Whether a drawing's title is the opening's own words, once the opening is on the board; null when it isn't. */
+  /**
+   * Whether a drawing's title is words the board draws itself: the opening's (once it is on the board) and the team's
+   * names and roles (once the team is). Null when neither is on the board.
+   */
   private openingEcho(): ((title: string) => boolean) | null {
-    const c = this.demo.opening;
-    if (!c || !this.d.board.items().some((i) => i.kind === "opening")) return null;
-    const own = new Set([c.product, c.saidAs, c.problem, c.line, c.next?.title].filter((x): x is string => !!x).map(norm));
-    return (title) => own.has(norm(title)) || norm(title).startsWith("up next");
+    const items = this.d.board.items(), o = this.demo.opening, t = this.demo.team, cl = this.demo.closing;
+    const opening = !!o && items.some((i) => i.kind === "opening"), team = !!t && items.some((i) => i.kind === "team");
+    const closing = !!cl && this.closingStarted;
+    if (!opening && !team && !closing) return null;
+    const own = new Set([
+      ...(opening ? [o!.product, o!.saidAs, o!.problem, o!.line, o!.next?.title] : []),
+      ...(closing ? [cl!.cta, cl!.product] : []),
+      ...(team ? t!.members.flatMap((m) => [m.name, m.saidAs, m.role, m.role && `${m.name} ${m.role}`]) : []),
+    ].filter((x): x is string => !!x).map(norm));
+    return (title) => own.has(norm(title)) || (opening && norm(title).startsWith("up next"));
+  }
+
+  /**
+   * A demo's team intro (src/demo/team.ts), from the presenter's words, no model call: each teammate the line names
+   * joins the team drawing, in the order said. One undo step for the line.
+   */
+  private teamIntro(said: string) {
+    const c = this.demo.team;
+    if (!this.pack || !c) return;
+    const board = this.d.board;
+    const on = board.items().find((i) => i.kind === "team");
+    const drawn = (on?.parts ?? []).map((p) => p.label);
+    const fresh = namedIn(c, drawn, said);
+    if (!fresh.length) return;
+    const members = [...drawn.flatMap((n) => c.members.filter((m) => m.name === n)), ...fresh].map(({ saidAs: _said, ...m }) => m);
+    const wide = on ? board.snapshot(board.items().map((b) => b.id)) : null;
+    const id = board.team({ product: c.product, brand: c.brand, ...(c.logo ? { logo: c.logo } : {}), members });
+    if (!id) return;
+    const changed = wide && board.trim(wide);
+    this.history.push({ created: on ? [] : [id], removed: [], before: changed ? [changed] : [] });
+    this.lastActed = this.d.clock.now();
+    board.reveal([id]);
+    this.report(said, fresh.map((m) => ({ k: "drew", what: m.name })));
+  }
+
+  /**
+   * A demo's closing, "Bookend" (src/demo/closing.ts), once, when the line says the call to action or a closing cue:
+   * the whole board shows; then the recap row (one picture per topic) and the call to action draw under everything;
+   * once it has been read, it turns back into the product name with the underline and logo.
+   */
+  private closing(said: string) {
+    const c = this.demo.closing;
+    if (!this.pack || !c || this.closingStarted || !closingSaid(c, said)) return;
+    this.closingStarted = true;
+    const board = this.d.board, clock = this.d.clock;
+    board.camera("zoom_fit");
+    this.report(said, [{ k: "camera" }]);
+    const later = (ms: number, fn: () => void) => {
+      const t = clock.setTimeout(() => { this.closingTimers = this.closingTimers.filter((x) => x !== t); fn(); }, ms);
+      this.closingTimers.push(t);
+    };
+    later(CLOSING.showMs, () => {
+      const items = board.items();
+      const picks = pickRecap(c, items.map((i) => ({ id: i.id, kind: i.kind, topic: this.topicOf.get(i.id) ?? null })));
+      const recap = picks.length ? board.recap(picks) : null;
+      const lockup = board.open(closingLook(c, "cta"), recap ? { relation: "below", of: { id: recap } } : undefined);
+      const created = [recap, lockup].filter((x): x is string => !!x);
+      if (!created.length) return;
+      this.history.push({ created, removed: [], before: [] });
+      this.lastActed = clock.now();
+      board.reveal(created, true); // right after "show everything": the camera would otherwise stay put
+      this.report(said, [{ k: "drew", what: c.cta }]);
+      if (lockup) later(MOTION.maxRevealMs + CLOSING.holdMs, () => {
+        const wide = board.snapshot([lockup]);
+        if (!wide) return; // taken off the board meanwhile
+        board.open(closingLook(c, "end"));
+        this.history.push({ created: [], removed: [], before: [board.trim(wide)!] }); // the lockup just changed
+        this.lastActed = clock.now();
+        this.report(said, [{ k: "drew", what: c.product }]);
+      });
+    });
   }
 
   /**

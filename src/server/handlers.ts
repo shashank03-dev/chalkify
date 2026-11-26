@@ -1,4 +1,4 @@
-import { openingCuesOf } from "@/demo/pack";
+import { closingCuesOf, openingCuesOf, teamCuesOf } from "@/demo/pack";
 // Logic behind /api/asr/token and /api/board/decide, with injectable deps so it is testable outside Next.
 import { z } from "zod";
 import { ITEM_KINDS, PARTS_MAX, SENT } from "@/board/types";
@@ -152,7 +152,7 @@ export async function packHandler(req: Request, d: Pick<Deps, "limiter" | "packs
   if (!r.ok) return json(r.status, { error: r.status === 404 ? "not_found" : r.status === 400 ? "bad_name" : "bad_pack", problems: r.problems });
   // The part names and brand colour drive the board's background motion (a part named again rings in the brand).
   const names = (r.pack.system?.parts ?? []).map((x) => ({ label: x.label, aliases: x.aliases ?? [] }));
-  return json(200, { name: r.name, product: r.pack.product.name, keyterms: r.keyterms, names, brand: r.pack.product.palette.brand, opening: openingCuesOf(r.pack) });
+  return json(200, { name: r.name, product: r.pack.product.name, keyterms: r.keyterms, names, brand: r.pack.product.palette.brand, opening: openingCuesOf(r.pack), team: teamCuesOf(r.pack), closing: closingCuesOf(r.pack) });
 }
 
 export { GUARD };

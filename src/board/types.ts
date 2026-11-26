@@ -2,6 +2,7 @@
 import type { Tone } from "@/library/design";
 import type { ShapeKind } from "@/library/shapes";
 import type { OpeningLook } from "@/demo/opening";
+import type { TeamDrawing } from "@/demo/team";
 import type { Plan } from "./plan";
 
 export type Item =
@@ -16,10 +17,15 @@ export type Item =
   /** A plain shape asked for by name ("draw a circle"), optionally labelled (src/library/shapes.ts). */
   | { kind: "shape"; shape: ShapeKind; title: string; label?: string; color?: Tone }
   /** A demo's opening (src/demo/opening.ts): drawn by the board from the presenter's words, never by the model. */
-  | { kind: "opening"; look: OpeningLook };
+  | { kind: "opening"; look: OpeningLook }
+  /** A demo's team (src/demo/team.ts): drawn by the board as teammates are named, never by the model. */
+  | { kind: "team"; team: TeamDrawing }
+  /** A demo's closing (src/demo/closing.ts): the call to action that turns back into the name, and the recap row. */
+  | { kind: "closing"; look: OpeningLook }
+  | { kind: "recap"; titles: string[] };
 
 /** Every drawing kind, for checks that must accept all of them (the decide route's board list). */
-export const ITEM_KINDS = ["component", "formula", "diagram", "note", "doodle", "shape", "opening"] as const satisfies readonly Item["kind"][];
+export const ITEM_KINDS = ["component", "formula", "diagram", "note", "doodle", "shape", "opening", "team", "closing", "recap"] as const satisfies readonly Item["kind"][];
 // Compile error here when a kind is added to Item but not to ITEM_KINDS.
 const _allKinds: Record<Item["kind"], true> = Object.fromEntries(ITEM_KINDS.map((k) => [k, true])) as Record<(typeof ITEM_KINDS)[number], true>;
 void _allKinds;
@@ -100,7 +106,7 @@ export type DecideResult = { ok: true; plan: Plan; ms: number } | { ok: false; e
 export const NONE: Decision = { action: "none", confidence: 0, items: [] };
 
 export function itemTitle(item: Item): string {
-  return item.kind === "note" ? item.text : item.kind === "opening" ? item.look.text : item.title;
+  return item.kind === "note" ? item.text : item.kind === "opening" || item.kind === "closing" ? item.look.text : item.kind === "team" ? "Team" : item.kind === "recap" ? "Recap" : item.title;
 }
 
 /** Loose text compare: case, punctuation and apostrophes ("Newton's" = "Newtons") do not matter. */
@@ -120,6 +126,9 @@ export function itemKey(item: Item): string {
     case "doodle": return `doodle:${item.doodle}`;
     case "shape": return `shape:${item.shape}:${normText(item.label ?? "")}`;
     case "opening": return `opening:${item.look.stage}`;
+    case "team": return `team:${item.team.members.map((m) => normText(m.name)).join("|")}`;
+    case "closing": return `closing:${item.look.stage}`;
+    case "recap": return `recap:${item.titles.map(normText).join("|")}`;
   }
 }
 

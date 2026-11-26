@@ -7,7 +7,7 @@ import "tldraw/tldraw.css";
 import { startCapture } from "@/ai/audio/capture";
 import { BrowserAsr, type AsrStatus, type WsLike } from "@/board/asr";
 import { CameraFollow } from "@/board/camera";
-import { fetchAsrToken, postDecide } from "@/board/client";
+import { fetchAsrToken, fetchPack, postDecide } from "@/board/client";
 import { Listener, statusFor, type MicState } from "@/board/listener";
 import { BoardSession, type Clock, type SessionState } from "@/board/session";
 import { TldrawBoardPort } from "@/board/tldrawPort";
@@ -19,6 +19,8 @@ import { ThinkingMark } from "./ThinkingMark";
 
 const licenseKey = process.env.NEXT_PUBLIC_TLDRAW_LICENSE_KEY;
 const NOTICE_MS = 3000;
+/** A Demo Pack problem stays up longer: the presenter must see it before the demo starts. */
+const PACK_NOTICE_MS = 10_000;
 
 const clock: Clock = {
   now: () => Date.now(),
@@ -37,6 +39,8 @@ export function BoardPage() {
   const editorRef = useRef<Editor | null>(null);
   const sessionRef = useRef<BoardSession | null>(null);
   const listenerRef = useRef<Listener | null>(null);
+  /** Resolves once a ?pack= has loaded (or failed): listening starts after it, so the socket carries its keyterms. */
+  const packReady = useRef<Promise<void>>(Promise.resolve());
   const [session, setSession] = useState<SessionState>({ thinking: false, thinkingAt: null, notice: null, noticeId: 0, activity: null });
   const [mic, setMic] = useState<MicState>("off");
   const [asr, setAsr] = useState<AsrStatus>("off");
@@ -60,6 +64,25 @@ export function BoardPage() {
       else if (e.type === "utterance_end") s.onUtteranceEnd();
       else setAsr(e.status);
     });
+    // ?pack=<name>: run this board as a product demo with demo-packs/<name>.json. A pack that fails to load says so
+    // (every problem in the console) and the board still works, without the brief.
+    const packName = new URLSearchParams(window.location.search).get("pack");
+    if (packName) {
+      packReady.current = fetchPack(packName).then((p) => {
+        if (sessionRef.current !== s) return; // the board closed meanwhile
+        let text: string;
+        if (p.ok) {
+          s.setPack(p.name);
+          speech.setKeyterms(p.keyterms);
+          text = en.board.pack.loaded(p.product);
+        } else {
+          console.error(`Demo pack "${packName}" did not load:\n- ${p.problems.join("\n- ")}`);
+          text = en.board.pack.failed(p.problems[0]!);
+        }
+        setNotice(text);
+        setTimeout(() => setNotice((n) => (n === text ? null : n)), PACK_NOTICE_MS);
+      });
+    }
     const listener = new Listener(speech, startCapture);
     listenerRef.current = listener;
     const offMic = listener.subscribe(setMic);
@@ -108,7 +131,7 @@ export function BoardPage() {
     const l = listenerRef.current;
     if (!l) return;
     if (l.state !== "off") l.stop(); // retry after an error starts clean
-    void l.start();
+    void packReady.current.then(() => l.start());
   };
 
   return (

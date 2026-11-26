@@ -18,14 +18,15 @@ interface Body { candidates?: { content?: { role?: string; parts?: Part[] }; fin
 
 const ACTIONS = () => agentTools().map((t) => t.name).filter((n) => n !== "analyze");
 
-async function turn(lane: { key: string; model: string }, contents: unknown[], allowed: string[] | null, fetchFn: typeof fetch, signal: AbortSignal): Promise<{ ok: true; body: Body } | { ok: false; kind: AgentFailure }> {
+async function turn(lane: { key: string; model: string }, contents: unknown[], allowed: string[] | null, fetchFn: typeof fetch, signal: AbortSignal, brief?: string): Promise<{ ok: true; body: Body } | { ok: false; kind: AgentFailure }> {
   const res = await fetchFn(`${BASE}/models/${lane.model}:generateContent`, {
     method: "POST",
     // Header, not ?key=: keeps keys out of URLs and logs.
     headers: { "content-type": "application/json", "x-goog-api-key": lane.key },
     signal,
     body: JSON.stringify({
-      systemInstruction: { parts: [{ text: agentPrompt() }] },
+      // The shared prompt is the same on every call (so Gemini can cache it); a demo's brief is a second part.
+      systemInstruction: { parts: [{ text: agentPrompt() }, ...(brief ? [{ text: brief }] : [])] },
       contents,
       tools: [{ functionDeclarations: agentTools() }],
       toolConfig: { functionCallingConfig: { mode: "ANY", ...(allowed ? { allowedFunctionNames: allowed } : {}) } },
@@ -50,11 +51,14 @@ function stoppedAfterHeading(calls: ToolCall[]): boolean {
 
 const callsOf = (b: Body): ToolCall[] => (b.candidates?.[0]?.content?.parts ?? []).flatMap((p) => (p.functionCall ? [{ name: p.functionCall.name, args: p.functionCall.args ?? {} }] : []));
 
-/** `onSecondCall`: the answer needs a second request (the pool counts it against the lane's limits). */
-export async function askAgent(ctx: DecideContext, lane: { key: string; model: string }, fetchFn: typeof fetch, signal: AbortSignal, onSecondCall: () => void = () => undefined): Promise<AgentAnswer> {
+/**
+ * `onSecondCall`: the answer needs a second request (the pool counts it against the lane's limits).
+ * `brief`: a Demo Pack's DEMO BRIEF (src/demo/pack.ts), sent after the shared prompt on every turn.
+ */
+export async function askAgent(ctx: DecideContext, lane: { key: string; model: string }, fetchFn: typeof fetch, signal: AbortSignal, onSecondCall: () => void = () => undefined, brief?: string): Promise<AgentAnswer> {
   try {
     const user = { role: "user", parts: [{ text: agentUserPrompt(ctx) }] };
-    const first = await turn(lane, [user], null, fetchFn, signal);
+    const first = await turn(lane, [user], null, fetchFn, signal, brief);
     if (!first.ok) return first;
     const calls = callsOf(first.body);
     const acts = calls.filter((c) => c.name !== "analyze");
@@ -67,7 +71,7 @@ export async function askAgent(ctx: DecideContext, lane: { key: string; model: s
     const next = stopped ? "The heading is written. Now make the rest of the calls your plan names (or call nothing)." : "Now make the tool calls that carry out this plan (or call nothing).";
     const responses = model.parts.filter((p) => p.functionCall).map((p) => ({ functionResponse: { name: p.functionCall!.name, ...(p.functionCall!.id ? { id: p.functionCall!.id } : {}), response: { ok: true, next } } }));
     onSecondCall();
-    const second = await turn(lane, [user, { role: "model", parts: model.parts }, { role: "user", parts: responses }], ACTIONS(), fetchFn, signal);
+    const second = await turn(lane, [user, { role: "model", parts: model.parts }, { role: "user", parts: responses }], ACTIONS(), fetchFn, signal, brief);
     if (!second.ok) return second;
     // A call it already made (the heading again) is not made twice.
     const seen = new Set(calls.map((c) => JSON.stringify(c)));

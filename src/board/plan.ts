@@ -152,6 +152,14 @@ export function parsePlan(calls: ToolCall[], board: BoardItem[], said?: { text: 
     if (!s) return null;
     const onBoard = resolveRef(s, board);
     if (onBoard) return exact && /^s\d+\./i.test(s.trim()) && !("part" in onBoard) ? null : onBoard;
+    // "s3" on a 2-item board: the number this answer's first drawing will get once drawn (seen live: a picture placed
+    // below the heading written just before it). Named by that drawing's ref, given one ("@1") if it has none.
+    const next = /^s(\d+)$/i.exec(s.trim());
+    const made = next ? plan.steps.filter((x): x is Extract<Step, { do: "draw" }> => x.do === "draw")[Number(next[1]) - board.length - 1] : undefined;
+    if (made) {
+      if (!made.ref) made.ref = `@${Number(next![1]) - board.length}`;
+      return { ref: made.ref };
+    }
     const m = /^([a-z][a-z0-9_]{0,15})(?:\.(.+))?$/i.exec(s.trim());
     if (!m || !refs.has(m[1]!)) return null;
     return m[2] ? { ref: m[1]!, part: m[2] } : { ref: m[1]! };

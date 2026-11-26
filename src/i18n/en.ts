@@ -33,6 +33,11 @@ export const en = {
       not_found: "Couldn’t find that on the board",
     },
     keysHint: "Z undo",
+    /** A Demo Pack (?pack=) loaded for this board, or why it did not. */
+    pack: {
+      loaded: (product: string) => `Demo: ${product}`,
+      failed: (problem: string) => `Demo pack didn’t load: ${problem}`,
+    },
     /** The activity line: what the board did for the last thing said. */
     activity: {
       label: "What the board just did",

@@ -348,6 +348,21 @@ describe("BoardSession: deciding", () => {
     expect(last.board.map((b) => !!b.parts)).toEqual([...Array(12).fill(false), ...Array(8).fill(true)]);
   });
 
+  it("a board running a Demo Pack names it in every request; without one, no pack is sent", async () => {
+    const r = rig();
+    r.s.onFinal("hello there.", true);
+    await settle();
+    expect(r.calls[0]!.pack).toBeUndefined();
+    r.s.setPack("chalkify");
+    r.s.onFinal("this is chalkify.", true);
+    await settle();
+    expect(r.calls[1]!.pack).toBe("chalkify");
+    r.s.setPack(null);
+    r.s.onFinal("bye.", true);
+    await settle();
+    expect(r.calls[2]!.pack).toBeUndefined();
+  });
+
   it("a long session sends EARLIER as its opening and its latest part, never more", async () => {
     const r = rig();
     r.s.onFinal("Today we learn the water cycle.", true);

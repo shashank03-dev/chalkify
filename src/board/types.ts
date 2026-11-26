@@ -86,6 +86,8 @@ export interface DecideContext {
   unfinished?: boolean;
   /** What was said earlier in the session, before `recent` (its start and its latest part when long). */
   earlier?: string;
+  /** The Demo Pack this board runs (demo-packs/<pack>.json); the server adds its brief to the prompt. */
+  pack?: string;
 }
 
 export type DecideResult = { ok: true; plan: Plan; ms: number } | { ok: false; error: "busy" | "failed" | "limited" | "quota" };
@@ -117,3 +119,4 @@ export function itemKey(item: Item): string {
 
 /** Repeat key of an arrow drawn by connect: the same two drawings (or parts), the same words. */
 export const connectKey = (from: Target, to: Target, label?: string) => `connect:${from.id}${from.part ? `.${from.part}` : ""}:${to.id}${to.part ? `.${to.part}` : ""}:${label ?? ""}`;
+

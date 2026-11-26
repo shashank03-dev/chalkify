@@ -3,6 +3,7 @@ import { z } from "zod";
 import { ITEM_KINDS, PARTS_MAX, SENT } from "@/board/types";
 import { decideWithPool } from "./gemini";
 import type { Pool } from "./pool";
+import { PACK_NAME, type PackStore } from "./packs";
 import { guard, RateLimiter, readJson, GUARD } from "./guard";
 
 export interface Env {
@@ -18,6 +19,8 @@ export interface Deps {
   limiter: RateLimiter;
   /** Gemini lanes; null when no key is configured. Built once per process so its counters persist. */
   pool?: Pool | null;
+  /** Demo Packs (demo-packs/*.json); without it, a pack named in a request is ignored. */
+  packs?: PackStore;
   /** Dev decision log: one entry per decide call (what was heard, the model's raw answer, what it became). */
   log?: (entry: DecideLogEntry) => void;
 }
@@ -67,6 +70,7 @@ const Ctx = z.object({
   fresh: z.string().trim().min(1).max(2000),
   unfinished: z.boolean().optional(),
   earlier: z.string().max(2000).optional(),
+  pack: z.string().regex(PACK_NAME).optional(),
   board: z.array(z.object({ id: z.string().max(SENT.id), kind: z.enum(ITEM_KINDS), title: z.string().max(SENT.title), heading: z.boolean().optional(), inView: z.boolean().optional(),
     parts: z.array(z.object({ id: z.string().max(SENT.partId), label: z.string().max(SENT.partLabel) })).max(PARTS_MAX).optional() })).max(20),
 });
@@ -79,7 +83,9 @@ export async function decideHandler(req: Request, d: Deps): Promise<Response> {
   const ctx = Ctx.safeParse(body.value);
   if (!ctx.success) return json(400, { error: "bad_request" });
   if (!d.pool?.lanes.length) return json(503, { error: "ai_not_configured" });
-  const r = await decideWithPool(ctx.data, d.pool, { fetchFn: d.fetchFn });
+  // A demo's brief. Live, a pack that is gone or broken means no brief, never a failed request (it was checked at page load).
+  const loaded = ctx.data.pack && d.packs ? await d.packs.load(ctx.data.pack) : null;
+  const r = await decideWithPool(ctx.data, d.pool, { fetchFn: d.fetchFn, ...(loaded?.ok ? { demo: { pack: loaded.pack, brief: loaded.brief } } : {}) });
   const c = ctx.data;
   const entry = (status: number, more: Partial<DecideLogEntry>): DecideLogEntry => ({
     at: new Date().toISOString(), fresh: c.fresh, midSentence: !!c.unfinished, recent: c.recent.slice(-300),
@@ -92,6 +98,17 @@ export async function decideHandler(req: Request, d: Deps): Promise<Response> {
   }
   d.log?.(entry(200, { ms: r.ms, via: r.via, raw: r.raw, plan: r.plan }));
   return json(200, { plan: r.plan, ms: r.ms, via: r.via });
+}
+
+/** GET /api/demo/pack?name=: loads and checks a Demo Pack for the board, with every problem listed when it fails. */
+export async function packHandler(req: Request, d: Pick<Deps, "limiter" | "packs">): Promise<Response> {
+  const blocked = guard(req, d.limiter);
+  if (blocked) return blocked;
+  const name = new URL(req.url).searchParams.get("name") ?? "";
+  if (!d.packs) return json(503, { error: "packs_not_configured" });
+  const r = await d.packs.load(name);
+  if (!r.ok) return json(r.status, { error: r.status === 404 ? "not_found" : r.status === 400 ? "bad_name" : "bad_pack", problems: r.problems });
+  return json(200, { name: r.name, product: r.pack.product.name, keyterms: r.keyterms });
 }
 
 export { GUARD };

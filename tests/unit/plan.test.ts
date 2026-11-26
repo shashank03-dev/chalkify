@@ -214,3 +214,17 @@ describe("parsePlan: the right drawing under the wrong tool", () => {
     expect(steps([call("draw_component", { component: "nope" }), call("draw_picture", { picture: "nope" })])).toEqual([]);
   });
 });
+
+describe("parsePlan: a new drawing named by the board number it will get", () => {
+  it("s3 on a 2-item board is the first drawing of this answer (seen live: a picture placed below the heading it just wrote)", () => {
+    const out = steps([call("write", { style: "heading", text: "The water cycle" }), call("draw_picture", { picture: "water-cycle", at: { relation: "below", of: "s3" } })]);
+    expect(out).toEqual([
+      { do: "draw", ref: "@1", item: { kind: "note", style: "heading", text: "The water cycle" } },
+      { do: "draw", item: { kind: "doodle", doodle: "water-cycle", title: expect.any(String) }, at: { relation: "below", of: { ref: "@1" } } },
+    ]);
+    // A drawing that already has its own name keeps it; a number past this answer's drawings is still nothing.
+    expect(steps([call("draw_shape", { shape: "circle", ref: "c" }), call("draw_shape", { shape: "square", at: { relation: "inside", of: "s3" } })])[1]).toEqual({ do: "draw", item: { kind: "shape", shape: "square", title: "square" }, at: { relation: "inside", of: { ref: "c" } } });
+    expect(steps([call("draw_shape", { shape: "circle" }), call("draw_shape", { shape: "square", at: { relation: "inside", of: "s4" } })])).toHaveLength(1);
+    expect(steps([call("animate", { target: "s3.a", motion: "point" })])).toEqual([]);
+  });
+});

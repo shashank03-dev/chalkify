@@ -165,6 +165,8 @@ export class BoardSession {
   private firedCmd: FastCommand | null = null;
   private listeners = new Set<(s: SessionState) => void>();
   private s: SessionState = { thinking: false, thinkingAt: null, notice: null, noticeId: 0, activity: null };
+  /** The Demo Pack this board runs, named in every decide request (the server adds its brief). */
+  private pack: string | null = null;
   private activityId = 0;
 
   constructor(private readonly d: SessionDeps) {
@@ -174,6 +176,11 @@ export class BoardSession {
 
   get state(): SessionState {
     return this.s;
+  }
+
+  /** Runs this board as a product demo with the named Demo Pack (checked and loaded by the page). */
+  setPack(name: string | null) {
+    this.pack = name;
   }
 
   subscribe(fn: (s: SessionState) => void): () => void {
@@ -376,7 +383,7 @@ export class BoardSession {
     const items = this.d.board.items().slice(-SESSION.boardItems).map(sendable);
     // Parts only for the newest drawings: older ones are listed by name (still a ref the model can use).
     const board = items.map((b, i) => (i < items.length - SESSION.partsFor ? (({ parts: _p, ...rest }) => rest)(b) : b));
-    return { recent, fresh: fresh.slice(-2000), board, ...(earlier ? { earlier } : {}), ...(unfinished ? { unfinished: true } : {}) };
+    return { recent, fresh: fresh.slice(-2000), board, ...(earlier ? { earlier } : {}), ...(this.pack ? { pack: this.pack } : {}), ...(unfinished ? { unfinished: true } : {}) };
   }
 
   /**

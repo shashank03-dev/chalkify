@@ -14,6 +14,7 @@
     "test:e2e": "playwright test",
     "eval:decide": "vitest run -c vitest.eval.config.ts",
     "eval:agent": "vitest run -c vitest.eval.config.ts tests/eval/agent.eval.ts",
+    "pack:check": "vitest run -c vitest.eval.config.ts tests/eval/pack-check.eval.ts",
     "sheet:doodles": "vitest run -c vitest.sheet.config.ts"
   },
   "dependencies": {

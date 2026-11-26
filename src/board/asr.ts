@@ -39,15 +39,18 @@ export const ASR = {
 /** Board orders, boosted with nova-3 keyterm prompting so "zoom in" isn't heard as "zoomin" or "zoo min". */
 export const KEYTERMS = ["zoom in", "zoom out", "erase the board", "clear the board", "scratch that", "highlight", "go back"];
 
-export const DEEPGRAM_URL =
+/** The socket address with these keyterms (the board's orders, plus a Demo Pack's names when one is loaded). */
+export const deepgramUrl = (keyterms: readonly string[]) =>
   "wss://api.deepgram.com/v1/listen?" +
   new URLSearchParams([
     ...Object.entries({
       model: "nova-3", language: "en", interim_results: "true", smart_format: "true", endpointing: "300",
       utterance_end_ms: "1000", vad_events: "true", encoding: "linear16", sample_rate: "16000", channels: "1",
     }),
-    ...KEYTERMS.map((k) => ["keyterm", k]),
+    ...keyterms.map((k) => ["keyterm", k]),
   ]).toString();
+
+export const DEEPGRAM_URL = deepgramUrl(KEYTERMS);
 
 /** Parses one Deepgram message: finals with text, interim speech, and UtteranceEnd matter to the board. */
 export function parseMessage(raw: unknown): AsrEvent | null {
@@ -77,6 +80,7 @@ export class BrowserAsr {
   private idleTimer: unknown = null;
   private retryTimer: unknown = null;
   private listeners = new Set<(e: AsrEvent) => void>();
+  private keyterms: readonly string[] = KEYTERMS;
   private readonly now: () => number;
   private readonly setTimer: (fn: () => void, ms: number) => unknown;
   private readonly clearTimer: (t: unknown) => void;
@@ -94,6 +98,11 @@ export class BrowserAsr {
 
   get state(): AsrStatus {
     return this.status;
+  }
+
+  /** Keyterms for every connection from now on, reconnects included (a Demo Pack's names; checked for size there). */
+  setKeyterms(terms: readonly string[]) {
+    this.keyterms = terms;
   }
 
   /** Start listening (user pressed Start). Resets the retry budget. */
@@ -149,7 +158,7 @@ export class BrowserAsr {
     if (!this.wanted) return;
     let ws: WsLike;
     try {
-      ws = this.d.openSocket(DEEPGRAM_URL, ["bearer", token]);
+      ws = this.d.openSocket(deepgramUrl(this.keyterms), ["bearer", token]);
     } catch {
       this.fail();
       return;

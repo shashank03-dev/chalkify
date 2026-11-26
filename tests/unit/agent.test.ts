@@ -77,9 +77,20 @@ describe("askAgent", () => {
       expect(body.toolConfig).toEqual({ functionCallingConfig: { mode: "ANY" } });
       expect(body.generationConfig).toEqual(AGENT_GENERATION);
       expect(body.tools[0].functionDeclarations).toHaveLength(13);
+      expect(body.systemInstruction.parts).toEqual([{ text: agentPrompt() }]); // no pack: the shared prompt alone, unchanged
       return answer([fc("analyze", { heard: "x", plan: "y", sure: 1 }), fc("draw_shape", { shape: "circle" }), { text: "ignored" }]);
     });
     expect(await askAgent(CTX, LANE, f as unknown as typeof fetch, signal())).toEqual({ ok: true, turns: 1, calls: [{ name: "analyze", args: { heard: "x", plan: "y", sure: 1 } }, { name: "draw_shape", args: { shape: "circle" } }] });
+  });
+
+  it("a Demo Pack's brief goes after the shared prompt, on both turns", async () => {
+    const seen: unknown[] = [];
+    const f = vi.fn(async (_u: string, init?: RequestInit) => {
+      seen.push(JSON.parse(String(init!.body)).systemInstruction.parts);
+      return seen.length === 1 ? answer([fc("analyze", { plan: "p" })]) : answer([fc("nothing", { why: "w" })]);
+    });
+    expect(await askAgent(CTX, LANE, f as unknown as typeof fetch, signal(), undefined, "DEMO BRIEF: x")).toMatchObject({ ok: true, turns: 2 });
+    expect(seen).toEqual([[{ text: agentPrompt() }, { text: "DEMO BRIEF: x" }], [{ text: agentPrompt() }, { text: "DEMO BRIEF: x" }]]);
   });
 
   it("only analyze: a second turn hands its calls back and allows only the action tools", async () => {

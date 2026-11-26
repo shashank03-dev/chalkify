@@ -4,6 +4,16 @@ An infinite whiteboard that listens to a teacher (any subject), draws what they 
 
 Right now the app is only the board. Sign-in, the class list and new-class setup come later.
 
+## Product demos (Demo Pack)
+
+A demo runs on the same board with a prepared Demo Pack: `demo-packs/<name>.json`, written in prep by the `product-demo` skill (spec: `docs/superpowers/specs/2026-11-24-product-demo-design.md`). Open the board as `/?pack=<name>`.
+
+- The pack is knowledge, not drawings: the product, its parts with the picture for each, how they link, flows, topics in talk order, team, glossary and facts with their sources. Nothing appears until the presenter says it.
+- Every decide request names the pack; the server adds its DEMO BRIEF to the prompt, counts aliases ("jiminy") as the real name, and makes each drawn part exactly the prepared one (label and picture).
+- The product, team and glossary names go to Deepgram as keyterms (kept under its 500-token cap).
+- `npm run pack:check` (or `PACK=<name>`) loads packs exactly as the board does and lists every problem, plus the pictures still to be drawn. A pack that fails to load says why in the pill; the board still works without it.
+- Not built yet: brand colours on the board, the opening, team intro and closing animations, and quiet mode while the real product is on screen.
+
 ## How it works
 
 1. **Speech to text.** Press **Start listening**. The browser streams the mic to Deepgram (nova-3) over a WebSocket, using a 30-second token from `POST /api/asr/token`. The Deepgram key never reaches the browser.

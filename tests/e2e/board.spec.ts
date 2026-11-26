@@ -4,7 +4,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 type Step = Record<string, unknown>;
 type Plan = { heard: string; plan: string; sure: number; steps: Step[] };
-type Ctx = { board: { id: string; title: string; parts?: { id: string }[] }[] };
+type Ctx = { board: { id: string; title: string; parts?: { id: string }[] }[]; pack?: string };
 const plan = (sure: number, ...steps: Step[]): Plan => ({ heard: "", plan: "", sure, steps });
 const draw = (item: unknown, extra: Step = {}): Step => ({ do: "draw", item, ...extra });
 const heading = (text: string, sure = 0.95): Plan => plan(sure, draw({ kind: "note", style: "heading", text }));
@@ -15,10 +15,11 @@ const pipeline = { kind: "diagram", title: "Pipeline", nodes: [{ id: "a", label:
 /** Fake Deepgram: opens when asked, and lets the test "say" finished sentences. */
 async function fakeDeepgram(page: Page) {
   await page.addInitScript(() => {
-    const w = window as unknown as { __dg: { say(t: string): void; sockets: number }; WebSocket: unknown };
+    const w = window as unknown as { __dg: { say(t: string): void; sockets: number; urls: string[] }; WebSocket: unknown };
     const sockets: { onmessage: ((e: { data: string }) => void) | null }[] = [];
     w.__dg = {
       sockets: 0,
+      urls: [],
       say(text: string) {
         const ws = sockets.at(-1);
         ws?.onmessage?.({ data: JSON.stringify({ type: "Results", is_final: true, speech_final: true, channel: { alternatives: [{ transcript: text }] } }) });
@@ -31,7 +32,8 @@ async function fakeDeepgram(page: Page) {
       onmessage: ((e: { data: string }) => void) | null = null;
       onclose: (() => void) | null = null;
       onerror: (() => void) | null = null;
-      constructor() {
+      constructor(url: string) {
+        w.__dg.urls.push(url);
         sockets.push(this);
         w.__dg.sockets++;
         setTimeout(() => { this.readyState = 1; this.onopen?.(); }, 10);
@@ -42,7 +44,7 @@ async function fakeDeepgram(page: Page) {
     // Only Deepgram is faked; Next's own dev socket keeps the real WebSocket.
     const Real = window.WebSocket;
     w.WebSocket = function (url: string, protocols?: string | string[]) {
-      return String(url).startsWith("wss://api.deepgram.com") ? new FakeWs() : new Real(url, protocols);
+      return String(url).startsWith("wss://api.deepgram.com") ? new FakeWs(String(url)) : new Real(url, protocols);
     };
   });
 }
@@ -664,6 +666,34 @@ test.describe("with a working mic", () => {
     await page.keyboard.press("z");
     await expect.poll(() => aiShapes(page)).toHaveLength(1);
     expect(await ink()).toEqual(before);
+  });
+
+  test("?pack= runs the board as a demo: the pill says so, Deepgram hears the pack's names, every decide names the pack; a bad pack says why", async ({ page }) => {
+    await fakeDeepgram(page);
+    const sent: Ctx[] = [];
+    await page.route("**/api/asr/token", (r) => r.fulfill({ json: { token: "t", expiresIn: 30 } }));
+    await page.route("**/api/board/decide", (r) => { sent.push(r.request().postDataJSON() as Ctx); return r.fulfill({ json: { plan: plan(0), ms: 5 } }); });
+    await page.goto("/?pack=chalkify");
+    await page.waitForFunction(() => !!(window as unknown as { __chalkEditor?: unknown }).__chalkEditor);
+    await expect(page.getByTestId("mic-status")).toHaveText("Demo: Chalkify");
+    await page.getByTestId("mic-toggle").click();
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __dg: { urls: string[] } }).__dg.urls.length)).toBeGreaterThan(0);
+    const url = new URL(await page.evaluate(() => (window as unknown as { __dg: { urls: string[] } }).__dg.urls.at(-1)!));
+    expect(url.searchParams.getAll("keyterm")).toEqual(expect.arrayContaining(["zoom in", "Chalkify", "Deepgram", "tldraw"]));
+    await say(page, "Our browser sends your voice to Deepgram.");
+    await expect.poll(() => sent.length).toBe(1);
+    expect(sent[0]!.pack).toBe("chalkify");
+    // A pack that is not there: the pill says why, and the board works without it.
+    const bad: Ctx[] = [];
+    await page.unroute("**/api/board/decide");
+    await page.route("**/api/board/decide", (r) => { bad.push(r.request().postDataJSON() as Ctx); return r.fulfill({ json: { plan: plan(0), ms: 5 } }); });
+    await page.goto("/?pack=no-such-pack");
+    await expect(page.getByTestId("mic-status")).toContainText("Demo pack didn’t load: no pack named");
+    await page.getByTestId("mic-toggle").click();
+    await expect(page.getByTestId("mic-status")).toHaveAttribute("data-status", "listening");
+    await say(page, "hello.");
+    await expect.poll(() => bad.length).toBe(1);
+    expect(bad[0]!.pack).toBeUndefined();
   });
 
   test("a pointing ring still on the board when the page reloads is gone after the reload", async ({ page }) => {

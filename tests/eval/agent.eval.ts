@@ -1,20 +1,38 @@
 // Tool-calling decision eval: real Gemini with the board tools (tools.ts), labelled sentences (teaching, orders,
 // shapes and composition, growing a diagram, motion, half sentences, no invention).
-// Run: npm run eval:agent   (RUNS=2 to repeat, ONLY=<regex> for a subset; report in test-results/eval-agent.txt)
+// Run: npm run eval:agent   (RUNS=2 to repeat, ONLY=<regex> for a subset; report in test-results/eval-agent.txt and kept
+// in logs/eval/)
 import { it } from "vitest";
 import fs from "node:fs";
-import { parsePlan, type Plan, type PlanTarget, type Step } from "@/board/plan";
+import type { Plan, PlanTarget, Step } from "@/board/plan";
 import type { BoardItem, Item } from "@/board/types";
 import { askAgent } from "@/server/agent";
+import { toPlan } from "@/server/gemini";
 import { SESSION } from "@/board/session";
+import { PackStore } from "@/server/packs";
 
 type Row = [string, string] | [string, string, [string, string][]];
-interface Case { say: string; board?: Row[]; want: string; recent?: string; earlier?: string; unfinished?: boolean; check?: (p: Plan) => string | null }
+interface Case { say: string; board?: Row[]; want: string; recent?: string; earlier?: string; unfinished?: boolean; pack?: string; check?: (p: Plan) => string | null }
 
 const TREE: Row = ["diagram", "Binary tree", [["root", "Root"], ["left", "Left child"], ["right", "Right child"]]];
 const FMA: Row = ["formula", "F = ma", [["v1", "F: net force"], ["v2", "m: mass"]]];
 const LESSON: Row[] = [["note", "Forces"], TREE, FMA];
 const FLOW: Row[] = [["diagram", "App request flow", [["u", "user"], ["p", "phone"], ["s", "server"]]]];
+/** Nodes a plan draws or adds, by id, with their label and icon. */
+const newNodes = (p: Plan) => p.steps.flatMap((s) => (s.do === "draw" && s.item.kind === "diagram" ? s.item.nodes : s.do === "add_to" ? s.nodes : []));
+/** A demo plan must use the pack's part ids, labels and pictures, and add only the parts named in FRESH. */
+const parts = (want: Record<string, [string, string]>, extra = (_p: Plan) => null as string | null) => (p: Plan) => {
+  const got = newNodes(p);
+  for (const [id, [label, icon]] of Object.entries(want)) {
+    const n = got.find((x) => x.id === id);
+    if (!n) return `part ${id} not drawn (got ${got.map((x) => x.id).join(", ") || "none"})`;
+    if (n.label !== label || n.icon !== icon) return `part ${id} drawn as ${n.label} [${n.icon}], want ${label} [${icon}]`;
+  }
+  const more = got.filter((x) => !(x.id in want));
+  return more.length ? `drew parts nobody named: ${more.map((x) => x.id).join(", ")}` : extra(p);
+};
+const LISTEN: Row[] = [["diagram", "How Chalkify listens", [["presenter", "Presenter"], ["browser", "Browser"]]]];
+const SYSTEM: Row[] = [["diagram", "How Chalkify works", [["presenter", "Presenter"], ["browser", "Browser"], ["deepgram", "Deepgram"], ["server", "App server"], ["gemini", "Gemini"], ["board", "Board"]]]];
 const COMPOSED: Row[] = [["shape", "circle"], ["shape", "square inside circle"]];
 const noLabel = (p: Plan) => (p.steps.some((s) => s.do === "draw" && s.item.kind === "shape" && s.item.label) ? "shape got a label nobody said" : null);
 
@@ -66,6 +84,12 @@ const CASES: Case[] = [
   { say: "And the earth keeps spinning on its axis, once every day.", board: [["doodle", "Earth"]], want: "animate:spin:s1" },
   { say: "Draw an arrow from the sun to the flower.", board: [["doodle", "Sun"], ["doodle", "Flower"]], want: "connect" },
   { say: "Put that on the board.", recent: "Ohm's law says voltage equals current times resistance. Put that on the board.", want: "formula" },
+  // Product demo with a Demo Pack (demo-packs/chalkify.json): prepared parts, drawn only when named
+  { pack: "chalkify", say: "Everything starts with me, the speaker, talking to the browser.", want: "picture", check: parts({ presenter: ["Presenter", "person"], browser: ["Browser", "computer"] }) },
+  { pack: "chalkify", say: "Then the browser streams your audio to Deepgram.", board: LISTEN, want: "add_to:s1", check: parts({ deepgram: ["Deepgram", "cloud"] }, (p) => (p.steps.some((s) => s.do === "add_to" && s.edges.some((e) => e.from === "browser" && e.to === "deepgram")) ? null : "no arrow browser -> deepgram")) },
+  { pack: "chalkify", say: "The browser is where everything happens for you.", board: LISTEN, want: "nothing|animate:\\w+:s1(\\.browser)?|camera:zoom_to:s1(\\.browser)?", check: parts({}) },
+  { pack: "chalkify", say: "So what happens when I speak, from my voice to a drawing?", board: SYSTEM, want: "animate:flow:s1" },
+  { pack: "chalkify", say: "Then the app server asks jiminy what to draw.", board: [["diagram", "How Chalkify works", [["presenter", "Presenter"], ["browser", "Browser"], ["server", "App server"]]]], want: "add_to:s1", check: parts({ gemini: ["Gemini", "bulb"] }) },
   // A drawing inside another is its own line; a part is never widened to the whole drawing
   { say: "Make the square red.", board: COMPOSED, want: "change:color:s2" },
   { say: "Erase the square.", board: COMPOSED, want: "erase:it:s2" },
@@ -116,6 +140,7 @@ it("agent decision quality", async () => {
   const runs = Number(process.env.RUNS ?? 1);
   const only = process.env.ONLY ? new RegExp(process.env.ONLY, "i") : null;
   const out: string[] = [];
+  const packs = new PackStore();
   let call = 0;
   for (let run = 1; run <= runs; run++) {
     let pass = 0, n = 0, ms = 0;
@@ -126,13 +151,17 @@ it("agent decision quality", async () => {
       const why: string[] = []; // failed attempts, in the pool's terms
       for (let attempt = 0; attempt < 3 && !calls; attempt++) {
         const key = keys[call++ % keys.length]!; // spread over the keys (separate projects), like the pool
-        const a = await askAgent({ recent: c.recent ?? c.say, fresh: c.say, board, ...(c.earlier ? { earlier: c.earlier } : {}), ...(c.unfinished ? { unfinished: true } : {}) }, { key, model }, fetch, AbortSignal.timeout(20000));
+        const loaded = c.pack ? await packs.load(c.pack) : null;
+        if (loaded && !loaded.ok) throw new Error(`pack ${c.pack}: ${loaded.problems.join("; ")}`);
+        const a = await askAgent({ recent: c.recent ?? c.say, fresh: c.say, board, ...(c.earlier ? { earlier: c.earlier } : {}), ...(c.unfinished ? { unfinished: true } : {}) }, { key, model }, fetch, AbortSignal.timeout(20000), undefined, loaded?.ok ? loaded.brief : undefined);
         if (a.ok) ({ calls, turns } = a);
         else { why.push(a.kind); await new Promise((res) => setTimeout(res, 1500)); }
       }
       const took = Date.now() - t;
       ms += took; n++;
-      const plan = parsePlan(calls ?? [], board, { text: c.recent ?? c.say, unfinished: c.unfinished });
+      const loadedPack = c.pack ? await packs.load(c.pack) : null;
+      // The same path as the server: in a demo, aliases count as names and parts become the prepared ones.
+      const plan = toPlan(calls ?? [], { recent: c.recent ?? c.say, fresh: c.say, board, ...(c.unfinished ? { unfinished: true } : {}) }, loadedPack?.ok ? loadedPack.pack : undefined);
       const got = calls ? summary(plan, board) : `(no answer: ${why.join(", ")})`;
       const extra = calls ? (c.check?.(plan) ?? badEdge(plan, board) ?? unsureErase(plan)) : null;
       const ok = !!calls && new RegExp(`^(${c.want})$`).test(got) && !extra;
@@ -143,5 +172,8 @@ it("agent decision quality", async () => {
   }
   fs.mkdirSync("test-results", { recursive: true });
   fs.writeFileSync("test-results/eval-agent.txt", out.join("\n") + "\n");
+  // Kept: Playwright clears test-results/ on every run. logs/ is gitignored.
+  fs.mkdirSync("logs/eval", { recursive: true });
+  fs.writeFileSync(`logs/eval/agent-${new Date().toISOString().replace(/[:.]/g, "-")}${only ? "-subset" : ""}.txt`, out.join("\n") + "\n");
   process.stdout.write(out.filter((l) => !l.startsWith("PASS")).join("\n") + "\n");
 }, 1_800_000);

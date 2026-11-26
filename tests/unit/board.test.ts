@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Rect } from "@contracts/types";
 import { CAMERA, CameraFollow, easeInOutCubic, type CameraEditor } from "@/board/camera";
-import { fetchAsrToken, postDecide } from "@/board/client";
+import { fetchAsrToken, fetchPack, postDecide } from "@/board/client";
 import { Listener, micErrorState, statusFor, type StartCapture } from "@/board/listener";
 import { arrowRoom } from "@/board/compose";
 import { nextSlot, PLACE } from "@/board/place";
@@ -200,11 +200,24 @@ describe("client", () => {
     expect(await call(res(500, "<html>"))).toEqual({ ok: false, error: "failed" });
     expect(await call(new Error("offline"))).toEqual({ ok: false, error: "failed" });
   });
+  it("fetchPack: the checked pack, or every problem the server listed, or why it could not ask", async () => {
+    const ok = vi.fn(async () => Response.json({ name: "chalkify", product: "Chalkify", keyterms: ["zoom in"] }));
+    expect(await fetchPack("chalkify", ok as never)).toEqual({ ok: true, name: "chalkify", product: "Chalkify", keyterms: ["zoom in"] });
+    expect(ok).toHaveBeenCalledWith("/api/demo/pack?name=chalkify");
+    expect(await fetchPack("x", (async () => Response.json({ error: "bad_pack", problems: ["a", "b"] }, { status: 422 })) as never)).toEqual({ ok: false, problems: ["a", "b"] });
+    expect(await fetchPack("x", (async () => new Response("oops", { status: 500 })) as never)).toEqual({ ok: false, problems: ["the server answered 500"] });
+    expect(await fetchPack("x", (async () => Response.json({ name: "x" })) as never)).toEqual({ ok: false, problems: ["the server answered 200"] });
+    expect(await fetchPack("x", (async () => { throw new Error("offline"); }) as never)).toEqual({ ok: false, problems: ["the server could not be reached"] });
+    expect(await fetchPack("a b", (async (u: string) => Response.json({ problems: [u] }, { status: 400 })) as never)).toEqual({ ok: false, problems: ["/api/demo/pack?name=a%20b"] });
+  });
+
   it("defaults to the global fetch", async () => {
     const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(res(200, { token: "t" }));
     expect(await fetchAsrToken()).toBe("t");
     spy.mockResolvedValue(res(503, { error: "busy" }));
     expect(await postDecide({ recent: "", fresh: "f", board: [] })).toEqual({ ok: false, error: "busy" });
+    spy.mockResolvedValue(res(404, { problems: ["gone"] }));
+    expect(await fetchPack("x")).toEqual({ ok: false, problems: ["gone"] });
     spy.mockRestore();
   });
 });

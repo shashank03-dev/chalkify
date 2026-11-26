@@ -310,3 +310,21 @@ describe("BrowserAsr", () => {
     vi.useRealTimers();
   });
 });
+
+describe("keyterms from a Demo Pack", () => {
+  it("every connection after setKeyterms carries the pack's names, reconnects included; without a pack only the board's orders", async () => {
+    const r = rig();
+    void r.asr.start();
+    await r.flush();
+    expect(r.sockets[0]!.url).toBe(DEEPGRAM_URL);
+    r.sockets[0]!.open();
+    await r.flush();
+    r.asr.setKeyterms(["zoom in", "Chalkify", "Deepgram"]);
+    r.sockets[0]!.drop(); // the stream drops: the reconnect must send the same terms
+    await r.advance(ASR.backoffMs[0]!);
+    await r.flush();
+    const url = new URL(r.sockets[1]!.url);
+    expect(url.searchParams.getAll("keyterm")).toEqual(["zoom in", "Chalkify", "Deepgram"]);
+    expect(url.searchParams.get("model")).toBe("nova-3");
+  });
+});

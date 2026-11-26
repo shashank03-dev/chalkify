@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { Pool, lanesFromEnv } from "@/server/pool";
 import { guard, GUARD, RateLimiter, readJson } from "@/server/guard";
-import { decideHandler, tokenHandler, type DecideLogEntry, type Deps } from "@/server/handlers";
+import { decideHandler, packHandler, tokenHandler, type DecideLogEntry, type Deps } from "@/server/handlers";
+import { PackStore } from "@/server/packs";
 import { ITEM_KINDS } from "@/board/types";
 import type { DecideContext } from "@/board/types";
 
@@ -117,6 +118,38 @@ describe("handlers", () => {
     expect([body.plan, body.via]).toEqual([PLAN, "k1/gemini-3.5-flash-lite"]);
     const failed = await decideHandler(req(CTX), d(vi.fn(async () => new Response("{}", { status: 400 }))));
     expect([failed.status, await failed.json()]).toEqual([502, { error: "failed" }]);
+  });
+
+  it("decide with a Demo Pack: the brief is sent; a pack that is gone or broken means no brief, never a failed request", async () => {
+    const briefs: unknown[] = [];
+    const fetchFn = vi.fn(async (_u: string, init?: RequestInit) => {
+      briefs.push(JSON.parse(String(init!.body)).systemInstruction.parts.length);
+      return gemini(DRAW);
+    });
+    const packs = new PackStore();
+    const d = { ...deps({ GEMINI_API_KEY: "k" }, fetchFn), packs };
+    expect((await decideHandler(req({ ...CTX, pack: "chalkify" }), d)).status).toBe(200);
+    expect((await decideHandler(req({ ...CTX, pack: "no-such-pack" }), d)).status).toBe(200);
+    expect((await decideHandler(req({ ...CTX, pack: "chalkify" }), { ...d, packs: undefined })).status).toBe(200);
+    expect(briefs).toEqual([2, 1, 1]);
+    expect((await decideHandler(req({ ...CTX, pack: "../x" }), d)).status).toBe(400); // not a pack name at all
+  });
+
+  it("GET /api/demo/pack: the pack's product and keyterms, or why it failed", async () => {
+    const get = (q: string, packs?: PackStore) => packHandler(new Request(`${URL_}?${q}`, { headers: { origin: "http://localhost:3000" } }), { limiter: new RateLimiter(100), ...(packs ? { packs } : {}) });
+    const ok = await get("name=chalkify", new PackStore());
+    const body = await ok.json();
+    expect([ok.status, body.name, body.product, body.keyterms.includes("Deepgram")]).toEqual([200, "chalkify", "Chalkify", true]);
+    const missing = await get("name=nope", new PackStore());
+    expect([missing.status, (await missing.json()).error]).toEqual([404, "not_found"]);
+    const badName = await get("name=../etc", new PackStore());
+    expect([badName.status, (await badName.json()).error]).toEqual([400, "bad_name"]);
+    expect((await get("", new PackStore())).status).toBe(400);
+    const broken = await get("name=x", new PackStore("/p", { mtime: async () => 1, readFile: async () => "{}" }));
+    const b = await broken.json();
+    expect([broken.status, b.error, b.problems.length > 3]).toEqual([422, "bad_pack", true]);
+    expect((await get("name=chalkify")).status).toBe(503);
+    expect((await packHandler(new Request(`${URL_}?name=chalkify`, { headers: { origin: "https://evil.example" } }), { limiter: new RateLimiter(100), packs: new PackStore() })).status).toBe(403);
   });
 
   it("decide: busy maps to 503", async () => {

@@ -5,6 +5,7 @@
 // hedges to another lane (different model, then different key) when the first fails or runs past that lane's p90,
 // and the first valid answer wins. Losers are cancelled. See pool.ts for the per-lane limits.
 import { parsePlan } from "@/board/plan";
+import { fitPlan, heardWith, type DemoPack } from "@/demo/pack";
 import type { DecideContext, DecideResult } from "@/board/types";
 import { askAgent } from "./agent";
 import type { Lane, Outcome, Pool } from "./pool";
@@ -18,12 +19,22 @@ export type PoolResult = (Extract<DecideResult, { ok: true }> & { via: string; r
 
 type Attempt = { kind: "ok"; calls: Parameters<typeof parsePlan>[0] } | { kind: Exclude<Outcome, "ok"> };
 
-async function attempt(ctx: DecideContext, lane: Lane, pool: Pool, fetchFn: typeof fetch, signal: AbortSignal): Promise<Attempt> {
-  const a = await askAgent(ctx, lane, fetchFn, signal, () => pool.start(lane)); // a second call is a second request
+async function attempt(ctx: DecideContext, lane: Lane, pool: Pool, fetchFn: typeof fetch, signal: AbortSignal, brief?: string): Promise<Attempt> {
+  const a = await askAgent(ctx, lane, fetchFn, signal, () => pool.start(lane), brief); // a second call is a second request
   return a.ok ? { kind: "ok", calls: a.calls } : { kind: a.kind };
 }
 
-export async function decideWithPool(ctx: DecideContext, pool: Pool, o: { fetchFn?: typeof fetch; now?: () => number } = {}): Promise<PoolResult> {
+/** The model's calls as a checked plan; in a demo, aliases count as the real names and parts become the prepared ones. */
+export function toPlan(calls: Parameters<typeof parsePlan>[0], ctx: DecideContext, pack?: DemoPack) {
+  const plan = parsePlan(calls, ctx.board, { text: pack ? heardWith(ctx.recent, pack) : ctx.recent, unfinished: ctx.unfinished });
+  return pack ? fitPlan(plan, pack, ctx.recent) : plan;
+}
+
+/**
+ * `o.demo`: the board runs a demo: its pack's brief goes to the model, aliases count as the real names, and the
+ * plan's parts are made the prepared ones (fitPlan).
+ */
+export async function decideWithPool(ctx: DecideContext, pool: Pool, o: { fetchFn?: typeof fetch; now?: () => number; demo?: { pack: DemoPack; brief: string } } = {}): Promise<PoolResult> {
   const now = o.now ?? Date.now;
   const fetchFn = o.fetchFn ?? fetch;
   const t0 = now();
@@ -51,11 +62,11 @@ export async function decideWithPool(ctx: DecideContext, pool: Pool, o: { fetchF
       ctrls.push(c);
       timers.push(setTimeout(() => c.abort(), GEMINI.timeoutMs));
       const started = now();
-      void attempt(ctx, lane, pool, fetchFn, c.signal).then((a) => {
+      void attempt(ctx, lane, pool, fetchFn, c.signal, o.demo?.brief).then((a) => {
         pending--;
         if (settled) return; // cancelled because another lane won: says nothing about this lane
         pool.report(lane, a.kind, now() - started);
-        if (a.kind === "ok") return finish({ ok: true, plan: parsePlan(a.calls, ctx.board, { text: ctx.recent, unfinished: ctx.unfinished }), ms: now() - t0, via: lane.id, raw: JSON.stringify(a.calls) });
+        if (a.kind === "ok") return finish({ ok: true, plan: toPlan(a.calls, ctx, o.demo?.pack), ms: now() - t0, via: lane.id, raw: JSON.stringify(a.calls) });
         if (a.kind !== "dead") sawRetryable = true;
         if (!launch() && pending === 0) fail(); // failed fast: hedge right away
       });

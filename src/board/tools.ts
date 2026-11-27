@@ -2,13 +2,15 @@
 // Long id lists (doodles, icons, library components) are in the prompt, not enums: Gemini rejects a schema with
 // that much branching (400 "too much branching for serving", 2026-11-25). parsePlan drops any id not in them.
 // Calls come back as one answer and are checked by parsePlan (plan.ts).
-// Kept to 13 tools: small models pick tools worse as the list grows.
+// Kept to 14 tools: small models pick tools worse as the list grows.
 import { TONE_NAMES } from "@/library/design";
 import { doodleCatalog } from "@/library/doodles";
 import { ICONS } from "@/library/icons";
 import { SHAPE_KINDS } from "@/library/shapes";
+import { SKETCH, SKETCH_FILLS } from "@/library/sketch";
 import { catalog } from "./catalog";
-import { CAMERA_OPS, ERASE, MOTIONS, RELATIONS, SIZES } from "./plan";
+import { BRAND } from "@/config/brand";
+import { ADDRESSEES, CAMERA_OPS, ERASE, MOTIONS, namesBoard, RELATIONS, SIZES } from "./plan";
 import type { BoardItem, DecideContext } from "./types";
 
 type Schema = { type: string; description?: string; enum?: readonly string[]; properties?: Record<string, Schema>; required?: string[]; items?: Schema };
@@ -33,12 +35,13 @@ function build() {
   const edge = O({ from: S("Node id."), to: S("Node id."), label: S("Optional verb, at most 2 words.") }, ["from", "to"]);
 
   const tools: FunctionDeclaration[] = [
-    { name: "analyze", description: "ALWAYS call this first, and never alone: in this same answer, right after it, call every tool your plan needs (or nothing). What FRESH says, what you will do and why, how sure you are.", parameters: O({ heard: S("What FRESH says, at most 12 words."), plan: S("What you will do on the board and why, at most 20 words."), sure: { type: "NUMBER", description: "0 to 1." } }, ["heard", "plan", "sure"]) },
+    { name: "analyze", description: "ALWAYS call this first, and never alone: in this same answer, right after it, call every tool your plan needs (or nothing). Who FRESH is said to, what it says, what you will do and why, how sure you are.", parameters: O({ to: E(ADDRESSEES, "Who FRESH is said to (see WHO THEY ARE TALKING TO)."), heard: S("What FRESH says, at most 12 words."), plan: S("What you will do on the board and why, at most 20 words."), sure: { type: "NUMBER", description: "0 to 1." } }, ["to", "heard", "plan", "sure"]) },
     { name: "nothing", description: "Nothing to draw or do (greetings, filler, admin, questions to the audience, anything you would have to guess).", parameters: O({ why: S("At most 8 words.") }, ["why"]) },
     { name: "draw_shape", description: "A plain shape asked for by name. No label unless they said words for it.", parameters: O({ ref, shape: E(SHAPE_KINDS, "The shape."), label: S("Words written under it, only if they said them."), color, at }, ["shape"]) },
     { name: "draw_picture", description: "One thing as a labelled picture: a DOODLE (with named parts) or an ICON.", parameters: O({ ref, picture: S("A DOODLES id, else an ICONS id."), label: S("Name under an icon picture, 1 to 3 words."), title: S("At most 6 words."), at }, ["picture"]) },
     { name: "draw_diagram", description: "Several things and how they connect: a flow, system, cycle, cause and effect. Nodes with icons, arrows between.", parameters: O({ ref, title: S("What THIS diagram shows, at most 6 words."), nodes: A(node, "1 to 8 nodes, in the order they were said."), edges: A(edge, "Arrows: what causes, sends, becomes or flows into what."), color, at }, ["title", "nodes"]) },
     { name: "write", description: "Handwritten text: a topic heading, a short note (a definition no picture can show), or a formula.", parameters: O({ ref, style: E(["heading", "note", "formula"], "heading = topic name; note = at most 8 words; formula = TeX."), text: S("The heading, the note, or the TeX."), variables: A(O({ symbol: S("Exactly as in the TeX."), meaning: S("At most 4 words.") }, ["symbol", "meaning"]), "Formula only: up to 4 symbols."), color, at }, ["style", "text"]) },
+    { name: "draw_sketch", description: `Your own line drawing of ONE thing that no DOODLE, LIBRARY drawing or ICON shows (a hot-air balloon, a guitar, a printing press, a product's device). A simple, recognisable outline on a ${SKETCH.canvas}x${SKETCH.canvas} canvas (x right, y down), in named parts, like a teacher's quick sketch.`, parameters: O({ ref, title: S("What it shows, at most 6 words."), parts: A(O({ id: S("Short part id (body, wing)."), label: S("1 to 3 words, written beside it."), draw: S("Primitives separated by ';': circle cx cy r | ellipse cx cy rx ry | rect x y w h | line x1 y1 x2 y2 | path <SVG d, absolute M L Q C Z only>. Optional 'bold' or 'thin' at the end of one. At most 12."), fill: E(SKETCH_FILLS, "Crayon fill for its closed shapes. Leave out for none.") }, ["id", "label", "draw"]), `1 to ${SKETCH.maxParts} parts, drawn in order.`), at }, ["title", "parts"]) },
     { name: "draw_component", description: "A ready-made LIBRARY drawing (an incline, a circuit, a binary tree...).", parameters: O({ ref, component: S("A LIBRARY id."), params_json: S("JSON object of its params from what they said, or {}."), title: S("At most 6 words."), at }, ["component"]) },
     { name: "add_to", description: "Grow a diagram already on BOARD: new nodes and the arrows that join them (arrows may use the diagram's existing part ids).", parameters: O({ target: target("the diagram"), nodes: A(node, "New nodes, at most 6."), edges: A(edge, "New arrows.") }, ["target"]) },
     { name: "connect", description: "An arrow between two separate drawings.", parameters: O({ from: target("from"), to: target("to"), label: S("Optional, at most 2 words.") }, ["from", "to"]) },
@@ -55,7 +58,7 @@ function build() {
 You hear what they just said (FRESH). RECENT is the last half minute; EARLIER is what was said before that in this session; BOARD is everything drawn so far. Use them to know the whole story: the topic, what is already explained, what comes next. Act on the board ONLY through tools, all in this one answer.
 
 HOW TO ANSWER
-1. Call analyze first. Think: what did FRESH actually say? Is it something to show, an order to the board, or nothing?
+1. Call analyze first. Think: who is FRESH said to, and what did it actually say? Is it something to show, an order to the board, or nothing?
 2. In the SAME answer, right after analyze, make the tool calls that carry out your plan, in order (or call nothing).
    analyze on its own does nothing on the board: every answer is analyze + at least one more call.
 Be careful, like a good human assistant at the board: a wrong or made-up drawing is worse than none. When you would have to guess, call nothing.
@@ -67,13 +70,20 @@ WHAT TO DRAW
 - A TOPIC ANNOUNCED ("today we will learn X", "this lesson is about X") -> write the heading "X", then in the same answer ONE picture of what everyone first thinks of for X: the matching doodle or library drawing if there is one, else one picture diagram of the 2 to 4 core things (who faced whom, what happened, what it led to). Only facts found in every textbook on X; no dates or numbers they did not say. If you are not sure what X is, the heading alone.
 - THEIR OWN PRODUCT, COMPANY OR APP ("let me show you how our app works") -> the heading only: you cannot know it. Draw its parts as they explain them, and build that one diagram up.
 - DRAW ONLY WHAT IS NEW: nothing when every thing FRESH names is already on BOARD (a title or a part label); if FRESH names even one new person, thing, step or result, draw it (usually add_to the diagram it belongs to).
-- PICTURES FIRST, WORDS LAST: one thing -> draw_picture (a DOODLE if one shows it, else an ICON). Several things and how they connect -> draw_diagram with an icon on every node that has one. A whole process with a doodle (water-cycle, volcano, heart) -> that doodle. A LIBRARY drawing that fits -> draw_component. A law or equation, even said in words -> write formula. A note only for a definition no picture can show (at most 8 words). Never write their sentence on the board.
+- PICTURES FIRST, WORDS LAST: one thing -> draw_picture (a DOODLE if one shows it, else an ICON). Several things and how they connect -> draw_diagram with an icon on every node that has one. A whole process with a doodle (water-cycle, volcano, heart) -> that doodle. A LIBRARY drawing that fits -> draw_component. ONE thing that no DOODLE, LIBRARY drawing or ICON shows -> draw_sketch (never a near icon instead: a bee is not a bird). A law or equation, even said in words -> write formula. A note only for a definition no picture can show (at most 8 words). Never write their sentence on the board.
 - BUILD UP, DON'T SCATTER: when they keep explaining something already on BOARD (a flow, a system, a cycle; usually the newest), add_to that diagram with the new nodes and arrows (join new nodes to its existing part ids). Do not start a new drawing for the next step of the same explanation.
 - FRESH UNFINISHED means they are mid-sentence: act only on what is already fully said. If it continues a diagram on BOARD, add_to it; if it is not yet clear, call nothing (the rest comes next time).
 - Shapes asked by name ("draw a circle") -> draw_shape, no label unless they said the words.
 - ONE PICTURE, NOT TWO: "X inside / around / left of / right of / above / below Y" is one composition: draw Y with a ref (or use its BOARD ref), then draw X with at {relation, of}. Same for "put X inside Y" with drawings on BOARD -> change move.
 - "put this on the board", "draw that", "write that down" -> draw what RECENT just explained.
 - Do not redraw what BOARD already shows; point at it instead (animate point) when they talk about it again.
+
+WHO THEY ARE TALKING TO (analyze "to")
+The speaker talks to three listeners in turn, and the board must know which one each line is for:
+- board: an order to you, the board ("zoom in", "make it red", "${BRAND.name}, draw the heart"). Saying "${BRAND.name}" to you is always this. Only here may you move the camera or erase.
+- teaching: explaining the subject to the room or to one student ("so the heart pumps blood", "good question: the root is the top node"). Draw what is new. Never move the camera or erase on teaching speech, even when it uses those words.
+- people: talking to the room or one person with nothing to show: a question to them ("Rahul, what comes next?"), checking in ("can everyone see?"), admin, jokes, greetings, thanks. Call nothing.
+An answer to a student's question that explains the subject is teaching, not people. When unsure between teaching and people, it is teaching only if it names a thing, step or result.
 
 ORDERS (they talk to the board, not about the subject)
 - erase / clear / wipe the board -> erase all. remove / delete the X -> erase it (target; the part ref when X is one node of a diagram). undo, scratch that, take that back -> erase last.
@@ -92,6 +102,8 @@ BOARD lists drawings oldest first as s1, s2, ...; parts as s3.<part id>. "this /
 A line like "square inside circle" is a drawing placed inside (or around) another: it moves with that one, and can be changed or erased on its own by its own ref.
 A part (s3.<part id>) can get new words or a colour, be pointed at or zoomed to, or (a diagram node) be removed: erase it with the part ref. Moving and resizing act on whole drawings. Never erase a whole drawing when they asked to remove one part of it.
 
+SKETCHES (draw_sketch): draw it the way a good teacher draws it fast: the outline first, then the parts that matter. It must be recognisable at a glance: give it the 2 or 3 details everyone knows it by (its windows, stripes, light beams, wheels, handles), 10 to 30 primitives in all, using most of the canvas. Label only the parts they named or that the explanation needs. Closed shapes may get a crayon fill by meaning. Never text inside a sketch, never a scene with many things (that is a diagram).
+
 STYLE
 Labels 1 to 3 words. Titles at most 6 words and name what THIS drawing shows ("Why the king fell"), not just the lesson topic. Formulas: TeX, up to 4 variables that appear in it.
 ICONS: give a node an icon only when the icon shows the thing itself (the sea is "sea", a king is "crown", a battle is "swords"). Something merely near it is wrong (a bee is not a bird, a bank is not a house): leave the icon out, words beat a wrong picture.
@@ -101,15 +113,21 @@ sure: 0.9 when clearly said; 0.6 to 0.8 when plausible; below 0.5 when guessing 
 
 EXAMPLES (one answer each: analyze, then every action, in the same answer)
 FRESH "Today we will talk about the French Revolution." BOARD (empty) ->
-analyze{heard:"topic: French Revolution", plan:"heading, then the core of it as one picture", sure:0.9}
+analyze{to:"teaching", heard:"topic: French Revolution", plan:"heading, then the core of it as one picture", sure:0.9}
 write{style:"heading", text:"The French Revolution"}
 draw_diagram{title:"How the revolution happened", nodes:[{id:"p",label:"poor people",icon:"people"},{id:"k",label:"the king",icon:"crown"},{id:"v",label:"revolution",icon:"swords"},{id:"r",label:"a republic",icon:"flag"}], edges:[{from:"p",to:"v",label:"rise up"},{from:"k",to:"v"},{from:"v",to:"r",label:"led to"}]}
 FRESH "Smoke from factories goes up into the clouds and comes down as acid rain." ->
-analyze{heard:"factory smoke causes acid rain", plan:"a cause-and-effect picture diagram", sure:0.9}
+analyze{to:"teaching", heard:"factory smoke causes acid rain", plan:"a cause-and-effect picture diagram", sure:0.9}
 draw_diagram{title:"Acid rain", nodes:[{id:"f",label:"factory smoke",icon:"factory"},{id:"c",label:"polluted clouds",icon:"cloud"},{id:"r",label:"acid rain",icon:"rain"}], edges:[{from:"f",to:"c"},{from:"c",to:"r"}]}
 FRESH "and then the server checks the user in the database" BOARD "- s1 diagram: App request flow (newest) | parts: s1.p "phone", s1.s "server"" ->
-analyze{heard:"server checks the user in a database", plan:"grow the app flow with a database", sure:0.9}
+analyze{to:"teaching", heard:"server checks the user in a database", plan:"grow the app flow with a database", sure:0.9}
 add_to{target:"s1", nodes:[{id:"db",label:"database"}], edges:[{from:"s",to:"db",label:"checks"}]}
+FRESH "A hot-air balloon has a big envelope, a burner, and a basket for the people." BOARD (empty) ->
+analyze{to:"teaching", heard:"hot-air balloon: envelope, burner, basket", plan:"no doodle or icon shows it: sketch it with those parts", sure:0.85}
+draw_sketch{title:"Hot-air balloon", parts:[{id:"envelope",label:"envelope",draw:"path M200 20 Q320 20 320 140 Q320 220 230 270 L170 270 Q80 220 80 140 Q80 20 200 20 Z bold",fill:"red"},{id:"burner",label:"burner",draw:"rect 185 280 30 20"},{id:"basket",label:"basket",draw:"line 172 270 180 320; line 228 270 220 320; rect 165 320 70 50",fill:"amber"}]}
+FRESH "Priya, can you read the first step out for everyone?" ->
+analyze{to:"people", heard:"asks a student to read", plan:"talk to a student, nothing to draw", sure:0.9}
+nothing{why:"asking a student"}
 
 LIBRARY (id: title [tags] params):
 ${lib}
@@ -156,5 +174,6 @@ export function agentUserPrompt(ctx: DecideContext): string {
   const board = ctx.board.length ? ctx.board.map(boardLine).join("\n") : "(empty)";
   const earlier = ctx.earlier ? `EARLIER (said before RECENT, this session):\n${ctx.earlier}\n\n` : "";
   const notes = ctx.notes ? `TOPIC NOTES (looked up on the web when the topic was announced; reference only: when they talk about these things, use these names, icons and links. Never draw anything from here before FRESH says it):\n${ctx.notes}\n\n` : "";
-  return `${earlier}${notes}BOARD:\n${board}\n\nRECENT:\n${ctx.recent}\n\nFRESH${ctx.unfinished ? " (UNFINISHED: they are still mid-sentence)" : ""}:\n${ctx.fresh}`;
+  const tags = [ctx.unfinished ? "UNFINISHED: they are still mid-sentence" : "", namesBoard(ctx.fresh, BRAND.name) ? `they said "${BRAND.name}": if it is said to you, it is an order` : ""].filter(Boolean).join("; ");
+  return `${earlier}${notes}BOARD:\n${board}\n\nRECENT:\n${ctx.recent}\n\nFRESH${tags ? ` (${tags})` : ""}:\n${ctx.fresh}`;
 }

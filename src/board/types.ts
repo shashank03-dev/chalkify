@@ -4,6 +4,7 @@ import type { ShapeKind } from "@/library/shapes";
 import type { OpeningLook } from "@/demo/opening";
 import type { TeamDrawing } from "@/demo/team";
 import type { Plan } from "./plan";
+import type { Doodle } from "@/library/doodles/engine";
 
 export type Item =
   | { kind: "component"; component: string; version: string; params: Record<string, unknown>; title: string }
@@ -14,6 +15,8 @@ export type Item =
   | { kind: "note"; style: "heading" | "text"; text: string; color?: Tone }
   /** A labelled illustration from the doodle library (src/library/doodles). */
   | { kind: "doodle"; doodle: string; title: string }
+  /** The AI's own line drawing of a thing no doodle, library drawing or icon shows (src/library/sketch.ts). */
+  | { kind: "sketch"; title: string; sketch: Doodle }
   /** A plain shape asked for by name ("draw a circle"), optionally labelled (src/library/shapes.ts). */
   | { kind: "shape"; shape: ShapeKind; title: string; label?: string; color?: Tone }
   /** A demo's opening (src/demo/opening.ts): drawn by the board from the presenter's words, never by the model. */
@@ -25,7 +28,7 @@ export type Item =
   | { kind: "recap"; titles: string[] };
 
 /** Every drawing kind, for checks that must accept all of them (the decide route's board list). */
-export const ITEM_KINDS = ["component", "formula", "diagram", "note", "doodle", "shape", "opening", "team", "closing", "recap"] as const satisfies readonly Item["kind"][];
+export const ITEM_KINDS = ["component", "formula", "diagram", "note", "doodle", "shape", "opening", "team", "closing", "recap", "sketch"] as const satisfies readonly Item["kind"][];
 // Compile error here when a kind is added to Item but not to ITEM_KINDS.
 const _allKinds: Record<Item["kind"], true> = Object.fromEntries(ITEM_KINDS.map((k) => [k, true])) as Record<(typeof ITEM_KINDS)[number], true>;
 void _allKinds;
@@ -124,6 +127,7 @@ export function itemKey(item: Item): string {
     case "note": return `note:${normText(item.text)}`;
     case "diagram": return `diagram:${item.nodes.map((n) => normText(n.label)).join("|")}`;
     case "doodle": return `doodle:${item.doodle}`;
+    case "sketch": return `sketch:${normText(item.title)}`;
     case "shape": return `shape:${item.shape}:${normText(item.label ?? "")}`;
     case "opening": return `opening:${item.look.stage}`;
     case "team": return `team:${item.team.members.map((m) => normText(m.name)).join("|")}`;

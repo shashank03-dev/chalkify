@@ -19,9 +19,9 @@ function nodes(s: FunctionDeclaration["parameters"], out: FunctionDeclaration["p
 }
 
 describe("board tools", () => {
-  it("13 tools, analyze first, every one with a description and an OBJECT schema whose required keys exist", () => {
+  it("14 tools, analyze first, every one with a description and an OBJECT schema whose required keys exist", () => {
     const t = agentTools();
-    expect(t.map((x) => x.name)).toEqual(["analyze", "nothing", "draw_shape", "draw_picture", "draw_diagram", "write", "draw_component", "add_to", "connect", "change", "animate", "camera", "erase"]);
+    expect(t.map((x) => x.name)).toEqual(["analyze", "nothing", "draw_shape", "draw_picture", "draw_diagram", "write", "draw_sketch", "draw_component", "add_to", "connect", "change", "animate", "camera", "erase"]);
     for (const x of t) {
       expect(x.description.length).toBeGreaterThan(10);
       expect(x.parameters.type).toBe("OBJECT");
@@ -71,6 +71,16 @@ describe("board tools", () => {
     expect(u).toBe('BOARD:\n- s1 heading: Forces\n- s2 diagram: Flow (newest, off screen) | parts: s2.u "user"\n\nRECENT:\nr\n\nFRESH (UNFINISHED: they are still mid-sentence):\nf');
     expect(agentUserPrompt(CTX)).toBe("BOARD:\n(empty)\n\nRECENT:\nDraw a circle.\n\nFRESH:\nDraw a circle.");
   });
+  it("the board's name in FRESH is marked as a likely order, with the half-sentence mark when both apply", () => {
+    expect(agentUserPrompt({ ...CTX, fresh: "Chalkify, zoom in" })).toContain('FRESH (they said "Chalkify": if it is said to you, it is an order):\nChalkify, zoom in');
+    expect(agentUserPrompt({ ...CTX, fresh: "chalkify draw the", unfinished: true })).toContain('FRESH (UNFINISHED: they are still mid-sentence; they said "Chalkify"');
+  });
+  it("analyze asks who FRESH is said to, and the prompt explains the three listeners", () => {
+    const a = agentTools().find((t) => t.name === "analyze")!;
+    expect(a.parameters.required).toContain("to");
+    expect(a.parameters.properties!.to!.enum).toEqual(["board", "teaching", "people"]);
+    expect(agentPrompt()).toContain("WHO THEY ARE TALKING TO");
+  });
 });
 
 describe("askAgent", () => {
@@ -82,7 +92,7 @@ describe("askAgent", () => {
       const body = JSON.parse(String(init!.body));
       expect(body.toolConfig).toEqual({ functionCallingConfig: { mode: "ANY" } });
       expect(body.generationConfig).toEqual(AGENT_GENERATION);
-      expect(body.tools[0].functionDeclarations).toHaveLength(13);
+      expect(body.tools[0].functionDeclarations).toHaveLength(14);
       expect(body.systemInstruction.parts).toEqual([{ text: agentPrompt() }]); // no pack: the shared prompt alone, unchanged
       return answer([fc("analyze", { heard: "x", plan: "y", sure: 1 }), fc("draw_shape", { shape: "circle" }), { text: "ignored" }]);
     });

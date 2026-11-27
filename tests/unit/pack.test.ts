@@ -224,7 +224,10 @@ describe("keyterms for speech recognition", () => {
     p.team = [{ name: "Asha Rao", saidAs: "ah sha" }, { name: "Ben" }];
     const k = keytermsOf(p, KEYTERMS);
     expect(k.slice(0, KEYTERMS.length)).toEqual([...KEYTERMS]);
-    expect(k.slice(KEYTERMS.length, KEYTERMS.length + 6)).toEqual(["Chalkify", "chalk if eye", "Asha Rao", "ah sha", "Ben", "chalkified"]);
+    // The product here is the board's own name, already the first keyterm: not sent twice.
+    expect(KEYTERMS[0]).toBe("Chalkify");
+    expect(k.filter((t) => t === "Chalkify")).toHaveLength(1);
+    expect(k.slice(KEYTERMS.length, KEYTERMS.length + 5)).toEqual(["chalk if eye", "Asha Rao", "ah sha", "Ben", "chalkified"]);
     expect(k).toContain("App server");
     expect(k.filter((t) => t.toLowerCase() === "deepgram")).toHaveLength(1);
   });

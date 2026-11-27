@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { grounded, isDestructive, NOTHING, parsePlan, PLAN, type ToolCall } from "@/board/plan";
+import { byAddressee, grounded, isDestructive, namesBoard, NOTHING, parsePlan, PLAN, type ToolCall } from "@/board/plan";
 import type { BoardItem } from "@/board/types";
 import { SESSION } from "@/board/session";
 
@@ -237,5 +237,42 @@ describe("parsePlan: a new drawing named by the board number it will get", () =>
     expect(steps([call("draw_shape", { shape: "circle", ref: "c" }), call("draw_shape", { shape: "square", at: { relation: "inside", of: "s3" } })])[1]).toEqual({ do: "draw", item: { kind: "shape", shape: "square", title: "square" }, at: { relation: "inside", of: { ref: "c" } } });
     expect(steps([call("draw_shape", { shape: "circle" }), call("draw_shape", { shape: "square", at: { relation: "inside", of: "s4" } })])).toHaveLength(1);
     expect(steps([call("animate", { target: "s3.a", motion: "point" })])).toEqual([]);
+  });
+});
+
+describe("who it was said to", () => {
+  const draw = { name: "draw_shape", args: { shape: "circle" } };
+  const erase = { name: "erase", args: { what: "all" } };
+  const zoom = { name: "camera", args: { op: "zoom_in" } };
+  const an = (to?: string) => ({ name: "analyze", args: { heard: "x", plan: "y", sure: 0.9, ...(to ? { to } : {}) } });
+  it("analyze's `to` is kept when valid and dropped when not", () => {
+    expect(parsePlan([an("people")], []).to).toBe("people");
+    expect(parsePlan([an("the class")], []).to).toBeUndefined();
+    expect(parsePlan([an()], []).to).toBeUndefined();
+  });
+  it("talk to people draws nothing; teaching keeps drawings but drops the camera and erasing; an order keeps all", () => {
+    expect(byAddressee(parsePlan([an("people"), draw], []), false).steps).toEqual([]);
+    expect(byAddressee(parsePlan([an("teaching"), draw, erase, zoom, { name: "erase", args: { what: "last" } }], []), false).steps.map((s) => s.do)).toEqual(["draw", "erase"]);
+    expect(byAddressee(parsePlan([an("board"), draw, erase, zoom], []), false).steps).toHaveLength(3);
+    expect(byAddressee(parsePlan([an(), draw, erase], []), false).steps).toHaveLength(2); // the model did not say: as before
+  });
+  it("saying the board's name makes it an order, whatever the model judged", () => {
+    expect(byAddressee(parsePlan([an("teaching"), zoom], []), true).steps).toHaveLength(1);
+    expect(byAddressee(parsePlan([an("people"), draw], []), true).steps).toHaveLength(1);
+  });
+  it("namesBoard matches the whole name only, any case", () => {
+    expect(namesBoard("Chalkify, zoom in", "Chalkify")).toBe(true);
+    expect(namesBoard("ok chalkify erase it", "Chalkify")).toBe(true);
+    expect(namesBoard("chalkified the board", "Chalkify")).toBe(false);
+    expect(namesBoard("zoom in", "Chalkify")).toBe(false);
+  });
+});
+
+describe("toPlan applies who it was said to", () => {
+  it("teaching speech can't zoom; the same words with the board's name can", async () => {
+    const { toPlan } = await import("@/server/gemini");
+    const calls = [{ name: "analyze", args: { to: "teaching", heard: "x", plan: "y", sure: 0.9 } }, { name: "camera", args: { op: "zoom_in" } }];
+    expect(toPlan(calls, { recent: "zoom in on a cell", fresh: "zoom in on a cell", board: [] }).steps).toEqual([]);
+    expect(toPlan(calls, { recent: "Chalkify zoom in", fresh: "Chalkify zoom in", board: [] }).steps).toEqual([{ do: "camera", op: "zoom_in" }]);
   });
 });

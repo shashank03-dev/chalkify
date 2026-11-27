@@ -14,6 +14,7 @@ import { boilMarkup, MOTION } from "@/canvas/animation/motion";
 import { flowSvg, MOVES, moveTiming, WIGGLE, type FlowEdge } from "@/canvas/animation/meaning";
 import { sketchPath, toneHex, type Tone } from "@/library/design";
 import { renderDoodle } from "@/library/doodles";
+import { renderDoodleData } from "@/library/doodles/engine";
 import { renderShape, type ShapeKind } from "@/library/shapes";
 import { openingLookOf, openingProps, openingSvg, type OpeningLook } from "@/demo/opening";
 import { teamSvg, type TeamDrawing } from "@/demo/team";
@@ -127,6 +128,13 @@ export function buildShape(item: Item, seed: string): Built | null {
       // Same box HandwritingText draws into (it pads by one font size wide, 0.3 tall).
       const w = Math.ceil(l.width + fontPx), h = Math.ceil(l.height + fontPx * 0.3);
       return { type: SHAPE_TYPES.hand, props: { text: item.text, w, h, fontPx, fontUrl: "", ai: true, seed }, w, h, ...(item.color ? { tone: item.color } : {}) };
+    }
+    case "sketch": {
+      // The AI's own drawing: the doodle engine, so it draws on and boils like the library's doodles.
+      const v = Array.from({ length: MOTION.boilVariants }, (_, i) => renderDoodleData(item.sketch, { seed, variant: i, labels: true }));
+      const d = v[0]!;
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${d.w}" height="${d.h}" viewBox="0 0 ${d.w} ${d.h}" aria-label="${item.title.replace(/[<>&"]/g, "")}">${boilMarkup(v.map((x) => x.svg))}</svg>`;
+      return { type: SHAPE_TYPES.freeform, props: { svg, w: d.w, h: d.h, ai: true }, w: d.w, h: d.h, parts: d.parts.map(({ id, label, bbox }) => ({ id, label, bbox })) };
     }
     case "doodle": {
       // Labelled, with the 3 seeded boil variants; size and part boxes are the same in every variant.
@@ -368,11 +376,11 @@ export class TldrawBoardPort implements BoardPort {
     return this.slot(b?.w ?? 320, b?.h ?? 220);
   }
 
-  /** Round drawings (a circle, a star, a doodle) have less room inside their box than a square or a diagram. */
+  /** Round drawings (a circle, a star, a doodle or sketch) have less room inside their box than a square or a diagram. */
   private isRound(s: TLShape | undefined): boolean {
     const src = s?.meta.source as Source | undefined;
     if (src?.kind === "shape") return ["circle", "ellipse", "diamond", "triangle", "hexagon", "star"].includes(src.shape);
-    return s?.meta.ai_kind === "doodle";
+    return s?.meta.ai_kind === "doodle" || s?.meta.ai_kind === "sketch";
   }
 
   create(item: Item, at?: PortPlacement): string | null {

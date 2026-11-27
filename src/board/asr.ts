@@ -1,6 +1,7 @@
 // Browser speech-to-text: Deepgram nova-3 over a WebSocket authorised by a 30 s token from /api/asr/token.
 // Every frame is sent while the socket is open: Deepgram needs the silence to end a sentence
 // (verified 2026-11-24: VAD-gated audio produced no speech_final and no UtteranceEnd at all).
+import { BRAND } from "@/config/brand";
 
 export interface WsLike {
   readonly readyState: number;
@@ -36,8 +37,8 @@ export const ASR = {
   bufferFrames: 100,
 } as const;
 
-/** Board orders, boosted with nova-3 keyterm prompting so "zoom in" isn't heard as "zoomin" or "zoo min". */
-export const KEYTERMS = ["zoom in", "zoom out", "erase the board", "clear the board", "scratch that", "highlight", "go back"];
+/** The board's name (so "Chalkify, zoom in" is heard as its name) and its orders, boosted with nova-3 keyterm prompting so "zoom in" isn't heard as "zoomin" or "zoo min". */
+export const KEYTERMS = [BRAND.name, "zoom in", "zoom out", "erase the board", "clear the board", "scratch that", "highlight", "go back"];
 
 /** The socket address with these keyterms (the board's orders, plus a Demo Pack's names when one is loaded). */
 export const deepgramUrl = (keyterms: readonly string[]) =>

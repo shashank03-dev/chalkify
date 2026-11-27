@@ -469,7 +469,7 @@ export class BoardSession {
     // a picture titled with the tagline) is dropped, so they are never drawn twice. Only words and pictures: a diagram
     // is content even when its title is the topic's (seen live: the "How it listens" system diagram).
     const echo = this.openingEcho();
-    if (echo) plan = { ...plan, steps: plan.steps.filter((s) => s.do !== "draw" || (s.item.kind !== "note" && s.item.kind !== "doodle") || !echo(itemTitle(s.item))) };
+    if (echo) plan = { ...plan, steps: plan.steps.filter((s) => s.do !== "draw" || (s.item.kind !== "note" && s.item.kind !== "doodle" && s.item.kind !== "sketch") || !echo(itemTitle(s.item))) };
     if (!plan.steps.length) return false;
     if (plan.sure < SESSION.minSure) {
       this.report(said, [{ k: "unsure" }]);
@@ -615,7 +615,7 @@ export class BoardSession {
     // run: "So, try Chalkify today" named the product and started an opening at the very end).
     const cl = this.demo.closing;
     const underway = this.topicNow !== null || this.closingStarted || (!!cl && closingSaid(cl, said)) ||
-      this.d.board.items().some((i) => ["diagram", "doodle", "component", "formula"].includes(i.kind));
+      this.d.board.items().some((i) => ["diagram", "doodle", "sketch", "component", "formula"].includes(i.kind));
     if (!at && underway) return;
     const steps = openingSteps(c, at, said);
     steps.forEach((stage, i) => {

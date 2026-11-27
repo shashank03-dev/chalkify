@@ -331,6 +331,32 @@ test.describe("with a working mic", () => {
     await page.screenshot({ path: "test-results/picture-diagram-board.png" });
   });
 
+  test("the AI's own sketch draws on the real board with its labels, and Z takes it back", async ({ page }) => {
+    // A sketch as the server sends it (buildSketch output, src/library/sketch.ts): doodle data in JSON.
+    const kite = { id: "sketch-kite", title: "Kite", tags: [], w: 250, h: 400, parts: [
+      { id: "sail", label: "sail", draw: [["p", "M125 12 L238 150 L125 388 L12 150 Z", { f: "red", w: "bold" }]] },
+      { id: "spar", label: "cross bar", draw: [["l", 12, 150, 238, 150]] },
+    ] };
+    await fakeDeepgram(page);
+    await mockRoutes(page, [plan(0.9, draw({ kind: "sketch", title: "Kite", sketch: kite }))]);
+    await startListening(page);
+    await say(page, "A kite has a sail and a cross bar.");
+    await expect.poll(() => aiShapes(page)).toEqual(["chalk-freeform"]);
+    const svg = await page.evaluate(() => {
+      const ed = (window as unknown as { __chalkEditor: { getCurrentPageShapes(): { type: string; props: { svg?: string } }[] } }).__chalkEditor;
+      return ed.getCurrentPageShapes()[0]!.props.svg!;
+    });
+    expect(svg).toContain('data-part="sail"');
+    expect(svg).toContain('data-label="spar"');
+    expect(svg).toContain('aria-label="Kite"');
+    await expect(page.getByText("Drew Kite")).toBeVisible();
+    await page.waitForTimeout(2000); // let the draw-on finish
+    await page.screenshot({ path: "test-results/sketch-board.png" });
+    await page.locator("body").click({ position: { x: 5, y: 400 } });
+    await page.keyboard.press("z");
+    await expect.poll(() => aiShapes(page)).toEqual([]);
+  });
+
   test("one sentence with a law and a setup: both drawn, and the camera frames both", async ({ page }) => {
     const two = plan(0.95, draw({ kind: "formula", tex: "F = m a", variables: [{ symbol: "F", meaning: "net force" }, { symbol: "m", meaning: "mass" }, { symbol: "a", meaning: "acceleration" }], title: "F = ma" }), draw(blockItem));
     await fakeDeepgram(page);

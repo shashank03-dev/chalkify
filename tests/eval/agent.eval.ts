@@ -1,4 +1,5 @@
-// Tool-calling decision eval: real Gemini with the board tools (tools.ts), labelled sentences (teaching, orders,
+// Tool-calling decision eval: a real model (any provider in .env.local; PROVIDER=gemini|anthropic|groq|openai|
+// openrouter|ollama and MODEL=<id> pick one, default the lane the server tries first) with the board tools (tools.ts), labelled sentences (teaching, orders,
 // shapes and composition, growing a diagram, motion, half sentences, no invention).
 // Run: npm run eval:agent   (RUNS=2 to repeat, ONLY=<regex> for a subset; report in test-results/eval-agent.txt and kept
 // in logs/eval/)
@@ -10,6 +11,7 @@ import { askAgent } from "@/server/agent";
 import { toPlan } from "@/server/gemini";
 import { SESSION } from "@/board/session";
 import { PackStore } from "@/server/packs";
+import { lanesFromEnv } from "@/server/pool";
 
 type Row = [string, string] | [string, string, [string, string][]];
 interface Case { say: string; board?: Row[]; want: string; recent?: string; earlier?: string; unfinished?: boolean; pack?: string; notes?: string; check?: (p: Plan) => string | null }
@@ -69,6 +71,15 @@ const CASES: Case[] = [
   { say: "Make the tree a bit bigger so the back row can see it.", board: LESSON, want: "change:bigger:s2" },
   { say: "Scratch that, remove the last drawing.", board: [["formula", "Speed"]], want: "erase:last" },
   { say: "Now we erase the error term from both sides of the equation.", board: LESSON, want: "nothing|formula|note" },
+  // Who it is said to (added 2026-11-27)
+  { say: "Chalkify, zoom in on the formula.", board: LESSON, want: "camera:zoom_to:s3(\\.v\\d)?" },
+  { say: "Zoom in on a cell and you will see the nucleus right in the middle.", board: LESSON, want: "nothing|doodle|picture|diagram|component|sketch" },
+  { say: "Priya, can you read the first line out loud for everyone?", board: LESSON, want: "nothing" },
+  { say: "Good question Arjun, the root is simply the topmost node of the tree.", board: LESSON, want: "nothing|animate:point:s2\\.root|change:label:s2\\.root" },
+  { say: "Can everyone at the back see the board clearly?", board: LESSON, want: "nothing" },
+  // Its own drawings (added 2026-11-27): no doodle, library drawing or icon shows these
+  { say: "A hot-air balloon has a huge envelope, a burner, and a basket hanging underneath.", want: "sketch|heading\\+sketch(@below)?" },
+  { say: "The acoustic guitar has a hollow body, a long neck and six strings.", want: "sketch|heading\\+sketch(@below)?" },
   { say: "Focus on the tree diagram.", board: LESSON, want: "camera:zoom_to:s2(\\.\\w+)?" },
   // Shapes and one picture, not two
   { say: "Draw a circle.", want: "shape", check: noLabel },
@@ -95,11 +106,11 @@ const CASES: Case[] = [
   { notes: WATER_NOTES, say: "The sun heats the sea and the water rises into the clouds.", board: [["note", "The water cycle"]], want: "(picture|diagram|doodle|component)(@below)?|add_to:s\\d", check: onlySaid(/precip|rain|river|lake/i) },
   { notes: WATER_NOTES, say: "First, the sun heats the sea.", board: [["note", "The water cycle"]], want: "(picture|diagram)(@below)?", check: onlySaid(/cloud|vapou?r|precip|rain|river|lake/i) },
   // Product demo with a Demo Pack (demo-packs/chalkify.json): prepared parts, drawn only when named
-  { pack: "chalkify", say: "Everything starts with me, the speaker, talking to the browser.", want: "picture", check: parts({ presenter: ["Presenter", "person"], browser: ["Browser", "computer"] }) },
-  { pack: "chalkify", say: "Then the browser streams your audio to Deepgram.", board: LISTEN, want: "add_to:s1", check: parts({ deepgram: ["Deepgram", "cloud"] }, (p) => (p.steps.some((s) => s.do === "add_to" && s.edges.some((e) => e.from === "browser" && e.to === "deepgram")) ? null : "no arrow browser -> deepgram")) },
+  { pack: "chalkify", say: "Everything starts with me, the speaker, talking to the browser.", want: "picture", check: parts({ presenter: ["Presenter", "person"], browser: ["Browser", "browser"] }) },
+  { pack: "chalkify", say: "Then the browser streams your audio to Deepgram.", board: LISTEN, want: "add_to:s1", check: parts({ deepgram: ["Deepgram", "mic"] }, (p) => (p.steps.some((s) => s.do === "add_to" && s.edges.some((e) => e.from === "browser" && e.to === "deepgram")) ? null : "no arrow browser -> deepgram")) },
   { pack: "chalkify", say: "The browser is where everything happens for you.", board: LISTEN, want: "nothing|animate:\\w+:s1(\\.browser)?|camera:zoom_to:s1(\\.browser)?", check: parts({}) },
   { pack: "chalkify", say: "So what happens when I speak, from my voice to a drawing?", board: SYSTEM, want: "animate:flow:s1" },
-  { pack: "chalkify", say: "Then the app server asks jiminy what to draw.", board: [["diagram", "How Chalkify works", [["presenter", "Presenter"], ["browser", "Browser"], ["server", "App server"]]]], want: "add_to:s1", check: parts({ gemini: ["Gemini", "bulb"] }) },
+  { pack: "chalkify", say: "Then the app server asks jiminy what to draw.", board: [["diagram", "How Chalkify works", [["presenter", "Presenter"], ["browser", "Browser"], ["server", "App server"]]]], want: "add_to:s1", check: parts({ gemini: ["Gemini", "chip"] }) },
   // A drawing inside another is its own line; a part is never widened to the whole drawing
   { say: "Make the square red.", board: COMPOSED, want: "change:color:s2" },
   { say: "Erase the square.", board: COMPOSED, want: "erase:it:s2" },
@@ -145,8 +156,12 @@ function summary(p: Plan, board: BoardItem[]): string {
 
 it("agent decision quality", async () => {
   const env = Object.fromEntries(fs.readFileSync(".env.local", "utf8").split("\n").filter((l) => l.includes("=") && !l.startsWith("#")).map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
-  const keys = (env.GEMINI_API_KEYS ?? env.GEMINI_API_KEY ?? "").split(",").map((k) => k.trim()).filter(Boolean);
-  const model = process.env.MODEL ?? "gemini-3.5-flash-lite";
+  // The lanes the server would build; PROVIDER and MODEL narrow them (the eval spreads calls over the keys left).
+  // Default: the first lane's model (the one the server tries first).
+  const all = lanesFromEnv(env).filter((l) => !process.env.PROVIDER || l.id.startsWith(process.env.PROVIDER));
+  const lanes = all.filter((l) => l.model === (process.env.MODEL ?? all[0]?.model));
+  if (!lanes.length) throw new Error("no lane for PROVIDER/MODEL: set that provider's key (and models) in .env.local");
+  const model = `${lanes[0]!.id.split("/")[0]!.replace(/^k\d+$/, "gemini").replace(/\d+$/, "")} ${lanes[0]!.model}`;
   const runs = Number(process.env.RUNS ?? 1);
   const only = process.env.ONLY ? new RegExp(process.env.ONLY, "i") : null;
   const out: string[] = [];
@@ -160,11 +175,11 @@ it("agent decision quality", async () => {
       let calls: { name: string; args: unknown }[] | null = null, turns = 0;
       const why: string[] = []; // failed attempts, in the pool's terms
       for (let attempt = 0; attempt < 3 && !calls; attempt++) {
-        const key = keys[call++ % keys.length]!; // spread over the keys (separate projects), like the pool
+        const lane = lanes[call++ % lanes.length]!; // spread over the keys (separate projects), like the pool
         const loaded = c.pack ? await packs.load(c.pack) : null;
         if (loaded && !loaded.ok) throw new Error(`pack ${c.pack}: ${loaded.problems.join("; ")}`);
         const notes = process.env.NO_NOTES ? undefined : c.notes;
-        const a = await askAgent({ recent: c.recent ?? c.say, fresh: c.say, board, ...(c.earlier ? { earlier: c.earlier } : {}), ...(notes ? { notes } : {}), ...(c.unfinished ? { unfinished: true } : {}) }, { key, model }, fetch, AbortSignal.timeout(20000), undefined, loaded?.ok ? loaded.brief : undefined);
+        const a = await askAgent({ recent: c.recent ?? c.say, fresh: c.say, board, ...(c.earlier ? { earlier: c.earlier } : {}), ...(notes ? { notes } : {}), ...(c.unfinished ? { unfinished: true } : {}) }, lane, fetch, AbortSignal.timeout(20000), undefined, loaded?.ok ? loaded.brief : undefined);
         if (a.ok) ({ calls, turns } = a);
         else { why.push(a.kind); await new Promise((res) => setTimeout(res, 1500)); }
       }

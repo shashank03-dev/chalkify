@@ -1,4 +1,6 @@
-// Pool of Gemini "lanes" (one API key x one model) with our own rate limiting, so calls spread over every key and
+import type { ProviderKind } from "./providers";
+
+// Pool of model "lanes" (one API key x one model) with our own rate limiting, so calls spread over every key and
 // model and we stop before Google says no instead of after.
 // - Free quota is counted per Google Cloud project and per model: keys from the same project share it, so only keys
 //   from different projects add capacity. Our counters can't see that sharing; a real 429 still parks the lane.
@@ -32,6 +34,13 @@ export interface Lane {
   keyIx: number;
   model: string;
   rank: number;
+  /** Which API the lane speaks (providers.ts); none = Gemini. */
+  provider?: ProviderKind;
+  /** An OpenAI-compatible API's root (".../v1"). */
+  baseUrl?: string;
+  /** This lane's own request limits; none = Gemini's free tier (POOL.rpm, POOL.rpd). */
+  rpm?: number;
+  rpd?: number;
 }
 
 export type Outcome = "ok" | "busy" | "quota_day" | "quota_minute" | "dead";
@@ -68,7 +77,7 @@ export class Pool {
 
   private usable(l: Lane): boolean {
     const s = this.state(l);
-    return s.spentDay !== s.day && s.coolUntil <= this.now() && s.minute.length < POOL.rpm && s.dayCount < POOL.rpd;
+    return s.spentDay !== s.day && s.coolUntil <= this.now() && s.minute.length < (l.rpm ?? POOL.rpm) && s.dayCount < (l.rpd ?? POOL.rpd);
   }
 
   /**
@@ -128,14 +137,75 @@ export class Pool {
   allSpent(): boolean {
     return this.lanes.every((l) => {
       const s = this.state(l);
-      return s.spentDay === s.day || s.dayCount >= POOL.rpd;
+      return s.spentDay === s.day || s.dayCount >= (l.rpd ?? POOL.rpd);
     });
   }
 }
 
-/** Builds lanes from GEMINI_API_KEYS (comma separated) plus GEMINI_API_KEY; GEMINI_MODEL, if set, goes first. */
-export function lanesFromEnv(env: { GEMINI_API_KEYS?: string; GEMINI_API_KEY?: string; GEMINI_MODEL?: string }): Lane[] {
-  const keys = [...new Set([...(env.GEMINI_API_KEYS ?? "").split(","), env.GEMINI_API_KEY ?? ""].map((k) => k.trim()).filter(Boolean))];
-  const models = [...new Set([env.GEMINI_MODEL?.trim() || MODELS[0], ...MODELS])];
-  return models.flatMap((model, rank) => keys.map((key, keyIx) => ({ id: `k${keyIx + 1}/${model}`, key, keyIx, model, rank })));
+/** The keys and model settings lanesFromEnv reads (all optional; a provider is on when its key is set). */
+export interface LaneEnv {
+  GEMINI_API_KEYS?: string;
+  GEMINI_API_KEY?: string;
+  GEMINI_MODEL?: string;
+  ANTHROPIC_API_KEY?: string;
+  ANTHROPIC_MODELS?: string;
+  OPENAI_API_KEY?: string;
+  OPENAI_MODELS?: string;
+  OPENAI_BASE_URL?: string;
+  GROQ_API_KEY?: string;
+  GROQ_MODELS?: string;
+  OPENROUTER_API_KEY?: string;
+  OPENROUTER_MODELS?: string;
+  OLLAMA_URL?: string;
+  OLLAMA_MODELS?: string;
+  /** Which providers go first, comma separated (default: gemini, anthropic, groq, openai, openrouter, ollama). */
+  LLM_ORDER?: string;
+  /** Requests a minute and a day for every non-Gemini lane (default 120 and 20000: paid tiers). */
+  LLM_RPM?: string;
+  LLM_RPD?: string;
+}
+
+type Source = { name: string; provider: ProviderKind; keys: string[]; models: string[]; baseUrl?: string; free?: boolean };
+
+const list = (s: string | undefined) => [...new Set((s ?? "").split(",").map((x) => x.trim()).filter(Boolean))];
+const num = (s: string | undefined, d: number) => (s && Number.isFinite(Number(s)) && Number(s) > 0 ? Number(s) : d);
+
+/** Fast Claude by default (Claude Haiku 5.5): a board answer needs speed far more than depth. */
+export const DEFAULT_CLAUDE = "claude-haiku-5-5";
+
+/**
+ * Builds every lane: one per key x model, for each provider whose key is set.
+ * - Gemini: GEMINI_API_KEYS (comma separated) plus GEMINI_API_KEY; GEMINI_MODEL, if set, goes first. Free-tier limits.
+ * - Claude: ANTHROPIC_API_KEY, ANTHROPIC_MODELS (default claude-haiku-5-5).
+ * - OpenAI-compatible: OPENAI_API_KEY + OPENAI_MODELS (OPENAI_BASE_URL for any other compatible API), GROQ_API_KEY +
+ *   GROQ_MODELS, OPENROUTER_API_KEY + OPENROUTER_MODELS, OLLAMA_MODELS (+ OLLAMA_URL; no key). Their model names change
+ *   too often to guess, so these need their MODELS set.
+ * Rank (which lane is tried first) follows LLM_ORDER, then the model order within the provider.
+ */
+export function lanesFromEnv(env: LaneEnv): Lane[] {
+  const sources: Source[] = [
+    { name: "gemini", provider: "gemini", keys: list([env.GEMINI_API_KEYS, env.GEMINI_API_KEY].filter(Boolean).join(",")), models: [...new Set([env.GEMINI_MODEL?.trim() || MODELS[0], ...MODELS])], free: true },
+    { name: "anthropic", provider: "anthropic", keys: list(env.ANTHROPIC_API_KEY), models: list(env.ANTHROPIC_MODELS).length ? list(env.ANTHROPIC_MODELS) : [DEFAULT_CLAUDE] },
+    { name: "groq", provider: "openai", keys: list(env.GROQ_API_KEY), models: list(env.GROQ_MODELS), baseUrl: "https://api.groq.com/openai/v1" },
+    { name: "openai", provider: "openai", keys: list(env.OPENAI_API_KEY), models: list(env.OPENAI_MODELS), baseUrl: env.OPENAI_BASE_URL?.trim() || "https://api.openai.com/v1" },
+    { name: "openrouter", provider: "openai", keys: list(env.OPENROUTER_API_KEY), models: list(env.OPENROUTER_MODELS), baseUrl: "https://openrouter.ai/api/v1" },
+    // Ollama needs no key: one keyless "key" when its models are named.
+    { name: "ollama", provider: "openai", keys: list(env.OLLAMA_MODELS).length ? [""] : [], models: list(env.OLLAMA_MODELS), baseUrl: `${(env.OLLAMA_URL?.trim() || "http://127.0.0.1:11434").replace(/\/+$/, "").replace(/\/v1$/, "")}/v1` },
+  ];
+  const order = [...list(env.LLM_ORDER).map((x) => x.toLowerCase()), "gemini", "anthropic", "groq", "openai", "openrouter", "ollama"];
+  sources.sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name));
+  const rpm = num(env.LLM_RPM, 120), rpd = num(env.LLM_RPD, 20_000);
+  const lanes: Lane[] = [];
+  let keyBase = 0, rankBase = 0;
+  for (const s of sources) {
+    if (!s.keys.length || !s.models.length) continue;
+    s.models.forEach((model, m) => s.keys.forEach((key, k) => {
+      // Gemini keeps its old ids (k1/model) so lane logs read as before.
+      const id = s.name === "gemini" ? `k${k + 1}/${model}` : `${s.name}${s.keys.length > 1 ? k + 1 : ""}/${model}`;
+      lanes.push({ id, key, keyIx: keyBase + k, model, rank: rankBase + m, ...(s.provider !== "gemini" ? { provider: s.provider } : {}), ...(s.baseUrl ? { baseUrl: s.baseUrl } : {}), ...(s.free ? {} : { rpm, rpd }) });
+    }));
+    keyBase += s.keys.length;
+    rankBase += s.models.length;
+  }
+  return lanes;
 }

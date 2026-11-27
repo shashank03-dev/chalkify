@@ -7,6 +7,7 @@ import { TONE_NAMES } from "@/library/design";
 import { doodleCatalog } from "@/library/doodles";
 import { ICON_IDS } from "@/library/icons";
 import { SHAPE_KINDS } from "@/library/shapes";
+import { buildSketch, SKETCH } from "@/library/sketch";
 import { resolveComponent } from "./catalog";
 import { LIMITS, resolveRef } from "./decision";
 import type { BoardItem, Item, Target } from "./types";
@@ -21,6 +22,12 @@ export const CAMERA_OPS = ["zoom_to", "zoom_in", "zoom_out", "zoom_fit", "back"]
 export type CameraOp = (typeof CAMERA_OPS)[number];
 export const ERASE = ["it", "all", "last"] as const;
 export const SIZES = ["bigger", "smaller"] as const;
+/**
+ * Who FRESH is said to: board = an order to Chalkify itself; teaching = explaining the subject to the room (draw what
+ * is new); people = talking to the room or one person with nothing to show (a question to a student, admin, an aside).
+ */
+export const ADDRESSEES = ["board", "teaching", "people"] as const;
+export type Addressee = (typeof ADDRESSEES)[number];
 
 /**
  * Steps kept per answer, nodes per add_to, nodes per diagram. `unanalyzed`: how sure an answer counts as when it
@@ -50,6 +57,8 @@ export interface Plan {
   plan: string;
   /** 0..1. Not trusted on its own: every step is still checked. */
   sure: number;
+  /** Who it was said to, as the model judged it (analyze). Unset: the model did not say. */
+  to?: Addressee;
   steps: Step[];
 }
 
@@ -72,7 +81,7 @@ const iconOf = (s: string | undefined) => (s && ICON_IDS.has(slug(s)) ? slug(s) 
 const cleanNode = (n: z.infer<typeof node>): DiagramNode => ({ id: n.id, label: n.label, ...(iconOf(n.icon) ? { icon: iconOf(n.icon) } : {}), ...(n.color ? { color: n.color } : {}) });
 const cleanEdge = (e: z.infer<typeof edge>): DiagramEdge => (e.label ? { from: e.from, to: e.to, label: e.label } : { from: e.from, to: e.to });
 
-const Analyze = z.object({ heard: z.string().catch(""), plan: z.string().catch(""), sure: z.number().catch(0) });
+const Analyze = z.object({ heard: z.string().catch(""), plan: z.string().catch(""), sure: z.number().catch(0), to: z.enum(ADDRESSEES).optional().catch(undefined) });
 const DrawShape = z.object({ ref, shape: z.enum(SHAPE_KINDS), label: opt(LIMITS.label), color, at });
 const DrawPicture = z.object({ ref, picture: z.string(), label: opt(LIMITS.label), title: opt(LIMITS.title), at });
 const DrawDiagram = z.object({ ref, title: str(LIMITS.title), nodes: z.array(node).min(1).max(PLAN.maxNodes), edges: z.array(edge).max(LIMITS.edges).catch([]).optional(), color, at });
@@ -81,6 +90,8 @@ const Write = z.object({
   variables: z.array(z.object({ symbol: str(LIMITS.symbol), meaning: str(LIMITS.meaning) })).max(LIMITS.variables).catch([]).optional(),
 });
 const DrawComponent = z.object({ ref, component: z.string(), params_json: z.string().optional().catch(undefined), title: opt(LIMITS.title), at });
+const SketchPart = z.object({ id: z.string().trim().max(40).catch(""), label: z.string().trim().max(SKETCH.maxLabel * 2).catch(""), draw: z.string().max(4000), fill: z.string().optional().catch(undefined) });
+const DrawSketch = z.object({ ref, title: str(LIMITS.title), parts: z.array(z.unknown()).min(1).transform((xs) => xs.slice(0, SKETCH.maxParts).flatMap((x) => { const r = SketchPart.safeParse(x); return r.success ? [r.data] : []; })), at });
 const AddTo = z.object({ target: z.string(), nodes: z.array(node).max(PLAN.maxAddNodes).catch([]).optional(), edges: z.array(edge).max(LIMITS.edges).catch([]).optional() });
 const Connect = z.object({ from: z.string(), to: z.string(), label: opt(LIMITS.label) });
 const Change = z.object({ target: z.string(), move: at, size: z.enum(SIZES).optional().catch(undefined), color, label: opt(LIMITS.note) });
@@ -186,7 +197,7 @@ export function parsePlan(calls: ToolCall[], board: BoardItem[], said?: { text: 
     switch (call.name) {
       case "analyze": {
         const p = Analyze.safeParse(a);
-        if (p.success) Object.assign(plan, { heard: p.data.heard, plan: p.data.plan, sure: Math.min(1, Math.max(0, p.data.sure)) });
+        if (p.success) Object.assign(plan, { heard: p.data.heard, plan: p.data.plan, sure: Math.min(1, Math.max(0, p.data.sure)), ...(p.data.to ? { to: p.data.to } : {}) });
         continue;
       }
       case "nothing": continue;
@@ -216,6 +227,12 @@ export function parsePlan(calls: ToolCall[], board: BoardItem[], said?: { text: 
         const p = DrawComponent.safeParse(a);
         // A DOODLE or ICON id under the library tool ("plant-cell", seen live): draw that picture.
         if (p.success) step = draw(componentItem(p.data) ?? pictureItem(p.data.component, undefined, p.data.title), p.data.ref, p.data.at);
+        break;
+      }
+      case "draw_sketch": {
+        const p = DrawSketch.safeParse(a);
+        const sk = p.success ? buildSketch(p.data.title, p.data.parts) : null;
+        if (p.success && sk) step = draw({ kind: "sketch", title: p.data.title, sketch: sk }, p.data.ref, p.data.at);
         break;
       }
       case "add_to": {
@@ -298,3 +315,21 @@ export function parsePlan(calls: ToolCall[], board: BoardItem[], said?: { text: 
 
 /** Steps that can lose work: only on a confident, direct order. */
 export const isDestructive = (s: Step) => s.do === "erase" && s.what !== "last";
+
+/** The board's name said in these words ("Chalkify, zoom in"): they are speaking to the board. */
+export function namesBoard(text: string, name: string): boolean {
+  return new RegExp(`\\b${name.replace(/[^a-z0-9]/gi, "")}\\b`, "i").test(text);
+}
+
+/**
+ * Keeps only what fits who it was said to. Talk to the people in the room draws nothing. While teaching, the board's
+ * own controls (the camera, erasing) need an order: teaching speech that uses those words ("zoom in on a cell and
+ * you see the nucleus", "we erase the error term") never moves the view or wipes a drawing. Saying the board's name
+ * makes it an order, whatever the model judged.
+ */
+export function byAddressee(plan: Plan, named: boolean): Plan {
+  const to = named ? "board" : plan.to;
+  if (to === "people") return { ...plan, steps: [] };
+  if (to === "teaching") return { ...plan, steps: plan.steps.filter((s) => s.do !== "camera" && !isDestructive(s)) };
+  return plan;
+}

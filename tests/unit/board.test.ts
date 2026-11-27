@@ -14,6 +14,7 @@ import type { Plan } from "@/board/plan";
 import { BoardSession } from "@/board/session";
 import { itemKey, PARTS_MAX, type Item } from "@/board/types";
 import { registry } from "@/library/registry";
+import { buildSketch } from "@/library/sketch";
 import { RateLimiter } from "@/server/guard";
 import { decideHandler } from "@/server/handlers";
 import type { DecideContext } from "@/board/types";
@@ -285,6 +286,16 @@ describe("buildShape", () => {
     expect(d.parts!.map((p) => p.id)).toContain("aorta");
     expect(d.parts!.every((p) => p.bbox!.w > 0)).toBe(true);
     expect(buildShape({ kind: "doodle", doodle: "nope", title: "x" }, "s8")).toBeNull();
+  });
+  it("sketch: the AI's own drawing is drawn like a doodle (3 boil variants, labelled parts with boxes)", () => {
+    const sketch = buildSketch("Kite <x>", [{ id: "sail", label: "sail", draw: "path M200 20 L320 160 L200 360 L80 160 Z", fill: "red" }, { id: "tail", label: "tail", draw: "path M200 360 Q240 380 220 400" }])!;
+    const d = buildShape({ kind: "sketch", title: "Kite <x>", sketch }, "s9")!;
+    expect(d.type).toBe("chalk-freeform");
+    const svg = String(d.props.svg);
+    expect(svg.match(/data-boil-variant=/g)).toHaveLength(3);
+    expect(svg).toContain('aria-label="Kite x"');
+    expect(d.parts!.map((p) => p.id)).toEqual(["sail", "tail"]);
+    expect(d.parts!.every((p) => p.bbox!.w > 0)).toBe(true);
   });
   it("notes: headings are bigger than text, wrap at the max width, and the box fits the text", () => {
     const h = buildShape({ kind: "note", style: "heading", text: "Newton's Second Law" }, "s5")!;

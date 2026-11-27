@@ -21,6 +21,7 @@
     "sheet:diagrams": "vitest run -c vitest.sheet.config.ts tests/sheet/diagrams.sheet.ts"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.14.0",
     "@dagrejs/dagre": "^3.1.3",
     "@tldraw/validate": "5.6.2",
     "lucide-react": "0.468.0",

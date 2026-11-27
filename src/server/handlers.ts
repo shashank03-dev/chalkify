@@ -3,20 +3,18 @@ import { closingCuesOf, openingCuesOf, teamCuesOf } from "@/demo/pack";
 import { z } from "zod";
 import { ITEM_KINDS, PARTS_MAX, SENT } from "@/board/types";
 import { decideWithPool } from "./gemini";
-import type { Pool } from "./pool";
+import type { LaneEnv, Pool } from "./pool";
 import { PACK_NAME, type PackStore } from "./packs";
 import { researchTopic } from "./research";
 import type { TopicNotes } from "@/board/types";
 import { guard, RateLimiter, readJson, GUARD } from "./guard";
 
-export interface Env {
+/** Model keys and settings: see lanesFromEnv (pool.ts). */
+export interface Env extends LaneEnv {
   DEEPGRAM_API_KEY?: string;
   /** SearXNG behind its key gate (docker/search); on Vercel the tunnel address. Unset: no topic research. */
   SEARCH_URL?: string;
   SEARCH_KEY?: string;
-  GEMINI_API_KEY?: string;
-  GEMINI_API_KEYS?: string;
-  GEMINI_MODEL?: string;
 }
 
 export interface Deps {

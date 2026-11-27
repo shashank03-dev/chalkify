@@ -10,6 +10,7 @@ import { z } from "zod";
 import { ICON_IDS, ICONS } from "@/library/icons";
 import type { TopicNotes } from "@/board/types";
 import type { Lane, Pool } from "./pool";
+import { askTools } from "./providers";
 
 export const RESEARCH = { searchMs: 3000, results: 8, modelMs: 6000, lanes: 2 } as const;
 
@@ -80,10 +81,19 @@ ICONS: ${ICONS.map((i) => i.id).join(", ")}
 SOURCES
 ${hits.map((h, i) => `[${i + 1}] ${h.title}: ${h.content}`).join("\n")}`;
 
-/** One structured-output call on a lane; the pool counts it and hears how it went. */
+/** The notes as one tool, for providers without Gemini's structured output (Claude, OpenAI-compatible). */
+const NOTES_TOOL = { name: "notes", description: "Give the whiteboard notes for the topic.", parameters: SCHEMA as unknown as { type: string } };
+
+/** One call on a lane (structured output on Gemini, the notes tool elsewhere); the pool counts it and hears how it went. */
 async function askNotes(lane: Lane, prompt: string, d: Pick<ResearchDeps, "fetchFn" | "pool">): Promise<unknown | null> {
   d.pool.start(lane);
   const t0 = Date.now();
+  if (lane.provider && lane.provider !== "gemini") {
+    const t = await askTools(lane, { system: [], user: prompt, tools: [NOTES_TOOL], maxTokens: 900 }, d.fetchFn, AbortSignal.timeout(RESEARCH.modelMs));
+    const args = t.ok ? t.calls.find((c) => c.name === "notes")?.args : undefined;
+    d.pool.report(lane, t.ok ? (args ? "ok" : "busy") : t.kind, Date.now() - t0);
+    return args ?? null;
+  }
   try {
     const res = await d.fetchFn(`https://generativelanguage.googleapis.com/v1beta/models/${lane.model}:generateContent`, {
       method: "POST",

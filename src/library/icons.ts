@@ -99,6 +99,23 @@ const ART: Record<string, Mark[]> = {
   terminal: [["M8 16 L92 16 L92 84 L8 84 Z", W], ["M8 16 L92 16 L92 30 L8 30 Z", S], ["M20 44 L32 54 L20 64", undefined, 4], ["M40 64 L60 64", undefined, 4]],
   mic: [["M38 14 Q38 6 50 6 Q62 6 62 14 L62 46 Q62 56 50 56 Q38 56 38 46 Z", S], ["M43 22 L57 22", undefined, 2], ["M43 32 L57 32", undefined, 2], ["M43 42 L57 42", undefined, 2], ["M26 38 Q26 68 50 68 Q74 68 74 38"], ["M50 68 L50 86"], ["M34 88 L66 88", undefined, 4]],
   mail: [["M10 24 L90 24 L90 78 L10 78 Z", W], ["M10 24 L50 54 L90 24"], ["M10 78 L40 48"], ["M90 78 L60 48"]],
+  // Everyday product and lesson things (added 2026-11-27).
+  card: [["M8 24 L92 24 L92 78 L8 78 Z", V], ["M8 36 L92 36 L92 46 L8 46 Z", "ink"], ["M18 60 L30 60 L30 68 L18 68 Z", Y], ["M44 64 L80 64", undefined, 2]],
+  cart: [["M8 16 L22 16 L32 64 L80 64"], ["M26 28 L88 28 L80 54 L30 54 Z", Y], [ring(38, 80, 7), W], [ring(72, 80, 7), W]],
+  search: [[ring(42, 42, 26), B], ["M61 61 L88 88", undefined, 8], ["M30 34 Q34 26 42 24", undefined, 2]],
+  file: [["M22 8 L62 8 L80 26 L80 92 L22 92 Z", W], ["M62 8 L62 26 L80 26"], ["M34 44 L68 44 M34 58 L68 58 M34 72 L56 72", undefined, 2]],
+  calendar: [["M12 20 L88 20 L88 90 L12 90 Z", W], ["M12 20 L88 20 L88 38 L12 38 Z", R], ["M30 10 L30 28 M70 10 L70 28", undefined, 5], ["o", 30, 54, 4, "ink"], ["o", 50, 54, 4, "ink"], ["o", 70, 54, 4, "ink"], ["o", 30, 72, 4, "ink"], ["o", 50, 72, 4, R]],
+  bell: [["M50 12 Q74 12 76 42 L78 66 L88 76 L12 76 L22 66 L24 42 Q26 12 50 12 Z", Y], ["M40 82 Q50 94 60 82", undefined, 4], ["M50 4 L50 12"]],
+  chat: [["M10 18 L72 18 L72 58 L36 58 L22 72 L24 58 L10 58 Z", W], ["M50 40 L90 40 L90 74 L80 74 L82 86 L68 74 L50 74 Z", G], ["M22 32 L58 32 M22 44 L46 44", undefined, 2]],
+  camera: [["M8 32 L30 32 L38 20 L62 20 L70 32 L92 32 L92 84 L8 84 Z", S], [ring(50, 56, 18), B], [ring(50, 56, 8), W], ["o", 80, 42, 3, "ink"]],
+  pin: [["M50 94 Q20 56 20 38 Q20 10 50 10 Q80 10 80 38 Q80 56 50 94 Z", R], [ring(50, 38, 11), W]],
+  shield: [["M50 6 L86 20 Q86 70 50 94 Q14 70 14 20 Z", G], ["M34 50 L46 62 L68 36", undefined, 5]],
+  wifi: [["M10 40 Q50 4 90 40", undefined, 5], ["M24 54 Q50 30 76 54", undefined, 5], ["M37 68 Q50 56 63 68", undefined, 5], ["o", 50, 82, 6, "ink"]],
+  target: [[ring(46, 54, 36), W], [ring(46, 54, 24), R], [ring(46, 54, 12), W], ["o", 46, 54, 4, "ink"], ["M46 54 L86 14", undefined, 3], ["M78 10 L90 10 L90 22", undefined, 3]],
+  warning: [["M50 8 L94 88 L6 88 Z", Y], ["M50 36 L50 62", undefined, 6], ["o", 50, 75, 4, "ink"]],
+  check: [[ring(50, 50, 40), G], ["M30 52 L44 66 L72 36", undefined, 7]],
+  brain: [["M50 16 Q36 8 26 18 Q12 20 14 36 Q4 46 12 58 Q10 74 26 78 Q34 90 50 84 Q66 90 74 78 Q90 74 88 58 Q96 46 86 36 Q88 20 74 18 Q64 8 50 16 Z", K], ["M50 16 L50 84"], ["M28 36 Q38 40 34 50 M72 36 Q62 40 66 50 M26 62 Q36 60 40 70 M74 62 Q64 60 60 70", undefined, 2]],
+  pill: [["M20 64 L52 32 Q64 20 76 32 Q88 44 76 56 L44 88 Q32 100 20 88 Q8 76 20 64 Z", W], ["M36 48 L52 32 Q64 20 76 32 Q88 44 76 56 L60 72 Z", R]],
   dna: [["M30 8 C30 30 70 30 70 50 C70 70 30 70 30 92"], ["M70 8 C70 30 30 30 30 50 C30 70 70 70 70 92"], ["M31.8 17.5 Q49.4 17 67.6 17.6"], ["M33.7 82.1 Q51.4 81.8 66.1 82.2"], ["M35.5 35.6 Q48.8 34.9 63.7 36.5"], ["M35.9 64.2 Q50.3 65 64.1 63.8"]],
 };
 
@@ -121,6 +138,12 @@ const MEANS: Record<string, string> = {
   phone: "phone, mobile app, SMS", plug: "API, integration, connector, plug-in", queue: "queue, pipeline, jobs, buffer",
   lock: "security, privacy, password, encryption", chip: "AI model, chip, machine learning, processor", chart: "growth, metrics, analytics, revenue",
   terminal: "code, terminal, command line, script", mic: "microphone, voice, speech, audio", mail: "email, mail, message, newsletter",
+  card: "payment, credit card, checkout, billing", cart: "shopping cart, e-commerce, order, purchase", search: "search, find, look up, query, inspect",
+  file: "file, document, report, page, upload", calendar: "date, schedule, booking, deadline, event", bell: "notification, alert, reminder, alarm",
+  chat: "chat, conversation, messages, support, comments", camera: "camera, photo, video, image capture", pin: "location, map, place, address, delivery",
+  shield: "protection, safety, trust, verified, defence", wifi: "network, internet, wireless, connection, online", target: "goal, target, aim, objective",
+  warning: "warning, risk, error, danger, problem", check: "done, success, correct, approved, complete", brain: "brain, mind, thinking, memory, learning",
+  pill: "medicine, drug, treatment, pharmacy",
 };
 
 export interface IconInfo { id: string; means: string }

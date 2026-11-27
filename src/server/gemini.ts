@@ -4,7 +4,8 @@
 // "high demand" or hang, and models/keys fail independently. So each decision starts on the best lane of the pool,
 // hedges to another lane (different model, then different key) when the first fails or runs past that lane's p90,
 // and the first valid answer wins. Losers are cancelled. See pool.ts for the per-lane limits.
-import { parsePlan } from "@/board/plan";
+import { byAddressee, namesBoard, parsePlan } from "@/board/plan";
+import { BRAND } from "@/config/brand";
 import { fitPlan, heardWith, type DemoPack } from "@/demo/pack";
 import type { DecideContext, DecideResult } from "@/board/types";
 import { askAgent } from "./agent";
@@ -26,7 +27,8 @@ async function attempt(ctx: DecideContext, lane: Lane, pool: Pool, fetchFn: type
 
 /** The model's calls as a checked plan; in a demo, aliases count as the real names and parts become the prepared ones. */
 export function toPlan(calls: Parameters<typeof parsePlan>[0], ctx: DecideContext, pack?: DemoPack) {
-  const plan = parsePlan(calls, ctx.board, { text: pack ? heardWith(ctx.recent, pack) : ctx.recent, unfinished: ctx.unfinished });
+  const parsed = parsePlan(calls, ctx.board, { text: pack ? heardWith(ctx.recent, pack) : ctx.recent, unfinished: ctx.unfinished });
+  const plan = byAddressee(parsed, namesBoard(ctx.fresh, BRAND.name));
   return pack ? fitPlan(plan, pack, ctx.recent, ctx.board) : plan;
 }
 

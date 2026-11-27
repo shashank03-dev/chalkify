@@ -365,6 +365,13 @@ describe("fitting a plan to the pack", () => {
     delete bare.system;
     bare.glossary = [];
     expect(heardWith("jiminy", bare)).toBe("jiminy");
+    // The longest name wins: "the app server" is the App server, never also the Browser by its alias "the app"
+    // (seen in the agent eval 2026-11-27: browser <-> server arrows nobody asked for).
+    const app = sample();
+    app.system!.parts.find((x) => x.id === "browser")!.aliases = ["the app"];
+    expect(heardWith("then the app server asks jiminy", app)).toBe("then the app server asks jiminy Gemini");
+    expect(heardWith("open the app on your laptop", app)).toBe("open the app on your laptop Browser");
+    expect(heardWith("the app and then the app server", app)).toBe("the app and then the app server Browser");
     // Parts with no aliases are matched by their label only; an arrow to a node nobody knows keeps its id.
     const plain = sample();
     plain.system!.parts = plain.system!.parts.map(({ aliases: _a, ...x }) => x);

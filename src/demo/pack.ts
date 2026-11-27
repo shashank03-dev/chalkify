@@ -216,8 +216,17 @@ const said = (text: string, phrase: string) => new RegExp(`(^|[^a-z0-9])${norm(p
  */
 export function heardWith(text: string, p: DemoPack): string {
   const names = [...p.glossary.map((g) => [g.term, g.aliases] as const), ...(p.system?.parts ?? []).map((x) => [x.label, x.aliases ?? []] as const)];
-  const add: string[] = [];
-  for (const [name, aliases] of names) if (!said(text, name) && aliases.some((a) => said(text, a)) && !add.includes(name)) add.push(name);
+  // Longest phrase first, and the words it matched are used up: words inside a longer name or alias never count as
+  // a shorter alias ("the app server" is the App server, not also the Browser by its alias "the app").
+  const phrases = names.flatMap(([name, aliases]) => [name, ...aliases].map((ph) => ({ name, ph: norm(ph) }))).filter((x) => x.ph).sort((a, b) => b.ph.length - a.ph.length);
+  let rest = norm(text);
+  const found = new Set<string>();
+  for (const { name, ph } of phrases) {
+    const next = rest.replace(new RegExp(`(^|[^a-z0-9])${ph.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?=$|[^a-z0-9])`, "g"), "$1|");
+    if (next !== rest) found.add(name);
+    rest = next;
+  }
+  const add = [...new Set(names.map(([name]) => name))].filter((name) => found.has(name) && !said(text, name));
   return add.length ? `${text} ${add.join(" ")}` : text;
 }
 

@@ -162,9 +162,11 @@ const frameMarkup = (strokes: HandStroke[], ink: string, width: number, k: numbe
  * From one step to the next, as stop-motion frames followed by the finished step, all in one markup the page plays
  * with CSS (no script per frame). From the problem: a scratch crosses it first. Too different to move: a quick
  * scribble-out, then the new words grow from where each stroke starts. The ink and pen width change along the way.
+ * `dx`: how far right the step before sits in this step's box (the board keeps a step's centre where it was).
  */
-export function morphSvg(from: OpeningLook, to: OpeningLook, seed: string): { svg: string; w: number; h: number; ms: number } {
-  const a = layOut(from, seed).strokes, end = openingSvg(to, seed), b = layOut(to, seed).strokes;
+export function morphSvg(from: OpeningLook, to: OpeningLook, seed: string, dx = 0): { svg: string; w: number; h: number; ms: number } {
+  const a = layOut(from, seed).strokes.map((s) => ({ ...s, pts: s.pts.map((v, i) => (i % 2 === 0 ? v + dx : v)) }));
+  const end = openingSvg(to, seed), b = layOut(to, seed).strokes;
   const frames: string[] = [];
   const at = (k: number, t: number, strokes: HandStroke[]) =>
     frames.push(frameMarkup(strokes, mixHex(from.ink, to.ink, t), pen(from) + (pen(to) - pen(from)) * t, k));

@@ -27,9 +27,10 @@ async function attempt(ctx: DecideContext, lane: Lane, pool: Pool, fetchFn: type
 
 /** The model's calls as a checked plan; in a demo, aliases count as the real names and parts become the prepared ones. */
 export function toPlan(calls: Parameters<typeof parsePlan>[0], ctx: DecideContext, pack?: DemoPack) {
-  const parsed = parsePlan(calls, ctx.board, { text: pack ? heardWith(ctx.recent, pack) : ctx.recent, unfinished: ctx.unfinished });
+  // OLDER drawings are numbered before BOARD (agentUserPrompt), so the refs resolve against both, in that order.
+  const parsed = parsePlan(calls, [...(ctx.older ?? []), ...ctx.board], { text: pack ? heardWith(ctx.recent, pack) : ctx.recent, unfinished: ctx.unfinished }, ctx.roadmap?.map((r) => r.id));
   const plan = byAddressee(parsed, namesBoard(ctx.fresh, BRAND.name));
-  return pack ? fitPlan(plan, pack, ctx.recent, ctx.board) : plan;
+  return pack ? fitPlan(plan, pack, ctx.recent, ctx.board, ctx.fresh) : plan;
 }
 
 /**

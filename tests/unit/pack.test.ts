@@ -37,9 +37,9 @@ describe("Demo Pack checks", () => {
     sys.parts[2]!.picture = "whiteboard"; // not drawable yet
     sys.links.push({ from: "browser", to: "ghost" }, { from: "board", to: "board" });
     p.flows![0]!.path = ["presenter", "gemini", "ghost"];
-    p.topics[1]!.parts = ["ghost"];
-    p.topics[1]!.flow = "nope";
-    p.topics[2]!.facts = ["missing"];
+    p.topics.find((t) => t.id === "listen")!.parts = ["ghost"];
+    p.topics.find((t) => t.id === "listen")!.flow = "nope";
+    p.topics.find((t) => t.id === "decide")!.facts = ["missing"];
     p.topics.push({ ...p.topics[0]! }); // duplicate topic id
     p.flows!.push({ ...p.flows![0]!, path: ["presenter", "browser"] }); // duplicate flow id
     p.facts.push({ ...p.facts[0]! }, { id: "guess", text: "Probably 10,000 users.", source: "a guess", kind: "inferred", approved: false });
@@ -126,6 +126,8 @@ describe("the team", () => {
       'team.Asha: role "principal staff software engineer" is over the text budget (3 words)',
       'team.Asha: photo "javascript:alert(1)" must be a web address (https://...) or a path on the site (/team/asha.jpg)',
     ]);
+    delete p.team;
+    expect(problems(p)).toEqual([]); // a team is optional
   });
   it("what the page needs: the product, brand, logo and the team; none without a team", () => {
     const p = sample();
@@ -190,6 +192,7 @@ describe("the DEMO BRIEF", () => {
     const p = sample();
     delete p.system;
     delete p.flows;
+    delete p.team;
     delete p.product.saidAs;
     p.topics = [];
     p.glossary = [];
@@ -212,6 +215,7 @@ describe("the DEMO BRIEF", () => {
     const bare = sample();
     delete bare.product.saidAs;
     delete bare.system;
+    delete bare.team;
     bare.glossary = [];
     expect(keytermsOf(bare, ["zoom in"])).toEqual(["zoom in", "Chalkify"]);
     expect(keytermsOf(q, [])).toContain("Presenter");
@@ -356,6 +360,37 @@ describe("fitting a plan to the pack", () => {
     });
   });
 
+  describe("a line about parts already drawn (seen live: 'Gemini answers with tool calls, and the server sends that plan back' drew nothing)", () => {
+    const sys = { id: "s1", kind: "diagram" as const, title: "T", parts: ["presenter", "browser", "deepgram", "server", "gemini"].map((id) => ({ id, label: id })), links: [{ from: "browser", to: "server" }, { from: "server", to: "gemini" }] };
+    const fresh = "Gemini answers with tool calls, and the server sends that plan back to the browser.";
+    const toolCalls = { from: "gemini", to: "server", label: "tool calls" }, back = { from: "server", to: "browser", label: "plan" };
+    it("the prepared arrows between parts this line names are added to the newest system diagram, even when the model answered nothing", () => {
+      const out = fitPlan({ heard: "", plan: "", sure: 0.3, steps: [] }, sample(), fresh, [{ ...sys, id: "old" }, sys], fresh);
+      expect(out.steps).toEqual([{ do: "add_to", target: { id: "s1" }, nodes: [], edges: [toolCalls, back] }]); // the way there is drawn already; these are the way back
+      expect(out.sure).toBe(0.9); // what was said, not a guess
+    });
+    it("only parts named in this line (not earlier ones), both in the diagram, arrows it doesn't have; the model's own arrows count", () => {
+      const p = sample();
+      expect(fitPlan(plan(), p, `${fresh} The presenter speaks.`, [sys], "The server, again.").steps).toEqual([]); // one part in this line
+      const noGemini = { ...sys, parts: sys.parts.filter((x) => x.id !== "gemini") };
+      expect(fitPlan(plan(), p, fresh, [noGemini], fresh).steps).toEqual([{ do: "add_to", target: { id: "s1" }, nodes: [], edges: [back] }]); // Gemini isn't drawn
+      const theirs = fitPlan({ ...plan({ do: "add_to", target: { id: "s1" }, nodes: [], edges: [{ from: "gemini", to: "server" }] }), sure: 0.7 }, p, fresh, [sys], fresh);
+      expect(theirs.steps).toEqual([{ do: "add_to", target: { id: "s1" }, nodes: [], edges: [{ from: "gemini", to: "server" }] }, { do: "add_to", target: { id: "s1" }, nodes: [], edges: [back] }]);
+      expect(theirs.sure).toBe(0.7); // the model's own sureness stands
+      expect(fitPlan(plan(), p, fresh, [{ ...sys, links: [...sys.links, toolCalls, back] }], fresh).steps).toEqual([]); // all there
+      expect(fitPlan(plan(), p, fresh, [{ id: "h", kind: "doodle", title: "Heart", parts: [{ id: "aorta", label: "aorta" }] }], fresh).steps).toEqual([]); // no system diagram
+      expect(fitPlan(plan(), p, fresh, [sys]).steps).toEqual([]); // no line given
+      // The newest diagram with the pack's parts (one without parts is skipped); one that doesn't list arrows has none;
+      // the model's arrows on other diagrams don't count; a prepared link with no label gets none.
+      const { links: _l, ...bare } = sys;
+      delete p.system!.links.find((l) => l.from === "gemini" && l.to === "server")!.label;
+      const other = plan({ do: "add_to", target: { ref: "d" }, nodes: [], edges: [back] }, { do: "add_to", target: { id: "elsewhere" }, nodes: [], edges: [back] });
+      expect(fitPlan(other, p, fresh, [bare, { id: "e", kind: "diagram", title: "Empty" }], fresh).steps.at(-1)).toEqual({ do: "add_to", target: { id: "s1" }, nodes: [], edges: [
+        { from: "browser", to: "server", label: "words" }, { from: "server", to: "gemini", label: "asks" }, { from: "gemini", to: "server" }, back,
+      ] });
+    });
+  });
+
   it("a misheard alias counts as saying the real name (so a node named that way is not dropped as unsaid)", () => {
     const p = sample();
     expect(heardWith("then the server asks jiminy what to draw", p)).toBe("then the server asks jiminy what to draw Gemini App server");
@@ -379,4 +414,40 @@ describe("fitting a plan to the pack", () => {
     const out = fitPlan(plan({ do: "add_to", target: { id: "s1" }, nodes: [{ id: "n", label: "browser" }], edges: [{ from: "n", to: "elsewhere" }] }), plain, "the browser");
     expect(out.steps[0]).toEqual({ do: "add_to", target: { id: "s1" }, nodes: [{ id: "browser", label: "Browser", icon: "browser", group: "In the room" }], edges: [{ from: "browser", to: "elsewhere" }] });
   });
+});
+
+describe("a part with its own sketch (made once in setup)", () => {
+  const sketch = { title: "Smart pen", parts: [{ id: "body", label: "pen", draw: "rect 100 50 60 300 bold" }] };
+  const withSketch = (s?: object) => {
+    const p = structuredClone(SAMPLE);
+    p.system!.parts.push({ id: "pen", label: "Smart pen", picture: "sketch", aliases: ["the pen"] });
+    if (s) (p as DemoPack).sketches = { pen: s as never };
+    return p;
+  };
+  it("checks: a sketch that draws passes; none, or one that draws nothing, is a problem", () => {
+    expect(checkPack(withSketch(sketch)).ok).toBe(true);
+    expect(checkPack(withSketch()).ok || (checkPack(withSketch()) as { problems: string[] }).problems).toEqual([`system.parts.pen: picture "sketch" needs a sketch in sketches.pen that draws`]);
+    const bad = checkPack(withSketch({ title: "Smart pen", parts: [{ id: "x", label: "", draw: "nonsense" }] }));
+    expect(bad.ok).toBe(false);
+  });
+  it("the brief tells the model to sketch it; fitPlan draws the prepared sketch, found by label or alias", () => {
+    const p = withSketch(sketch);
+    expect(briefOf(p)).toContain("pen: Smart pen [sketch: its own picture");
+    const said = { kind: "sketch", title: "the pen", sketch: { w: 1, h: 1, parts: [] } } as never;
+    const out = fitPlan({ heard: "", plan: "", sure: 0.9, steps: [{ do: "draw", item: said }, { do: "draw", item: { kind: "doodle", doodle: "heart", title: "Heart" } }] }, p, "the pen");
+    expect(out.steps[0]).toMatchObject({ do: "draw", item: { kind: "sketch", title: "Smart pen" } });
+    expect((out.steps[0] as { item: { sketch: { parts: unknown[] } } }).item.sketch.parts.length).toBe(1);
+    expect(out.steps[1]).toMatchObject({ item: { kind: "doodle" } }); // not a sketch part
+    // A sketch part whose sketch went missing is left as the model drew it.
+    const gone = { ...p, sketches: {} };
+    expect(fitPlan({ heard: "", plan: "", sure: 0.9, steps: [{ do: "draw", item: said }] }, gone, "the pen").steps[0]).toMatchObject({ item: { title: "the pen" } });
+  });
+});
+
+it("a sketch part with no aliases is found by its label", () => {
+  const p = structuredClone(SAMPLE);
+  p.system!.parts.push({ id: "pen", label: "Smart pen", picture: "sketch" });
+  (p as DemoPack).sketches = { pen: { title: "Smart pen", parts: [{ id: "b", label: "pen", draw: "rect 100 50 60 300" }] } };
+  const out = fitPlan({ heard: "", plan: "", sure: 0.9, steps: [{ do: "draw", item: { kind: "sketch", title: "Smart pen", sketch: { w: 1, h: 1, parts: [] } } as never }] }, p, "smart pen");
+  expect((out.steps[0] as { item: { sketch: { parts: unknown[] } } }).item.sketch.parts).toHaveLength(1);
 });

@@ -5,7 +5,7 @@ import { guard, GUARD, RateLimiter, readJson } from "@/server/guard";
 import { decideHandler, NotesCache, packHandler, researchHandler, tokenHandler, type DecideLogEntry, type Deps } from "@/server/handlers";
 import { PackStore } from "@/server/packs";
 import { sharedPool } from "@/server/shared";
-import { ITEM_KINDS } from "@/board/types";
+import { ITEM_KINDS, LINKS_MAX } from "@/board/types";
 import type { DecideContext } from "@/board/types";
 
 const CTX: DecideContext = { recent: "Speed is distance over time.", fresh: "Speed is distance over time.", board: [] };
@@ -83,6 +83,10 @@ describe("handlers", () => {
     const r = await decideHandler(req({ recent: "Draw a circle.", fresh: "Draw a circle.", board }), deps({ GEMINI_API_KEY: "k" }, vi.fn(async () => gemini(DRAW))));
     expect(r.status).toBe(200);
     expect((await decideHandler(req({ recent: "x", fresh: "x", board: [{ id: "s", kind: "video", title: "v" }] }), deps({ GEMINI_API_KEY: "k" }, vi.fn()))).status).toBe(400);
+    // A diagram's arrows, up to LINKS_MAX.
+    const links = (n: number) => [{ id: "d", kind: "diagram", title: "D", links: Array.from({ length: n }, () => ({ from: "a", to: "b" })) }];
+    expect((await decideHandler(req({ recent: "x", fresh: "x", board: links(LINKS_MAX) }), deps({ GEMINI_API_KEY: "k" }, vi.fn(async () => gemini(DRAW))))).status).toBe(200);
+    expect((await decideHandler(req({ recent: "x", fresh: "x", board: links(LINKS_MAX + 1) }), deps({ GEMINI_API_KEY: "k" }, vi.fn()))).status).toBe(400);
   });
 
   it("decide writes one dev log entry per call: what was heard, the raw answer, the decision, or the error", async () => {
@@ -101,6 +105,28 @@ describe("handlers", () => {
     expect(entries[1]).toMatchObject({ midSentence: false, status: 502, error: "failed" });
     expect(entries[1]!.raw).toBeUndefined();
     expect(Number.isNaN(Date.parse(entries[0]!.at))).toBe(false);
+  });
+
+  it("decide: OLDER and ROADMAP reach the model; refs resolve across both lists; covers keeps sent ids; bad lists are refused", async () => {
+    const older = [{ id: "shape:old", kind: "diagram", title: "Cell" }];
+    const board = [{ id: "shape:new", kind: "note", title: "Atoms" }];
+    const roadmap = [{ id: "r1", title: "The cell", state: "todo" }];
+    const calls = [{ name: "analyze", args: { to: "teaching", heard: "h", plan: "p", sure: 0.9, recalls: "s1", covers: ["r1", "r7"] } }, { name: "animate", args: { target: "s1", motion: "point" } }, { name: "animate", args: { target: "s2", motion: "pulse" } }];
+    const f = vi.fn(async (_u: string, init?: RequestInit) => {
+      const body = String(init?.body);
+      expect(body).toContain("OLDER (drawn earlier");
+      expect(body).toContain("- r1 The cell (todo)");
+      return gemini(calls);
+    });
+    const r = await decideHandler(req({ recent: "x", fresh: "remember the cell", board, older, roadmap }), deps({ GEMINI_API_KEY: "k" }, f));
+    const { plan } = await r.json();
+    expect(plan.recalls).toEqual({ id: "shape:old" });
+    expect(plan.covers).toEqual(["r1"]);
+    expect(plan.steps.map((s: { target: { id: string } }) => s.target.id)).toEqual(["shape:old", "shape:new"]);
+    const bad = (more: object) => decideHandler(req({ recent: "x", fresh: "x", board: [], ...more }), deps({ GEMINI_API_KEY: "k" }, vi.fn()));
+    expect((await bad({ older: Array.from({ length: 61 }, (_, i) => ({ id: `o${i}`, kind: "note", title: "t" })) })).status).toBe(400);
+    expect((await bad({ roadmap: [{ id: "x1", title: "t", state: "todo" }] })).status).toBe(400);
+    expect((await bad({ roadmap: [{ id: "r1", title: "t", state: "maybe" }] })).status).toBe(400);
   });
 
   it("token and decide are guarded", async () => {

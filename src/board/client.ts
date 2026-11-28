@@ -106,3 +106,15 @@ export async function postDecide(ctx: DecideContext, f: typeof fetch = fetch): P
     return { ok: false, error: "failed" };
   }
 }
+
+/** A pack made in setup (kept in this browser), checked by the server like a file pack; named "inline" on the board. */
+export async function fetchInlinePack(pack: unknown, f: typeof fetch = fetch): Promise<PackResult> {
+  try {
+    const res = await f("/api/demo/pack/check", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pack }) });
+    const body = (await res.json().catch(() => ({}))) as { product?: string; keyterms?: string[]; problems?: string[]; names?: unknown; brand?: unknown; opening?: unknown; team?: unknown; closing?: unknown };
+    if (res.ok && body.product && Array.isArray(body.keyterms)) return { ok: true, name: "inline", product: body.product, keyterms: body.keyterms, look: lookOf(body) };
+    return { ok: false, problems: body.problems?.length ? body.problems : [`the server answered ${res.status}`] };
+  } catch {
+    return { ok: false, problems: ["the server could not be reached"] };
+  }
+}

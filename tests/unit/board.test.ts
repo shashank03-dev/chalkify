@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Rect } from "@contracts/types";
-import { CAMERA, CameraFollow, easeInOutCubic, type CameraEditor } from "@/board/camera";
-import { fetchAsrToken, fetchPack, postDecide, postResearch } from "@/board/client";
+import { CAMERA, CameraFollow, easeInOutCubic, frameAround, type CameraEditor } from "@/board/camera";
+import { fetchAsrToken, fetchInlinePack, fetchPack, postDecide, postResearch } from "@/board/client";
 import { Listener, micErrorState, statusFor, type StartCapture } from "@/board/listener";
 import { arrowRoom } from "@/board/compose";
-import { nextSlot, PLACE } from "@/board/place";
+import { CLEAN, nextSlot, PLACE } from "@/board/place";
 import { AMBIENT, buildShape, domShapeElement, HIGHLIGHT, NOTE, ringShape, SCALE_BY, TldrawBoardPort } from "@/board/tldrawPort";
 import { WIGGLE } from "@/canvas/animation/meaning";
 import type { OpeningLook } from "@/demo/opening";
@@ -111,6 +111,30 @@ describe("CameraFollow", () => {
     c.dispose();
     expect(f.ed.off).toHaveBeenCalled();
     expect(new CameraFollow(f.ed)).toBeTruthy(); // default clock
+  });
+  it("with the side panel open, frames the drawing in the screen left of it (seen live: a take's edge sat under the panel)", () => {
+    const f = fakeCameraEditor();
+    const setCamera = vi.fn();
+    const ed = { ...f.ed, getViewportScreenBounds: () => ({ w: 1280, h: 800 }), setCamera };
+    new CameraFollow(ed, () => 50_000, () => false, () => 300).follow(r);
+    expect(f.zoom).not.toHaveBeenCalled();
+    const cam = setCamera.mock.calls[0]![0] as { x: number; y: number; z: number };
+    // The drawing's box on screen: inside 0..980 (left of the panel) with the padding, centred there.
+    const left = (r.x + cam.x) * cam.z, right = (r.x + r.w + cam.x) * cam.z;
+    expect(left).toBeGreaterThanOrEqual(CAMERA.paddingPx - 1e-6);
+    expect(right).toBeLessThanOrEqual(1280 - 300 - CAMERA.paddingPx + 1e-6);
+    expect((left + right) / 2).toBeCloseTo((1280 - 300) / 2);
+    expect(cam.z).toBe(1); // capped at maxZoom
+    // A panel that is closed (0 px), or an editor that can't set the camera, frames as before.
+    new CameraFollow(ed, () => 50_000, () => false, () => 0).follow(r);
+    new CameraFollow(f.ed, () => 50_000, () => false, () => 300).follow(r);
+    expect(f.zoom).toHaveBeenCalledTimes(2);
+  });
+  it("frameAround zooms out to fit a big drawing beside the panel, and never divides by zero", () => {
+    const cam = frameAround({ x: 0, y: 0, w: 2000, h: 400 }, { w: 1280, h: 800 }, 300, 100, 1);
+    expect(cam.z).toBeCloseTo((1280 - 300 - 200) / 2000);
+    expect((2000 + cam.x) * cam.z).toBeCloseTo(1280 - 300 - 100);
+    expect(Number.isFinite(frameAround({ x: 0, y: 0, w: 0, h: 0 }, { w: 100, h: 100 }, 200, 100, 1).z)).toBe(true);
   });
   it("easing is smooth at both ends", () => {
     expect(easeInOutCubic(0)).toBe(0);
@@ -236,6 +260,15 @@ describe("client", () => {
     expect(await fetchPack("a b", (async (u: string) => Response.json({ problems: [u] }, { status: 400 })) as never)).toEqual({ ok: false, problems: ["/api/demo/pack?name=a%20b"] });
   });
 
+  it("fetchInlinePack: a pack made in setup, checked by the server; named inline; every failure says why", async () => {
+    const f = vi.fn(async (_u: string, init?: RequestInit) => { expect(JSON.parse(String(init?.body))).toEqual({ pack: { a: 1 } }); return Response.json({ product: "C", keyterms: ["k"], names: [] }); });
+    expect(await fetchInlinePack({ a: 1 }, f as never)).toEqual({ ok: true, name: "inline", product: "C", keyterms: ["k"], look: { names: [] } });
+    expect(f.mock.calls[0]![0]).toBe("/api/demo/pack/check");
+    expect(await fetchInlinePack({}, (async () => Response.json({ error: "bad_pack", problems: ["too big"] }, { status: 422 })) as never)).toEqual({ ok: false, problems: ["too big"] });
+    expect(await fetchInlinePack({}, (async () => new Response("x", { status: 500 })) as never)).toEqual({ ok: false, problems: ["the server answered 500"] });
+    expect(await fetchInlinePack({}, (async () => { throw new Error("offline"); }) as never)).toEqual({ ok: false, problems: ["the server could not be reached"] });
+  });
+
   it("postResearch: the notes, or null whatever goes wrong", async () => {
     const notes = { topic: "T", things: [{ label: "A" }], links: [], order: [], sources: [] };
     const f = vi.fn(async (_u: string, init?: RequestInit) => { expect(JSON.parse(String(init!.body))).toEqual({ topic: "T" }); return Response.json({ notes }); });
@@ -323,8 +356,15 @@ describe("TldrawBoardPort", () => {
   function fakeEditor(initial: S[] = []) {
     const shapes = [...initial];
     const handlers: ((prev: S, next: S) => void)[] = [];
+    const deleted: ((gone: S) => void)[] = [];
     const camera = { x: 0, y: 0, z: 1 };
-    const del = (id: string) => shapes.splice(shapes.findIndex((s) => s.id === id), 1);
+    // Like tldraw: a delete of a shape that is gone does nothing; after-delete handlers run for each one removed.
+    const del = (id: string) => {
+      const i = shapes.findIndex((s) => s.id === id);
+      if (i < 0) return;
+      const [gone] = shapes.splice(i, 1);
+      for (const h of [...deleted]) h(gone!);
+    };
     return {
       shapes,
       camera,
@@ -346,6 +386,8 @@ describe("TldrawBoardPort", () => {
       zoomOut: vi.fn(() => (camera.z /= 2)),
       zoomToFit: vi.fn(() => (camera.z = 0.5)),
       screenToPage: (p: { x: number; y: number }) => ({ x: p.x / 2, y: p.y / 2 }),
+      /** The topmost shape whose box holds the page point (as tldraw's hit test, for boxes). */
+      getShapeAtPoint: (p: { x: number; y: number }) => [...shapes].reverse().find((s) => s.props.w !== undefined && p.x >= s.x && p.x <= s.x + Number(s.props.w) && p.y >= s.y && p.y <= s.y + Number(s.props.h)),
       run: vi.fn((fn: () => void) => fn()),
       // Like tldraw: scales the box about the origin; props and meta merge key by key on update.
       resizeShape: vi.fn((id: string, k: { x: number; y: number }, o: { scaleOrigin: { x: number; y: number } }) => {
@@ -370,7 +412,10 @@ describe("TldrawBoardPort", () => {
       selected: [] as string[],
       isIn(path: string) { return this.state === path; },
       getSelectedShapeIds() { return this.selected; },
-      sideEffects: { registerAfterChangeHandler: (_t: string, fn: (prev: S, next: S) => void) => { handlers.push(fn); return () => handlers.splice(handlers.indexOf(fn), 1); } },
+      sideEffects: {
+        registerAfterChangeHandler: (_t: string, fn: (prev: S, next: S) => void) => { handlers.push(fn); return () => handlers.splice(handlers.indexOf(fn), 1); },
+        registerAfterDeleteHandler: (_t: string, fn: (gone: S) => void) => { deleted.push(fn); return () => deleted.splice(deleted.indexOf(fn), 1); },
+      },
       events: [] as ((info: { name?: string }) => void)[],
       on(_n: string, fn: (info: { name?: string }) => void) { this.events.push(fn); },
       off(_n: string, fn: (info: { name?: string }) => void) { this.events.splice(this.events.indexOf(fn), 1); },
@@ -435,7 +480,8 @@ describe("TldrawBoardPort", () => {
     follow.mockClear();
     port.reveal(["shape:gone"]);
     expect(follow).not.toHaveBeenCalled();
-    expect(port.items()).toEqual([{ id: id1, kind: "note", title: "Forces", heading: true, key: "note:forces", inView: true }, { id: id2, kind: "formula", title: "F = ma", key: "formula:F=ma", inView: true }]);
+    expect(port.items().map(({ box: _b, ...x }) => x)).toEqual([{ id: id1, kind: "note", title: "Forces", heading: true, key: "note:forces", inView: true }, { id: id2, kind: "formula", title: "F = ma", key: "formula:F=ma", inView: true }]);
+    expect(port.items()[0]!.box).toEqual({ x: ed.shapes.find((x) => x.id === id1)!.x, y: ed.shapes.find((x) => x.id === id1)!.y, w: expect.any(Number), h: expect.any(Number) });
     expect(port.slotFor(heading).y).toBeGreaterThan(s2.y);
     port.focus({ x: 1, y: 2, w: 3, h: 4 });
     expect(follow).toHaveBeenLastCalledWith({ x: 1, y: 2, w: 3, h: 4 });
@@ -475,9 +521,11 @@ describe("TldrawBoardPort", () => {
       { id: "a", type: "chalk-hand", x: 0, y: 0, props: { w: 1, h: 1 }, meta: { origin: "ai", ai_kind: "note" } },
       { id: "c", type: "chalk-hand", x: 0, y: 0, props: { w: 1, h: 1 }, meta: { origin: "ai", ai_kind: "note", appear_at: 9 } },
       { id: "d", type: "chalk-hand", x: 0, y: 0, props: { w: 1, h: 1 }, meta: { origin: "ai", ai_kind: "note" } },
+      { id: "e", type: "chalk-hand", x: 0, y: 0, props: {}, meta: { origin: "ai", ai_kind: "note", appear_at: 10 } },
     ]);
-    expect(new TldrawBoardPort(ed as never, null).items().map((i) => i.id)).toEqual(["a", "d", "b", "c"]);
-    expect(new TldrawBoardPort(ed as never, null).items()[0]).toEqual({ id: "a", kind: "note", title: "", inView: true });
+    expect(new TldrawBoardPort(ed as never, null).items().map((i) => i.id)).toEqual(["a", "d", "b", "c", "e"]);
+    expect(new TldrawBoardPort(ed as never, null).items()[4]!.box).toBeUndefined(); // no box: none listed
+    expect(new TldrawBoardPort(ed as never, null).items()[0]).toEqual({ id: "a", kind: "note", title: "", inView: true, box: { x: 0, y: 0, w: 1, h: 1 } });
   });
 
   const tree: Item = { kind: "diagram", title: "Tree", nodes: [{ id: "root", label: "Root" }, { id: "kid", label: "Child" }], edges: [{ from: "root", to: "kid" }] };
@@ -660,6 +708,34 @@ describe("TldrawBoardPort", () => {
   const within = (a: Rect, b: Rect) => a.x >= b.x - 0.01 && a.y >= b.y - 0.01 && a.x + a.w <= b.x + b.w + 0.01 && a.y + a.h <= b.y + b.h + 0.01;
   const centre = (r: Rect) => ({ x: r.x + r.w / 2, y: r.y + r.h / 2 });
 
+  it("a redraw: the new drawing centred where the old one was, its arrows drawn to the new one (words and style kept), the old one and its arrows removed", () => {
+    const ed = fakeEditor();
+    const port = new TldrawBoardPort(ed as never, null);
+    const a = port.create(circle)!, b = port.create(square)!;
+    port.connect({ id: a }, { id: b }, "makes");
+    port.connect({ id: b }, { id: a }, undefined, "or");
+    const was = centre(box(ed, a));
+    const r = port.replace({ id: a }, { kind: "shape", shape: "triangle", title: "triangle" })!;
+    expect(centre(box(ed, r.id))).toEqual(was);
+    expect(ed.shapes.some((s) => s.id === a)).toBe(false);
+    expect(r.removed.ids).toContain(a);
+    expect(r.links).toHaveLength(2);
+    const links = r.links.map((id) => ed.shapes.find((s) => s.id === id)!.meta);
+    expect(links.map((m) => [m.ends, m.label, m.style])).toEqual([[[{ id: r.id }, { id: b }], "makes", undefined], [[{ id: b }, { id: r.id }], undefined, "or"]]);
+    port.restore(r.removed);
+    expect(ed.shapes.some((s) => s.id === a)).toBe(true);
+    // Gone, or a drawing that can't be built: nothing changes.
+    expect(port.replace({ id: "shape:gone" }, square)).toBeNull();
+    const n = ed.shapes.length;
+    expect(port.replace({ id: b }, { kind: "component", component: "nope", version: "1", params: {}, title: "x" })).toBeNull();
+    expect(ed.shapes).toHaveLength(n);
+    // An arrow whose other end has gone (deleted outside the board's tools) is not drawn again.
+    const c = port.create(circle)!, d = port.create(square)!;
+    port.connect({ id: c }, { id: d });
+    ed.shapes.splice(ed.shapes.findIndex((s) => s.id === d), 1);
+    expect(port.replace({ id: c }, square)!.links).toEqual([]);
+  });
+
   it("a square inside a circle is one drawing: centred within it, listed as inside it, erased and restored together", () => {
     const ed = fakeEditor();
     let t = 1;
@@ -715,6 +791,14 @@ describe("TldrawBoardPort", () => {
 
   const pipeline: Item = { kind: "diagram", title: "Pipeline", nodes: [{ id: "a", label: "App" }, { id: "b", label: "API" }], edges: [{ from: "a", to: "b" }] };
 
+  it("a diagram tells the model its arrows, so a demo adds only the prepared ones it doesn't have", () => {
+    const port = new TldrawBoardPort(fakeEditor() as never, null);
+    const d = port.create(pipeline)!;
+    port.create({ kind: "note", style: "text", text: "no arrows" });
+    expect(port.items().map((i) => i.links)).toEqual([[{ from: "a", to: "b" }], undefined]);
+    expect(d).toBeTruthy();
+  });
+
   it("reveal frames drawings by following the camera, or, forced, at once even right after a camera move", () => {
     const ed = fakeEditor();
     const follow = vi.fn(), show = vi.fn();
@@ -752,8 +836,11 @@ describe("TldrawBoardPort", () => {
     const lockup = port.open({ stage: "cta", text: "Try it", fontPx: 80, ink: "#3B3FD8", underline: false }, { relation: "below", of: { id } })!;
     expect(lockup).not.toBe(opening);
     expect(box(ed, lockup).y).toBeGreaterThanOrEqual(box(ed, id).y + box(ed, id).h);
+    const mid = (r: { x: number; w: number }) => r.x + r.w / 2;
+    expect(mid(box(ed, lockup))).toBeCloseTo(mid(box(ed, id)), 5); // centred under the recap (seen live: lined up left)
     expect(ed.shapes.find((x) => x.id === lockup)!.meta.ai_kind).toBe("closing");
     expect(port.open({ stage: "end", text: "Chalkify", fontPx: 112, ink: "#3B3FD8", underline: true })).toBe(lockup); // morphs the lockup, not the opening
+    expect(mid(box(ed, lockup))).toBeCloseTo(mid(box(ed, id)), 5); // and the name stays centred
     expect(ed.shapes.find((x) => x.id === opening)!.props.text).toBe("Chalkify");
     expect(ed.shapes.find((x) => x.id === lockup)!.meta).toMatchObject({ ai_key: "closing:end", morph: { from: { stage: "cta", text: "Try it" } } });
     expect(buildShape({ kind: "recap", titles: [] }, "x")!.w).toBe(32);
@@ -790,9 +877,11 @@ describe("TldrawBoardPort", () => {
     expect(s()).toMatchObject({ type: "chalk-opening", props: { stage: "problem", text: "slide decks", logo: "" }, meta: { ai_kind: "opening", title: "slide decks", appear_at: 1 } });
     expect(port.items()).toEqual([expect.objectContaining({ id, kind: "opening", title: "slide decks" })]);
     const below = port.create({ kind: "note", style: "text", text: "next thing" })!;
-    const at = [s().x, s().y];
+    const was = box(ed, id);
     expect(port.open(name)).toBe(id);
-    expect([s().x, s().y]).toEqual(at); // turns into the name where it is
+    const now = box(ed, id);
+    expect([now.x + now.w / 2, now.y]).toEqual([was.x + was.w / 2, was.y]); // turns into the name where it is, around the same centre
+    expect((s().meta.morph as { dx: number }).dx).toBeCloseTo((now.w - was.w) / 2, 5); // the step before is drawn where it was
     expect(s().props).toMatchObject({ stage: "name", text: "Chalkify and friends", ink: "#3B3FD8", underline: true, logo: "<svg/>" });
     expect(s().meta).toMatchObject({ title: "Chalkify and friends", ai_key: "opening:name", appear_at: 1, morph: { from: problem, at: expect.any(Number) } });
     expect(overlaps(box(ed, id), box(ed, below))).toBe(false); // the bigger name pushed the note below aside
@@ -864,6 +953,118 @@ describe("TldrawBoardPort", () => {
     const r = port.remove([a])!;
     expect(r.ids.sort()).toEqual([a, arrow, plain].sort());
     expect(ed.shapes.map((x) => x.id)).toEqual([b]);
+  });
+
+  it("second take: marked on the drawing and listed; right of the original, below when right is taken; the 'or' link is dashed, follows, and goes when an end is erased by hand", () => {
+    const ed = fakeEditor();
+    const port = new TldrawBoardPort(ed as never, null);
+    const a = port.create(circle)!;
+    port.create(square, { relation: "inside", of: { id: a } }); // part of the original: never in the way
+    expect(port.freeSide({ id: a }, square)).toBe("right_of");
+    const t = port.create(square, { relation: port.freeSide({ id: a }, square), of: { id: a } }, { takeOf: a, take: 1 })!;
+    expect(box(ed, t).x).toBeGreaterThan(box(ed, a).x + box(ed, a).w);
+    expect(port.items().find((x) => x.id === t)).toMatchObject({ takeOf: a, take: 1 });
+    expect(port.items().find((x) => x.id === a)!.takeOf).toBeUndefined();
+    // Zoomed right in, a take is shrunk to a quarter of what is on screen (never below half size).
+    const v = ed.viewport;
+    ed.viewport = { x: 0, y: 0, w: 200, h: 200 };
+    const big = port.create(square, { relation: "below", of: { id: a } }, { takeOf: a, take: 2 })!, plainBig = port.create(square)!;
+    expect(box(ed, big).w).toBeCloseTo(box(ed, plainBig).w * Math.max(CLEAN.takeMin, Math.min(1, Math.sqrt((0.25 * 200 * 200) / (box(ed, plainBig).w * box(ed, plainBig).h)))));
+    expect(box(ed, big).w).toBeLessThan(box(ed, plainBig).w);
+    port.remove([big, plainBig]);
+    ed.viewport = v;
+    // Right is now taken by the first take: the next one goes below; with below taken too, right again.
+    expect(port.freeSide({ id: a }, square)).toBe("below");
+    port.create(square, { relation: "below", of: { id: a } });
+    expect(port.freeSide({ id: a }, square)).toBe("right_of");
+    const link = port.connect({ id: a }, { id: t }, undefined, "or")!;
+    const m = ed.shapes.find((x) => x.id === link)!;
+    expect(m.meta).toMatchObject({ style: "or", ends: [{ id: a }, { id: t }] });
+    expect(String(m.props.svg)).toContain('aria-label="or"');
+    expect(String(m.meta.title)).toContain(" or ");
+    // It follows a move, still dashed.
+    const was = box(ed, link);
+    ed.drag(t, 0, 300);
+    expect(box(ed, link)).not.toEqual(was);
+    expect(String(ed.shapes.find((x) => x.id === link)!.props.svg)).toContain('aria-label="or"');
+    // Erased by hand: the take stays, the link goes; a plain arrow is left to its own rules.
+    const plain = port.connect({ id: t }, { id: a })!;
+    ed.deleteShape(a);
+    expect(ed.shapes.some((x) => x.id === t)).toBe(true);
+    expect(ed.shapes.some((x) => x.id === link)).toBe(false);
+    expect(ed.shapes.some((x) => x.id === plain)).toBe(true);
+    // A copy is marked too; and the board stops listening on dispose.
+    const c = port.create(square, undefined, { copyOf: t })!;
+    expect(port.items().find((x) => x.id === c)!.copyOf).toBe(t);
+    port.dispose();
+    const l2 = port.connect({ id: t }, { id: c }, undefined, "or")!;
+    ed.deleteShape(c);
+    expect(ed.shapes.some((x) => x.id === l2)).toBe(true);
+  });
+
+  it("callback copy: 40% of the original beside the newest (below when right is taken), marked copy_of; a click on it shows the original, a drag doesn't", () => {
+    const ed = fakeEditor();
+    const follow = { follow: vi.fn(), show: vi.fn() };
+    const port = new TldrawBoardPort(ed as never, follow as never);
+    const cell = port.create(circle)!;
+    const near = port.create(square)!;
+    const c = port.copy({ id: cell }, { id: near })!;
+    const [o, n, k] = [box(ed, cell), box(ed, near), box(ed, c)];
+    expect(k.w).toBeCloseTo(o.w * CLEAN.copyScale);
+    expect(k.x).toBeGreaterThan(n.x + n.w); // right of the newest
+    const m = ed.shapes.find((x) => x.id === c)!.meta;
+    expect(m).toMatchObject({ copy_of: cell, origin: "ai", title: "circle" });
+    expect(m.ai_key).toBe(`copy:${ed.shapes.find((x) => x.id === cell)!.meta.ai_key}`);
+    expect(port.items().find((x) => x.id === c)!.copyOf).toBe(cell);
+    // Right of the newest is now taken: the next copy goes below it.
+    const c2 = port.copy({ id: cell }, { id: near })!;
+    expect(box(ed, c2).y).toBeGreaterThan(n.y + n.h);
+    // A click (down and up on it, barely moving) shows the original; a drag or a click elsewhere does not.
+    // Screen points are page points x2 in the fake editor.
+    const on = (id: string, dx = 0) => { const b = box(ed, id); return { x: (b.x + b.w / 2) * 2 + dx, y: (b.y + b.h / 2) * 2 }; };
+    const press = (name: string, point?: { x: number; y: number }) => { for (const e of [...ed.events]) e({ name, ...(point ? { point } : {}) } as never); };
+    press("pointer_down", on(c)); press("pointer_up", on(c, 3));
+    expect(follow.show).toHaveBeenCalledTimes(1);
+    press("pointer_down", on(c)); press("pointer_up", on(c, 9)); // a small drag
+    press("pointer_down", on(c)); press("pointer_up", on(near));
+    press("pointer_down", { x: -99_999, y: -99_999 }); press("pointer_up", on(c)); // pressed on nothing
+    press("pointer_down"); press("pointer_up", on(c)); // no point
+    press("pointer_down", on(near)); press("pointer_up", on(near)); // not a copy
+    press("pointer_down", on(c)); press("pointer_up"); // no point at the end
+    expect(follow.show).toHaveBeenCalledTimes(1);
+    // Its original erased: a click does nothing.
+    port.remove([cell]);
+    press("pointer_down", on(c)); press("pointer_up", on(c));
+    expect(follow.show).toHaveBeenCalledTimes(1);
+    expect(port.copy({ id: "shape:gone" }, { id: near })).toBeNull();
+    // A drawing made before content keys: still copied.
+    ed.shapes.push({ id: "shape:nokey", type: "chalk-freeform", x: 5000, y: 0, props: { w: 100, h: 100 }, meta: { origin: "ai", ai_kind: "shape" } });
+    const old = port.copy({ id: "shape:nokey" }, { id: near });
+    expect(ed.shapes.find((x) => x.id === old)!.meta.ai_key).toBe("copy:shape:nokey");
+    expect(port.copy({ id: c }, { id: "shape:gone" })).toBeNull();
+    expect(port.view()).toEqual(ed.viewport);
+    // The side panel's strip is not in view: 400 screen px at zoom 2 hide 200 page px on the right.
+    const covered = new TldrawBoardPort(Object.assign(ed, { getZoomLevel: () => 2 }) as never, null, { cover: () => 400 });
+    expect(covered.view()).toEqual({ ...ed.viewport, w: ed.viewport.w - 200 });
+  });
+
+  it("items list each arrow's two drawings; a diagram grows to 8 nodes at most", () => {
+    const ed = fakeEditor();
+    const port = new TldrawBoardPort(ed as never, null);
+    const a = port.create(circle)!, b = port.create(square)!;
+    const l = port.connect({ id: a }, { id: b })!;
+    expect(port.items().find((x) => x.id === l)!.ends).toEqual([a, b]);
+    const nodes = (n: number, from = 0) => Array.from({ length: n }, (_, i) => ({ id: `n${from + i}`, label: `thing ${from + i}` }));
+    const d = port.create({ kind: "diagram", title: "D", nodes: nodes(7), edges: [] })!;
+    expect(port.addTo({ id: d }, nodes(3, 7), [])).toBe(true);
+    expect(port.items().find((x) => x.id === d)!.parts).toHaveLength(8);
+  });
+
+  it("freeSide for a drawing that can't be built uses a default size; a shape with no box is no obstacle", () => {
+    const ed = fakeEditor([{ id: "shape:nobox", type: "draw", x: 0, y: 0, props: {}, meta: {} }]);
+    const port = new TldrawBoardPort(ed as never, null);
+    const a = port.create(circle)!;
+    expect(port.freeSide({ id: a }, { kind: "doodle", doodle: "no-such", title: "x" })).toBe("right_of");
   });
 
   it("an arrow whose ends now touch is left where it was", () => {
@@ -1006,6 +1207,18 @@ describe("TldrawBoardPort", () => {
     reduced = false;
     rendered = null;
     expect(port.animate({ id: "shape:nobox" }, "flow")).toBe(false); // nothing to measure, nothing to ring
+  });
+
+  it("motions played on the page (not in the store) are reported, so Playback can record them", () => {
+    const ed = fakeEditor();
+    const el = { style: {} as Record<string, string>, animate: vi.fn(), querySelectorAll: () => [] };
+    const seen: unknown[] = [];
+    const port = new TldrawBoardPort(ed as never, { show: vi.fn() } as never, { setTimeout: () => 0, shapeElement: () => el as never, partScreenRect: () => null, onMotion: (e) => seen.push(e) });
+    const d = port.create(pipeline)!;
+    port.animate({ id: d }, "shake");
+    port.ambient({ id: d, part: "a" }, "mention");
+    port.animate({ id: d }, "point"); // a ring is a shape: in the store already
+    expect(seen).toEqual([{ id: d, motion: "shake" }, { id: d, motion: "wiggle", part: "a" }]);
   });
 
   it("ambient: a packet runs the arrows once, a mention rings and wiggles one part; never the camera, nothing under reduced motion or off screen", () => {

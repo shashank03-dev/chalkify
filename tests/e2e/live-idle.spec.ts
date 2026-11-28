@@ -5,6 +5,7 @@ import { canSay, idleWav } from "./audio";
 
 test.skip(!process.env.LIVE || !canSay, "live test: set LIVE=1 on macOS");
 
+test.skip(({ browserName }) => browserName !== "chromium", "uses Chrome's fake audio file and its H.264 encoder");
 test.use({
   permissions: ["microphone"],
   launchOptions: { args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", `--use-file-for-fake-audio-capture=${canSay ? idleWav() : ""}%noloop`] },
@@ -26,7 +27,7 @@ test("a quiet room puts speech-to-text to sleep, and the next sentence wakes it 
     ws.on("close", () => log(`${((Date.now() - t0) / 1000).toFixed(1)}s socket ${n} closed after ${sent} frames sent`));
   });
   page.on("response", async (r) => { if (r.url().endsWith("/api/board/decide")) log(`${((Date.now() - t0) / 1000).toFixed(1)}s decide ${r.status()} ${(await r.text()).slice(0, 120)}`); });
-  await page.goto("/");
+  await page.goto("/board");
   await page.waitForFunction(() => !!(window as unknown as { __chalkEditor?: unknown }).__chalkEditor);
   await page.getByTestId("mic-toggle").click();
 

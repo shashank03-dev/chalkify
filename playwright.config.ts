@@ -8,7 +8,13 @@ export default defineConfig({
   timeout: 60_000,
   retries: process.env.CI ? 1 : 0,
   use: { baseURL: `http://localhost:${PORT}`, trace: "retain-on-failure" },
-  projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
+  // Every mocked spec runs in Chrome, Firefox and Safari's engine (WebKit). Each browser gets a fake mic its own way:
+  // Chrome by flags (and the permission), Firefox by prefs, WebKit has mock capture devices built in.
+  projects: [
+    { name: "chromium", use: { ...devices["Desktop Chrome"], permissions: ["microphone"], launchOptions: { args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream"] } } },
+    { name: "firefox", use: { ...devices["Desktop Firefox"], launchOptions: { firefoxUserPrefs: { "media.navigator.streams.fake": true, "media.navigator.permission.disabled": true } } } },
+    { name: "webkit", use: { ...devices["Desktop Safari"], permissions: ["microphone"] } },
+  ],
   webServer: {
     command: `pnpm next dev -p ${PORT}`,
     url: `http://localhost:${PORT}`,

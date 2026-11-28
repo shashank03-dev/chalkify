@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { arrowRoom, COMPOSE, connector, exitPoint, growDiagram, placeRect } from "@/board/compose";
+import { arrowRoom, COMPOSE, connector, exitPoint, growDiagram, OR_LINK, orLink, placeRect } from "@/board/compose";
+import { dashPaths } from "@/library/design";
 import { text } from "@/library/svg";
 import { handStrokes } from "@/canvas/handwriting/handwriting";
 import { FLOW, flowOrder, flowSvg, MOVES, moveTiming } from "@/canvas/animation/meaning";
@@ -127,5 +128,45 @@ describe("meaning motion", () => {
   it("moves are whole-frame steps", () => {
     expect(moveTiming("spin")).toEqual({ duration: MOVES.spin.frames * 100, iterations: 2, easing: "steps(12, jump-end)" });
     for (const m of ["pulse", "shake", "spin", "grow"] as const) expect(MOVES[m].keyframes.length).toBeGreaterThanOrEqual(2);
+  });
+});
+
+describe("orLink (second take)", () => {
+  it("a dashed curve between the two drawings' edges, bowed upward, with 'or' beside its middle and no head", () => {
+    const l = orLink({ x: 0, y: 0, w: 100, h: 100 }, { x: 300, y: 0, w: 100, h: 100 })!;
+    expect(l.svg).toContain('aria-label="or"');
+    expect(l.svg).toContain("data-stroke");
+    expect(l.svg).not.toContain("NaN");
+    expect(l.points).toHaveLength(OR_LINK.samples + 1);
+    // Bowed up: the middle of the curve is above the straight line between its ends (y is down).
+    const [a, m, z] = [l.points[0]!, l.points[OR_LINK.samples / 2]!, l.points.at(-1)!];
+    expect(m.y).toBeLessThan((a.y + z.y) / 2);
+    // The box holds the whole curve.
+    for (const p of l.points) { expect(p.x).toBeGreaterThanOrEqual(0); expect(p.x).toBeLessThanOrEqual(l.w); expect(p.y).toBeGreaterThanOrEqual(0); expect(p.y).toBeLessThanOrEqual(l.h); }
+    // No arrow head (a head is a filled closed path), unlike connect's arrow.
+    expect(l.svg).not.toMatch(/<path[^>]* Z" fill="currentColor"/);
+    expect(connector({ x: 0, y: 0, w: 100, h: 100 }, { x: 300, y: 0, w: 100, h: 100 })!.svg).toMatch(/<path[^>]* Z" fill="currentColor"/);
+  });
+
+  it("an upright link bows left; a take above bows to the same side; it is deterministic", () => {
+    const down = orLink({ x: 0, y: 0, w: 100, h: 100 }, { x: 0, y: 300, w: 100, h: 100 })!;
+    expect(down.points[OR_LINK.samples / 2]!.x).toBeLessThan(down.points[0]!.x);
+    const up = orLink({ x: 0, y: 300, w: 100, h: 100 }, { x: 0, y: 0, w: 100, h: 100 })!;
+    expect(up.points[OR_LINK.samples / 2]!.x).toBeLessThan(up.points[0]!.x);
+    const left = orLink({ x: 300, y: 0, w: 100, h: 100 }, { x: 0, y: 0, w: 100, h: 100 })!;
+    expect(left.points[OR_LINK.samples / 2]!.y).toBeLessThan(left.points[0]!.y);
+    expect(orLink({ x: 0, y: 0, w: 100, h: 100 }, { x: 300, y: 0, w: 100, h: 100 })!.svg).toBe(orLink({ x: 0, y: 0, w: 100, h: 100 }, { x: 300, y: 0, w: 100, h: 100 })!.svg);
+  });
+
+  it("null when the drawings overlap", () => {
+    expect(orLink({ x: 0, y: 0, w: 100, h: 100 }, { x: 50, y: 0, w: 100, h: 100 })).toBeNull();
+  });
+});
+
+describe("dashPaths", () => {
+  it("cuts a line into dashes along it; nothing for no points; a short line is one dash", () => {
+    expect(dashPaths([{ x: 0, y: 0 }, { x: 100, y: 0 }], 20, 10)).toEqual(["M0.0 0.0 L20.0 0.0", "M30.0 0.0 L50.0 0.0", "M60.0 0.0 L80.0 0.0", "M90.0 0.0 L100.0 0.0"]);
+    expect(dashPaths([], 20, 10)).toEqual([]);
+    expect(dashPaths([{ x: 0, y: 0 }, { x: 5, y: 0 }], 20, 10)).toEqual(["M0.0 0.0 L5.0 0.0"]);
   });
 });

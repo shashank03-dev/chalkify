@@ -259,6 +259,32 @@ export function label(x: number, y: number, s: string, size = DIAGRAM.labelSize,
  */
 export const oneStroke = (strokes: string) => strokes.replace(/<\/g><g data-stroke="">/g, "");
 
+/**
+ * A polyline cut into dashes, as path data (one short pen stroke each): `dash` long, `gap` apart, measured along it.
+ * Draw them with `path()` and join them with `oneStroke` so the line draws on in one go.
+ */
+export function dashPaths(pts: { x: number; y: number }[], dash: number, gap: number): string[] {
+  const r1 = (v: number) => v.toFixed(1);
+  const d = (ps: { x: number; y: number }[]) => ps.map((p, j) => `${j ? "L" : "M"}${r1(p.x)} ${r1(p.y)}`).join(" ");
+  const out: string[] = [];
+  if (!pts.length) return out;
+  let pen = true, left = dash, cur = [pts[0]!];
+  for (let i = 1; i < pts.length; i++) {
+    let a = pts[i - 1]!;
+    const b = pts[i]!;
+    let seg = Math.hypot(b.x - a.x, b.y - a.y);
+    while (seg > left) {
+      const t = left / seg, m = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+      if (pen) out.push(d([...cur, m]));
+      pen = !pen; left = pen ? dash : gap; cur = [m]; seg -= Math.hypot(m.x - a.x, m.y - a.y); a = m;
+    }
+    left -= seg;
+    cur.push(b);
+  }
+  if (pen && cur.length > 1) out.push(d(cur));
+  return out;
+}
+
 /** A crisp solid arrow head with its tip at (x, y), pointing along `angle` (radians), for curved arrows. */
 export function arrowHead(x: number, y: number, angle: number, head = 14, stroke = "currentColor", sw: number = DIAGRAM.stroke.thin) {
   const h1 = [x - head * Math.cos(angle - 0.4), y - head * Math.sin(angle - 0.4)];

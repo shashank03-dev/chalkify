@@ -59,6 +59,14 @@ export interface Plan {
   sure: number;
   /** Who it was said to, as the model judged it (analyze). Unset: the model did not say. */
   to?: Addressee;
+  /** analyze retake_of: the drawing this answer draws again in a new form (a second take). Set only with a drawing step. */
+  retakeOf?: Target;
+  /** analyze recalls: the earlier drawing FRESH refers back to (a callback). */
+  recalls?: Target;
+  /** analyze redraw_of: the drawing they said is wrong; this answer's first drawing replaces it in place. Set only with a drawing step. */
+  redrawOf?: Target;
+  /** analyze covers: the roadmap items FRESH explains, by id (only ids on the ROADMAP sent). */
+  covers?: string[];
   steps: Step[];
 }
 
@@ -81,12 +89,19 @@ const iconOf = (s: string | undefined) => (s && ICON_IDS.has(slug(s)) ? slug(s) 
 const cleanNode = (n: z.infer<typeof node>): DiagramNode => ({ id: n.id, label: n.label, ...(iconOf(n.icon) ? { icon: iconOf(n.icon) } : {}), ...(n.color ? { color: n.color } : {}) });
 const cleanEdge = (e: z.infer<typeof edge>): DiagramEdge => (e.label ? { from: e.from, to: e.to, label: e.label } : { from: e.from, to: e.to });
 
-const Analyze = z.object({ heard: z.string().catch(""), plan: z.string().catch(""), sure: z.number().catch(0), to: z.enum(ADDRESSEES).optional().catch(undefined) });
+const Analyze = z.object({
+  heard: z.string().catch(""), plan: z.string().catch(""), sure: z.number().catch(0), to: z.enum(ADDRESSEES).optional().catch(undefined),
+  retake_of: z.string().optional().catch(undefined), recalls: z.string().optional().catch(undefined), redraw_of: z.string().optional().catch(undefined), covers: z.array(z.unknown()).optional().catch(undefined),
+});
 const DrawShape = z.object({ ref, shape: z.enum(SHAPE_KINDS), label: opt(LIMITS.label), color, at });
 const DrawPicture = z.object({ ref, picture: z.string(), label: opt(LIMITS.label), title: opt(LIMITS.title), at });
 const DrawDiagram = z.object({ ref, title: str(LIMITS.title), nodes: z.array(node).min(1).max(PLAN.maxNodes), edges: z.array(edge).max(LIMITS.edges).catch([]).optional(), color, at });
+/** A correction's sides, in words (board-corrections rule 7): what they said, and the fact. */
+export const CORRECTION_WORDS = { wrong: 6, right: 8 } as const;
+const wordsMax = (n: number) => z.string().trim().min(1).max(80).refine((s) => s.split(/\s+/).length <= n).optional().catch(undefined);
 const Write = z.object({
-  ref, style: z.enum(["heading", "note", "formula"]), text: str(LIMITS.tex), title: opt(LIMITS.title), color, at,
+  ref, style: z.enum(["heading", "note", "formula", "correction"]), text: z.string().trim().max(LIMITS.tex).optional().catch(undefined), title: opt(LIMITS.title), color, at,
+  wrong: wordsMax(CORRECTION_WORDS.wrong), right: wordsMax(CORRECTION_WORDS.right),
   variables: z.array(z.object({ symbol: str(LIMITS.symbol), meaning: str(LIMITS.meaning) })).max(LIMITS.variables).catch([]).optional(),
 });
 const DrawComponent = z.object({ ref, component: z.string(), params_json: z.string().optional().catch(undefined), title: opt(LIMITS.title), at });
@@ -129,12 +144,15 @@ function pictureItem(picture: string, label: string | undefined, title: string |
   return { kind: "diagram", title: title ?? name, nodes: [{ id: "a", label: name, icon: id }], edges: [] };
 }
 
-function writeItem(w: z.infer<typeof Write>): Item {
+function writeItem(w: z.infer<typeof Write>): Item | null {
+  if (w.style === "correction") return w.wrong && w.right ? { kind: "correction", wrong: w.wrong, right: w.right } : null;
+  const text = w.text;
+  if (!text) return null;
   if (w.style === "formula") {
-    const variables = (w.variables ?? []).filter((v) => w.text.includes(v.symbol)); // cards only for symbols in it
-    return { kind: "formula", tex: w.text, variables, title: w.title ?? w.text, ...(w.color ? { color: w.color } : {}) };
+    const variables = (w.variables ?? []).filter((v) => text.includes(v.symbol)); // cards only for symbols in it
+    return { kind: "formula", tex: text, variables, title: w.title ?? text, ...(w.color ? { color: w.color } : {}) };
   }
-  return { kind: "note", style: w.style === "heading" ? "heading" : "text", text: w.text.slice(0, LIMITS.note), ...(w.color ? { color: w.color } : {}) };
+  return { kind: "note", style: w.style === "heading" ? "heading" : "text", text: text.slice(0, LIMITS.note), ...(w.color ? { color: w.color } : {}) };
 }
 
 function componentItem(c: { component: string; params_json?: string; title?: string }): Item | null {
@@ -153,8 +171,9 @@ function componentItem(c: { component: string; params_json?: string; title?: str
  * drawings. New drawings may name themselves (`ref`) so later steps in the same answer can use them
  * ("a square inside the circle": draw circle ref c1, then draw square at inside c1).
  */
-export function parsePlan(calls: ToolCall[], board: BoardItem[], said?: { text: string; unfinished?: boolean }): Plan {
+export function parsePlan(calls: ToolCall[], board: BoardItem[], said?: { text: string; unfinished?: boolean }, roadmap: readonly string[] = []): Plan {
   const plan: Plan = { heard: "", plan: "", sure: PLAN.unanalyzed, steps: [] };
+  let marks: z.infer<typeof Analyze> | null = null;
   /** Nodes kept only when said: always for add_to, for every diagram when FRESH is half a sentence. */
   const keepSaid = <T extends { label: string }>(nodes: T[], strict: boolean) => (said && strict ? nodes.filter((n) => grounded(n.label, said.text)) : nodes);
   const half = !!said?.unfinished;
@@ -197,7 +216,10 @@ export function parsePlan(calls: ToolCall[], board: BoardItem[], said?: { text: 
     switch (call.name) {
       case "analyze": {
         const p = Analyze.safeParse(a);
-        if (p.success) Object.assign(plan, { heard: p.data.heard, plan: p.data.plan, sure: Math.min(1, Math.max(0, p.data.sure)), ...(p.data.to ? { to: p.data.to } : {}) });
+        if (p.success) {
+          Object.assign(plan, { heard: p.data.heard, plan: p.data.plan, sure: Math.min(1, Math.max(0, p.data.sure)), ...(p.data.to ? { to: p.data.to } : {}) });
+          marks = p.data;
+        }
         continue;
       }
       case "nothing": continue;
@@ -220,7 +242,9 @@ export function parsePlan(calls: ToolCall[], board: BoardItem[], said?: { text: 
       }
       case "write": {
         const p = Write.safeParse(a);
-        if (p.success) step = draw(writeItem(p.data), p.data.ref, p.data.at);
+        // A correction goes right of the drawing it is about, whatever placement was asked for.
+        const at = p.success && p.data.style === "correction" && p.data.at ? { ...p.data.at, relation: "right_of" as const } : p.success ? p.data.at : undefined;
+        if (p.success) step = draw(writeItem(p.data), p.data.ref, at);
         break;
       }
       case "draw_component": {
@@ -310,7 +334,35 @@ export function parsePlan(calls: ToolCall[], board: BoardItem[], said?: { text: 
     }
     if (step) plan.steps.push(step);
   }
+  if (marks) markPlan(plan, marks, board, roadmap);
   return plan;
+}
+
+/**
+ * analyze's co-presenter fields, each kept only when it checks out: retake_of and recalls must be a drawing on the
+ * board (a part means its whole drawing), and a take needs a drawing step; covers keeps known roadmap ids, once each.
+ */
+function markPlan(plan: Plan, a: z.infer<typeof Analyze>, board: BoardItem[], roadmap: readonly string[]) {
+  const whole = (s: string | undefined) => {
+    const t = s ? resolveRef(s, board) : null;
+    return t ? { id: t.id } : undefined;
+  };
+  const draws = plan.steps.some((s) => s.do === "draw");
+  // A redraw replaces; it is never also a second take. Without a new drawing it is nothing (nothing is erased).
+  const redraw = whole(a.redraw_of);
+  if (redraw) {
+    // The model may also erase the old one itself: the board replaces it, so that erase goes. With no new drawing the
+    // erase goes too: a redraw that never came must not leave the board without the picture (seen live 2026-11-28).
+    plan.steps = plan.steps.filter((s) => !(s.do === "erase" && s.target && "id" in s.target && s.target.id === redraw.id));
+    if (draws) plan.redrawOf = redraw;
+  }
+  const take = whole(a.retake_of);
+  if (take && draws && !plan.redrawOf) plan.retakeOf = take;
+  const recalls = whole(a.recalls);
+  if (recalls) plan.recalls = recalls;
+  const known = new Set(roadmap);
+  const covers = [...new Set((a.covers ?? []).flatMap((c) => (typeof c === "string" && known.has(c.trim()) ? [c.trim()] : [])))];
+  if (covers.length) plan.covers = covers;
 }
 
 /** Steps that can lose work: only on a confident, direct order. */
@@ -332,4 +384,78 @@ export function byAddressee(plan: Plan, named: boolean): Plan {
   if (to === "people") return { ...plan, steps: [] };
   if (to === "teaching") return { ...plan, steps: plan.steps.filter((s) => s.do !== "camera" && !isDestructive(s)) };
   return plan;
+}
+
+/** What a drawing is, for second takes: a take must be a different form from its original. */
+export type Form = "diagram" | "picture" | "formula" | "note";
+export const TAKES = { max: 2 } as const;
+
+/** The form of a new drawing, or of one on the board (by its kind and parts). Null: never a take, nor taken again. */
+export function formOf(x: Item | BoardItem): Form | null {
+  const nodes = "nodes" in x ? x.nodes.length : ((x as BoardItem).parts?.length ?? 0);
+  switch (x.kind) {
+    case "diagram": return nodes >= 2 ? "diagram" : "picture";
+    case "component": return "diagram";
+    case "doodle": case "sketch": case "shape": return "picture";
+    case "formula": return "formula";
+    case "note": return "note";
+    default: return null;
+  }
+}
+
+/** A take that checked out: its original, its number, the step that draws it, and the take it replaces (a third). */
+export interface TakeCheck { of: string; n: number; step: number; replaces?: string }
+
+/**
+ * Second take, checked against the board as it is now (board-composition rule 7), in order; the first that fails drops
+ * the take, not the whole answer. The original must be on the board (a take or copy stands for its original): if not,
+ * it is an ordinary drawing. It must be a different form: a copy of the same form is dropped. At most TAKES.max per
+ * original: one more replaces the newest.
+ */
+export function checkTake(plan: Plan, board: BoardItem[]): { plan: Plan; take: TakeCheck | null } {
+  if (!plan.retakeOf) return { plan, take: null };
+  const plain = { ...plan, retakeOf: undefined };
+  const byId = new Map(board.map((b) => [b.id, b]));
+  const named = byId.get(plan.retakeOf.id);
+  const up = named && (named.takeOf ?? named.copyOf);
+  const original = up && byId.has(up) ? byId.get(up)! : named;
+  const step = plan.steps.findIndex((s) => s.do === "draw" && formOf(s.item) !== null);
+  const was = original ? formOf(original) : null;
+  if (!original || !was || step < 0) return { plan: plain, take: null };
+  if (formOf((plan.steps[step] as Extract<Step, { do: "draw" }>).item) === was) return { plan: { ...plain, steps: plan.steps.filter((_, i) => i !== step) }, take: null };
+  const takes = board.filter((b) => b.takeOf === original.id).sort((a, b) => (a.take ?? 0) - (b.take ?? 0));
+  if (takes.length >= TAKES.max) return { plan, take: { of: original.id, n: takes.at(-1)!.take ?? TAKES.max, step, replaces: takes.at(-1)!.id } };
+  const used = new Set(takes.map((t) => t.take));
+  const n = Array.from({ length: TAKES.max }, (_, i) => i + 1).find((k) => !used.has(k))!;
+  return { plan, take: { of: original.id, n, step } };
+}
+
+/**
+ * add_to never takes a diagram past PLAN.maxNodes (board-composition rule 2): the new nodes that don't fit become a
+ * new diagram, joined to the grown one by one link. Arrows among the new ones go with them; arrows between the two
+ * collapse into that one link. A node already in the diagram (same label) is not new.
+ */
+export function capGrowth(steps: Step[], board: BoardItem[]): Step[] {
+  const out: Step[] = [];
+  let k = 0;
+  const lower = (x: string) => x.trim().toLowerCase();
+  for (const s of steps) {
+    if (s.do !== "add_to") { out.push(s); continue; }
+    const t = s.target;
+    const drawn = "ref" in t ? out.find((x): x is Extract<Step, { do: "draw" }> => x.do === "draw" && x.ref === t.ref) : undefined;
+    const have = "id" in t ? board.find((b) => b.id === t.id)?.parts?.map((p) => p.label) : drawn?.item.kind === "diagram" ? drawn.item.nodes.map((n) => n.label) : undefined;
+    if (!have) { out.push(s); continue; }
+    const known = new Set(have.map(lower));
+    const fresh = s.nodes.filter((n) => !known.has(lower(n.label)));
+    const room = PLAN.maxNodes - have.length;
+    if (fresh.length <= room) { out.push(s); continue; }
+    const over = new Set(fresh.slice(Math.max(0, room)).map((n) => n.id));
+    const kept = s.nodes.filter((n) => !over.has(n.id)), keptEdges = s.edges.filter((e) => !over.has(e.from) && !over.has(e.to));
+    if (kept.some((n) => !known.has(lower(n.label))) || keptEdges.length) out.push({ ...s, nodes: kept, edges: keptEdges });
+    const extra = s.nodes.filter((n) => over.has(n.id));
+    const ref = `@grow${++k}`;
+    out.push({ do: "draw", ref, item: { kind: "diagram", title: extra.map((n) => n.label).join(", ").slice(0, LIMITS.title), nodes: extra, edges: s.edges.filter((e) => over.has(e.from) && over.has(e.to)) } });
+    out.push({ do: "connect", from: t, to: { ref } });
+  }
+  return out;
 }

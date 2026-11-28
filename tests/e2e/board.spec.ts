@@ -1,102 +1,11 @@
 // Deterministic end-to-end: real page, real tldraw, real shapes. Deepgram is a fake socket we script,
 // and the two API routes are answered by the test. No network, no keys.
-import { expect, test, type Page } from "@playwright/test";
-
-type Step = Record<string, unknown>;
-type Plan = { heard: string; plan: string; sure: number; steps: Step[] };
-type Ctx = { board: { id: string; title: string; parts?: { id: string }[] }[]; pack?: string; notes?: string };
-const plan = (sure: number, ...steps: Step[]): Plan => ({ heard: "", plan: "", sure, steps });
-const draw = (item: unknown, extra: Step = {}): Step => ({ do: "draw", item, ...extra });
-const heading = (text: string, sure = 0.95): Plan => plan(sure, draw({ kind: "note", style: "heading", text }));
-const blockItem = { kind: "component", component: "cmp_free_body_block", version: "1.0.0", params: { angle_deg: 30 }, title: "Block on incline" };
-const block: Plan = plan(0.95, draw(blockItem));
-const pipeline = { kind: "diagram", title: "Pipeline", nodes: [{ id: "a", label: "App" }, { id: "b", label: "API" }], edges: [{ from: "a", to: "b" }] };
-
-/** Fake Deepgram: opens when asked, and lets the test "say" finished sentences. */
-async function fakeDeepgram(page: Page) {
-  await page.addInitScript(() => {
-    const w = window as unknown as { __dg: { say(t: string): void; hear(t: string): void; sockets: number; urls: string[] }; WebSocket: unknown };
-    const sockets: { onmessage: ((e: { data: string }) => void) | null }[] = [];
-    w.__dg = {
-      sockets: 0,
-      urls: [],
-      say(text: string) {
-        const ws = sockets.at(-1);
-        ws?.onmessage?.({ data: JSON.stringify({ type: "Results", is_final: true, speech_final: true, channel: { alternatives: [{ transcript: text }] } }) });
-      },
-      /** Words still being spoken (an interim result). */
-      hear(text: string) {
-        sockets.at(-1)?.onmessage?.({ data: JSON.stringify({ type: "Results", is_final: false, speech_final: false, channel: { alternatives: [{ transcript: text }] } }) });
-      },
-    };
-    class FakeWs {
-      readyState = 0;
-      binaryType = "blob";
-      onopen: (() => void) | null = null;
-      onmessage: ((e: { data: string }) => void) | null = null;
-      onclose: (() => void) | null = null;
-      onerror: (() => void) | null = null;
-      constructor(url: string) {
-        w.__dg.urls.push(url);
-        sockets.push(this);
-        w.__dg.sockets++;
-        setTimeout(() => { this.readyState = 1; this.onopen?.(); }, 10);
-      }
-      send() {}
-      close() { this.readyState = 3; }
-    }
-    // Only Deepgram is faked; Next's own dev socket keeps the real WebSocket.
-    const Real = window.WebSocket;
-    w.WebSocket = function (url: string, protocols?: string | string[]) {
-      return String(url).startsWith("wss://api.deepgram.com") ? new FakeWs(String(url)) : new Real(url, protocols);
-    };
-  });
-}
-
-/** Answers /api/board/decide with plans, in order; a function answer sees the board the session sent. */
-async function mockRoutes(page: Page, answers: (Plan | ((ctx: Ctx) => Plan))[]) {
-  await page.route("**/api/asr/token", (r) => r.fulfill({ json: { token: "t", expiresIn: 30 } }));
-  await page.route("**/api/board/decide", (r) => {
-    const a = answers.shift() ?? plan(0);
-    return r.fulfill({ json: { plan: typeof a === "function" ? a(r.request().postDataJSON() as Ctx) : a, ms: 5 } });
-  });
-}
-
-const say = (page: Page, text: string) => page.evaluate((x) => (window as unknown as { __dg: { say(t: string): void } }).__dg.say(x), text);
-
-type Box = { x: number; y: number; w: number; h: number };
-/** Page boxes of the AI drawings, in board order. */
-const boxes = (page: Page) =>
-  page.evaluate(() => {
-    type S = { id: string; type: string; meta: Record<string, unknown>; props: Record<string, unknown> };
-    const ed = (window as unknown as { __chalkEditor: { getCurrentPageShapes(): S[]; getShapePageBounds(s: S): Box } }).__chalkEditor;
-    return ed.getCurrentPageShapes().filter((s) => s.meta.origin === "ai").sort((a, b) => Number(a.meta.order_at ?? a.meta.appear_at) - Number(b.meta.order_at ?? b.meta.appear_at)).map((s) => {
-      const b = ed.getShapePageBounds(s);
-      return { id: s.id, title: String(s.meta.title), x: b.x, y: b.y, w: b.w, h: b.h, svg: String(s.props.svg ?? ""), text: String(s.props.text ?? "") };
-    });
-  });
-const inside = (a: Box, b: Box) => a.x >= b.x && a.y >= b.y && a.x + a.w <= b.x + b.w && a.y + a.h <= b.y + b.h;
-const apart = (a: Box, b: Box) => a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y;
+import { expect, test } from "@playwright/test";
+import { aiShapes, apart, block, blockItem, boxes, draw, fakeDeepgram, heading, inside, mockRoutes, pipeline, plan, say, startListening, type Ctx } from "./harness";
 
 // A fake mic device for every test (the blocked-mic test overrides getUserMedia itself).
-test.use({ launchOptions: { args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream"] } });
-
-const aiShapes = (page: Page) =>
-  page.evaluate(() => {
-    const ed = (window as unknown as { __chalkEditor: { getCurrentPageShapes(): { type: string; meta: Record<string, unknown> }[] } }).__chalkEditor;
-    return ed.getCurrentPageShapes().filter((s) => s.meta.origin === "ai").sort((a, b) => Number(a.meta.appear_at) - Number(b.meta.appear_at)).map((s) => s.type);
-  });
-
-async function startListening(page: Page) {
-  await page.goto("/");
-  await page.waitForFunction(() => !!(window as unknown as { __chalkEditor?: unknown }).__chalkEditor);
-  await expect(page.getByTestId("mic-status")).toHaveAttribute("data-status", "off");
-  await page.getByTestId("mic-toggle").click();
-  await expect(page.getByTestId("mic-status")).toHaveAttribute("data-status", "listening");
-}
 
 test.describe("with a working mic", () => {
-  test.use({ permissions: ["microphone"] });
 
   test("a clear sentence draws at once; an unsure one leaves the board alone and says so; Tab only moves focus; Z undoes", async ({ page }) => {
     await fakeDeepgram(page);
@@ -263,7 +172,7 @@ test.describe("with a working mic", () => {
     }
     // The pen moves forward: more ink pieces are on screen later; only variant 0 shows while drawing.
     const shown = () => svg.evaluate((el) => [...el.querySelectorAll('[data-boil-variant="0"] [data-stroke] > path')].filter((p) => getComputedStyle(p).opacity === "1").length);
-    const visibleVariants = () => svg.evaluate((el) => [...el.querySelectorAll("[data-boil-variant]")].filter((g) => getComputedStyle(g).display !== "none").map((g) => g.getAttribute("data-boil-variant")).join(""));
+    const visibleVariants = () => svg.evaluate((el) => [...el.querySelectorAll("[data-boil-variant]")].filter((g) => getComputedStyle(g).display !== "none" && getComputedStyle(g).visibility !== "hidden").map((g) => g.getAttribute("data-boil-variant")).join(""));
     const early = await shown();
     expect(await visibleVariants()).toBe("0");
     await page.waitForTimeout(500);
@@ -556,7 +465,8 @@ test.describe("with a working mic", () => {
     await page.waitForTimeout(3000); // past the draw-in
     await page.screenshot({ path: "test-results/wide-labels.png" });
     const labels = await page.evaluate(() =>
-      [...document.querySelectorAll("[data-shape-id] [data-label]")].map((g) => {
+      // Only what shows: a boil variant not on screen is display:none (Chrome) or visibility:hidden (Firefox).
+      [...document.querySelectorAll("[data-shape-id] [data-label]")].filter((g) => getComputedStyle(g).visibility !== "hidden").map((g) => {
         const r = g.getBoundingClientRect(), box = g.closest("[data-shape-id]")!.querySelector(".tl-html-container > *")!.getBoundingClientRect();
         return { label: g.getAttribute("data-label")!, x: r.left, w: r.width, y: r.top, h: r.height, over: Math.max(box.left - r.left, r.right - box.right) };
       }).filter((x) => x.w > 0 && /W|M|API/.test(x.label)),
@@ -703,7 +613,7 @@ test.describe("with a working mic", () => {
     const sent: Ctx[] = [];
     await page.route("**/api/asr/token", (r) => r.fulfill({ json: { token: "t", expiresIn: 30 } }));
     await page.route("**/api/board/decide", (r) => { sent.push(r.request().postDataJSON() as Ctx); return r.fulfill({ json: { plan: plan(0), ms: 5 } }); });
-    await page.goto("/?pack=chalkify");
+    await page.goto("/board?pack=chalkify");
     await page.waitForFunction(() => !!(window as unknown as { __chalkEditor?: unknown }).__chalkEditor);
     await expect(page.getByTestId("mic-status")).toHaveText("Demo: Chalkify");
     await page.getByTestId("mic-toggle").click();
@@ -717,7 +627,7 @@ test.describe("with a working mic", () => {
     const bad: Ctx[] = [];
     await page.unroute("**/api/board/decide");
     await page.route("**/api/board/decide", (r) => { bad.push(r.request().postDataJSON() as Ctx); return r.fulfill({ json: { plan: plan(0), ms: 5 } }); });
-    await page.goto("/?pack=no-such-pack");
+    await page.goto("/board?pack=no-such-pack");
     await expect(page.getByTestId("mic-status")).toContainText("Demo pack didn’t load: no pack named");
     await page.getByTestId("mic-toggle").click();
     await expect(page.getByTestId("mic-status")).toHaveAttribute("data-status", "listening");
@@ -733,7 +643,7 @@ test.describe("with a working mic", () => {
       { id: "gemini", label: "Gemini", icon: "chip", group: "Cloud services" },
     ], edges: [{ from: "browser", to: "server", label: "words" }, { from: "server", to: "gemini", label: "asks" }] };
     await mockRoutes(page, [plan(0.95, draw(system))]);
-    await page.goto("/?pack=chalkify");
+    await page.goto("/board?pack=chalkify");
     await page.waitForFunction(() => !!(window as unknown as { __chalkEditor?: unknown }).__chalkEditor);
     await expect(page.getByTestId("mic-status")).toHaveText("Demo: Chalkify");
     await page.getByTestId("mic-toggle").click();
@@ -769,7 +679,7 @@ test.describe("with a working mic", () => {
     await fakeDeepgram(page);
     // The model also writes the name and a picture titled with the tagline: the board draws the opening itself.
     await mockRoutes(page, [plan(0.95, draw({ kind: "note", style: "heading", text: "Chalkify" }), draw({ kind: "doodle", doodle: "person-teaching", title: "Say it, see it" }))]);
-    await page.goto("/?pack=chalkify");
+    await page.goto("/board?pack=chalkify");
     await page.waitForFunction(() => !!(window as unknown as { __chalkEditor?: unknown }).__chalkEditor);
     await expect(page.getByTestId("mic-status")).toHaveText("Demo: Chalkify");
     await page.getByTestId("mic-toggle").click();
@@ -809,7 +719,7 @@ test.describe("with a working mic", () => {
       await r.fulfill({ json: body });
     });
     await mockRoutes(page, [plan(0.95, draw({ kind: "note", style: "text", text: "Asha Rao" })), plan(0)]);
-    await page.goto("/?pack=chalkify");
+    await page.goto("/board?pack=chalkify");
     await page.waitForFunction(() => !!(window as unknown as { __chalkEditor?: unknown }).__chalkEditor);
     await expect(page.getByTestId("mic-status")).toHaveText("Demo: Chalkify");
     await page.getByTestId("mic-toggle").click();
@@ -832,7 +742,7 @@ test.describe("with a working mic", () => {
     await fakeDeepgram(page);
     const system = { kind: "diagram", title: "How it listens", nodes: [{ id: "browser", label: "Browser", icon: "browser" }, { id: "deepgram", label: "Deepgram", icon: "mic" }], edges: [{ from: "browser", to: "deepgram", label: "audio" }] };
     await mockRoutes(page, [plan(0.95, draw(system)), plan(0.95, draw({ kind: "note", style: "heading", text: "Try Chalkify today" }))]);
-    await page.goto("/?pack=chalkify");
+    await page.goto("/board?pack=chalkify");
     await page.waitForFunction(() => !!(window as unknown as { __chalkEditor?: unknown }).__chalkEditor);
     await expect(page.getByTestId("mic-status")).toHaveText("Demo: Chalkify");
     await page.getByTestId("mic-toggle").click();
@@ -852,13 +762,135 @@ test.describe("with a working mic", () => {
     expect((await aiShapes(page)).filter((t) => t === "chalk-hand")).toEqual([]); // the model's copy of the call to action was dropped
   });
 
+  test("lesson strip: names the lesson from its heading, renames, adds and switches boards, undo stays on its board, the switcher reopens after a pick, download needs a drawing", async ({ page }) => {
+    await fakeDeepgram(page);
+    await mockRoutes(page, [heading("Forces"), heading("Rivers")]);
+    await startListening(page);
+    const strip = page.getByTestId("lesson-strip");
+    const shapesOn = (i: number) => page.evaluate((n) => {
+      const ed = (window as unknown as { __chalkEditor: { getPages(): { id: string }[]; getSortedChildIdsForParent(id: string): string[] } }).__chalkEditor;
+      return ed.getSortedChildIdsForParent(ed.getPages()[n]!.id).length;
+    }, i);
+    await expect(page.getByTestId("lesson-title")).toHaveText("Untitled lesson");
+
+    await say(page, "Today we will learn forces.");
+    await expect(page.getByTestId("lesson-title")).toHaveText("Forces");
+
+    // A second board: fresh name, its own drawings, and undo there must not touch board 1.
+    await page.getByTestId("board-switcher").click();
+    await page.getByRole("menuitem", { name: "New board" }).click();
+    await expect(page.getByTestId("board-switcher")).toHaveAccessibleName("Board 2 of 2");
+    await expect(page.getByTestId("lesson-title")).toHaveText("Untitled lesson");
+    await strip.getByTestId("strip-undo").click();
+    await expect(page.getByTestId("mic-status")).toHaveText("Nothing to undo");
+    expect(await shapesOn(0)).toBe(1);
+    await say(page, "Now, rivers.");
+    await expect(page.getByTestId("lesson-title")).toHaveText("Rivers");
+    await strip.getByTestId("strip-undo").click();
+    await expect.poll(() => shapesOn(1)).toBe(0);
+    expect(await shapesOn(0)).toBe(1);
+
+    // Rename: Enter saves, Escape cancels, an empty name gives the board back to its heading.
+    await page.getByTestId("lesson-title").click();
+    await page.getByTestId("lesson-title-input").fill("Water");
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("lesson-title")).toHaveText("Water");
+    await page.getByTestId("lesson-title").click();
+    await page.getByTestId("lesson-title-input").fill("Not kept");
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("lesson-title")).toHaveText("Water");
+
+    await page.getByTestId("board-switcher").click();
+    await expect(page.getByRole("menuitemcheckbox", { name: "Water" })).toHaveAttribute("aria-checked", "true");
+    await page.getByRole("menuitemcheckbox", { name: "Forces" }).click();
+    await expect(page.getByTestId("board-switcher")).toHaveAccessibleName("Board 1 of 2");
+    await expect(page.getByTestId("lesson-title")).toHaveText("Forces");
+
+    // Download works only with something on the board.
+    await expect(page.getByTestId("strip-download")).toBeEnabled();
+    await page.getByTestId("board-switcher").click();
+    await page.getByRole("menuitemcheckbox", { name: "Water" }).click();
+    await expect(page.getByTestId("strip-download")).toBeDisabled();
+  });
+
+  test("the board stays a light whiteboard in a dark OS, even after dark mode was saved", async ({ page }) => {
+    await fakeDeepgram(page);
+    await mockRoutes(page, []);
+    await page.emulateMedia({ colorScheme: "dark" });
+    await page.goto("/board");
+    await page.waitForFunction(() => !!(window as unknown as { __chalkEditor?: unknown }).__chalkEditor);
+    await page.evaluate(() => (window as unknown as { __chalkEditor: { user: { updateUserPreferences(p: object): void } } }).__chalkEditor.user.updateUserPreferences({ colorScheme: "dark" }));
+    await page.reload();
+    await page.waitForFunction(() => !!(window as unknown as { __chalkEditor?: unknown }).__chalkEditor);
+    await expect(page.locator(".tl-container").first()).toHaveClass(/tl-theme__light/);
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+    await expect(page.getByTestId("particle-wave")).toHaveAttribute("data-surface", /^#fff(fff)?$/i); // the dock's body is drawn light
+  });
+
+  test("live dock: no words on it; opens into the waveform on WebGL, follows listening and drawing, notices pop above, closes back to the mic", async ({ page }) => {
+    await fakeDeepgram(page);
+    let release: () => void = () => undefined;
+    await page.route("**/api/asr/token", (r) => r.fulfill({ json: { token: "t", expiresIn: 30 } }));
+    await page.route("**/api/board/decide", async (r) => {
+      await new Promise<void>((res) => (release = res));
+      await r.fulfill({ json: { plan: heading("Forces"), ms: 5 } });
+    });
+    await page.goto("/board");
+    await page.waitForFunction(() => !!(window as unknown as { __chalkEditor?: unknown }).__chalkEditor);
+    const dock = page.getByTestId("mic-pill"), wave = page.getByTestId("particle-wave");
+    await expect(wave).toHaveAttribute("data-mode", "idle");
+    await expect(dock).toHaveAttribute("data-live", "false");
+    await expect(page.getByTestId("dock-bubble")).toHaveCount(0); // nothing to read on the dock; the status is for screen readers
+    await expect(page.getByTestId("mic-status")).toHaveText("Ready when you are");
+    expect(await wave.evaluate((c: HTMLCanvasElement) => !!c.getContext("webgl2"))).toBe(true);
+
+    await page.getByTestId("mic-toggle").click();
+    await expect(dock).toHaveAttribute("data-live", "true");
+    await expect(wave).toHaveAttribute("data-mode", "listening");
+    await expect(page.getByTestId("mic-toggle")).toHaveAccessibleName("Stop listening");
+    // The button rides to the right end as the pill opens.
+    await expect.poll(async () => (await page.getByTestId("mic-toggle").boundingBox())!.x - (await dock.boundingBox())!.x).toBeGreaterThan(130);
+
+    await say(page, "Today we will learn forces.");
+    await expect(wave).toHaveAttribute("data-mode", "thinking");
+    release();
+    await expect(wave).toHaveAttribute("data-mode", "listening");
+
+    await page.getByTestId("strip-undo").click();
+    await expect(page.getByTestId("dock-bubble")).toHaveText("Undone");
+    await expect(page.getByTestId("dock-bubble")).toHaveCount(0, { timeout: 6000 });
+
+    await page.getByTestId("mic-toggle").click();
+    await expect(dock).toHaveAttribute("data-live", "false");
+    await expect(wave).toHaveAttribute("data-mode", "idle");
+    await expect(page.getByTestId("mic-toggle")).toHaveAccessibleName("Start listening");
+    // Closed again: the button back in the middle.
+    await expect.poll(async () => {
+      const b = (await page.getByTestId("mic-toggle").boundingBox())!, d = (await dock.boundingBox())!;
+      return Math.round(b.x + b.width / 2 - (d.x + d.width / 2));
+    }).toBe(0);
+  });
+
+  test("the tool bar runs down the left edge and there is no style panel", async ({ page }) => {
+    await fakeDeepgram(page);
+    await mockRoutes(page, []);
+    await page.goto("/board");
+    await page.waitForFunction(() => !!(window as unknown as { __chalkEditor?: unknown }).__chalkEditor);
+    const bar = page.locator(".tlui-main-toolbar--vertical");
+    await expect(bar).toBeVisible();
+    const box = (await bar.boundingBox())!;
+    expect(box.x).toBeLessThan(20);
+    expect(box.height).toBeGreaterThan(box.width);
+    await expect(page.locator(".tlui-main-toolbar--horizontal, .tlui-style-panel")).toHaveCount(0);
+  });
+
   test("?clean hides tldraw's menus and toolbars for recording; the mic pill and activity line stay", async ({ page }) => {
     await fakeDeepgram(page);
     await mockRoutes(page, []);
-    await page.goto("/");
+    await page.goto("/board");
     await page.waitForFunction(() => !!(window as unknown as { __chalkEditor?: unknown }).__chalkEditor);
     await expect(page.locator(".tlui-toolbar").first()).toBeVisible();
-    await page.goto("/?pack=chalkify&clean");
+    await page.goto("/board?pack=chalkify&clean");
     await page.waitForFunction(() => !!(window as unknown as { __chalkEditor?: unknown }).__chalkEditor);
     await expect(page.getByTestId("mic-status")).toHaveText("Demo: Chalkify");
     await expect(page.locator(".tlui-toolbar, .tlui-style-panel, .tlui-menu-zone")).toHaveCount(0);
@@ -876,7 +908,7 @@ test.describe("with a working mic", () => {
     });
     const answers = [heading("The water cycle"), plan(0)];
     await page.route("**/api/board/decide", (r) => { sent.push(r.request().postDataJSON() as Ctx); return r.fulfill({ json: { plan: answers.shift() ?? plan(0), ms: 5 } }); });
-    await page.goto("/");
+    await page.goto("/board");
     await page.waitForFunction(() => !!(window as unknown as { __chalkEditor?: unknown }).__chalkEditor);
     await page.getByTestId("mic-toggle").click();
     await expect(page.getByTestId("mic-status")).toHaveAttribute("data-status", "listening");
@@ -921,7 +953,7 @@ test.describe("with a working mic", () => {
   test("speech service unavailable: clear message and a retry button", async ({ page }) => {
     await fakeDeepgram(page);
     await page.route("**/api/asr/token", (r) => r.fulfill({ status: 502, json: { error: "asr_unavailable" } }));
-    await page.goto("/");
+    await page.goto("/board");
     await page.getByTestId("mic-toggle").click();
     await expect(page.getByTestId("mic-status")).toHaveAttribute("data-status", "asrDown", { timeout: 15_000 });
     await expect(page.getByTestId("mic-toggle")).toHaveText("Try again");
@@ -934,7 +966,7 @@ test.describe("with the mic blocked", () => {
     await page.addInitScript(() => {
       navigator.mediaDevices.getUserMedia = () => Promise.reject(new DOMException("denied", "NotAllowedError"));
     });
-    await page.goto("/");
+    await page.goto("/board");
     await page.getByTestId("mic-toggle").click();
     await expect(page.getByTestId("mic-status")).toHaveAttribute("data-status", "micBlocked");
     await expect(page.getByTestId("mic-status")).toContainText("Allow the microphone");
@@ -944,7 +976,7 @@ test.describe("with the mic blocked", () => {
 
 test("phone width: the pill fits with no horizontal scroll", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 740 });
-  await page.goto("/");
+  await page.goto("/board");
   const box = await page.getByTestId("mic-pill").boundingBox();
   expect(box!.x).toBeGreaterThanOrEqual(0);
   expect(box!.x + box!.width).toBeLessThanOrEqual(375);

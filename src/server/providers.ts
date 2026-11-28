@@ -99,7 +99,9 @@ async function openai(lane: ProviderLane, ask: Ask, fetchFn: typeof fetch, signa
       method: "POST",
       headers: { "content-type": "application/json", ...(lane.key ? { authorization: `Bearer ${lane.key}` } : {}) },
       signal,
-      body: JSON.stringify({ model: lane.model, messages, tools, tool_choice: "required", max_tokens: ask.maxTokens, temperature: 0 }),
+      // DeepSeek thinks by default and spends the token budget on it (a 900-token research answer was cut off after
+      // ~700 reasoning tokens, measured 2026-11-27 on Baseten), so its thinking goes off.
+      body: JSON.stringify({ model: lane.model, messages, tools, tool_choice: "required", max_tokens: ask.maxTokens, temperature: 0, ...(/deepseek/i.test(lane.model) ? { reasoning_effort: "none" } : {}) }),
     });
     if (!res.ok) return { ok: false, kind: await failure(res) };
     const body = (await res.json()) as OBody;

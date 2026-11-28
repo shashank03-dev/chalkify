@@ -52,7 +52,7 @@ export function planReveal(units: { kind: UnitKind; steps: number }[]): { slots:
   return { slots, frames: Math.max(0, ...slots.map((s) => s.start + s.frames)) };
 }
 
-interface Unit { el: Element; kind: UnitKind; steps: number; len?: number }
+export interface Unit { el: Element; kind: UnitKind; steps: number; len?: number }
 type Animatable = Element & { animate?: Element["animate"]; style?: CSSStyleDeclaration };
 const GEOMETRY = new Set(["path", "line", "polyline", "polygon", "circle", "ellipse", "rect"]);
 const inherited = (el: Element, name: string) => el.closest(`[${name}]`)?.getAttribute(name) ?? null;
@@ -71,7 +71,7 @@ function strokeLength(el: Element): number {
 }
 
 /** Reveal units in DOM order. Boil variants other than 0 are skipped: they stay hidden until the boil starts. */
-function collect(root: Element, out: Unit[] = []): Unit[] {
+export function collect(root: Element, out: Unit[] = []): Unit[] {
   for (const el of root.children) {
     const v = el.getAttribute(BOIL.variant);
     if (v !== null && v !== "0") continue;

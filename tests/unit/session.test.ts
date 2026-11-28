@@ -1,12 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
 import { NOTHING, type Plan, type Step } from "@/board/plan";
-import { BoardSession, SESSION, type BoardPort, type Clock, type DemoLook, type PortChange, type PortPlacement, type Removed, type SessionState } from "@/board/session";
+import { BoardSession, SESSION, type BoardPort, type Clock, type DemoLook, type PortChange, type PortPlacement, type Removed, type SessionState, type ShapeMark } from "@/board/session";
 import type { OpeningCues, OpeningLook } from "@/demo/opening";
 import type { TeamCues, TeamDrawing } from "@/demo/team";
 import { CLOSING, type ClosingCues } from "@/demo/closing";
 import { OPENING } from "@/demo/opening";
 import { MOTION } from "@/canvas/animation/motion";
 import { itemKey, itemTitle, type BoardItem, type DecideContext, type DecideResult, type Item, type Target } from "@/board/types";
+import { addedItems, EMPTY, fromOutline, fromTopics, type Roadmap } from "@/board/roadmap";
 
 const note = (text: string, style: "heading" | "text" = "text"): Item => ({ kind: "note", style, text });
 const formula = (title: string): Item => ({ kind: "formula", tex: "F = m a", variables: [], title });
@@ -48,17 +49,48 @@ class FakeBoard implements BoardPort {
   private n = 0;
   focus(at: unknown) { this.focused.push(at); }
   reveal(ids: string[], force?: boolean) { this.revealed.push(force ? [...ids, "forced"] : ids); }
-  items() { return this.list.map(({ id, kind, title, item, parts, inView }) => ({ id, kind, title, key: itemKey(item), ...(parts ? { parts } : {}), ...(inView !== undefined ? { inView } : {}) })); }
+  /** Drawings listed as topic headings. */
+  headings = new Set<string>();
+  items() { return this.list.map(({ id, kind, title, item, parts, inView, takeOf, take, copyOf, box, ends }) => ({ id, kind, title, key: itemKey(item), ...(this.headings.has(id) ? { heading: true } : {}), ...(parts ? { parts } : {}), ...(inView !== undefined ? { inView } : {}), ...(takeOf ? { takeOf, take } : {}), ...(copyOf ? { copyOf } : {}), ...(box ? { box } : {}), ...(ends ? { ends } : {}) })); }
+  /** The visible board (for the callback's 25% rule). */
+  viewRect = { x: 0, y: 0, w: 1000, h: 800 };
+  view() { return this.viewRect; }
+  /** A small copy beside `near`, marked as a copy of `of`; its box is 40% of the original's. */
+  copy(of: Target, near: Target) {
+    const row = this.list.find((x) => x.id === of.id);
+    if (!row || !this.found(near)) return null;
+    const id = this.create(row.item, { relation: "right_of", of: near }, { copyOf: of.id });
+    if (!id) return null;
+    const b = row.box, nb = this.list.find((x) => x.id === near.id)!.box;
+    if (b && nb) this.list.find((x) => x.id === id)!.box = { x: nb.x + nb.w + 48, y: nb.y, w: b.w * 0.4, h: b.h * 0.4 };
+    this.ops.push(`copy ${of.id} by ${near.id}`);
+    return id;
+  }
   slotFor() { return { x: 0, y: this.list.length * 100, w: 300, h: 80 }; }
+  /** A redraw: the new row takes the old one's place in the list and its box; arrows to it are drawn again; null when it is gone. */
+  replace(old: Target, item: Item) {
+    const row = this.list.find((x) => x.id === old.id);
+    if (!row || this.failKinds.has(item.kind)) return null;
+    const arrows = this.list.filter((x) => x.ends?.includes(old.id));
+    const removed = this.remove([old.id, ...arrows.map((a) => a.id)])!;
+    const id = `s${++this.n}`;
+    this.list.push({ id, kind: item.kind, title: itemTitle(item), item, ...(row.box ? { box: row.box } : {}) });
+    const links = arrows.flatMap((a) => this.connect(...(a.ends!.map((e) => ({ id: e === old.id ? id : e })) as [Target, Target])) ?? []);
+    this.ops.push(`replace ${old.id} with ${id}`);
+    return { id, links, removed };
+  }
   /** Kinds this board can't draw (a create of one fails). */
   failKinds = new Set<string>();
-  create(item: Item, at?: PortPlacement) {
+  /** The side freeSide answers (a take goes right of its original unless that is blocked). */
+  side: "right_of" | "below" = "right_of";
+  freeSide() { return this.side; }
+  create(item: Item, at?: PortPlacement, mark?: ShapeMark) {
     if (this.failNext) { this.failNext = false; return null; }
     if (this.failKinds.has(item.kind)) return null;
     if (at && !this.found(at.of)) return null;
     if (this.throwOn && item.kind === "note" && item.text === this.throwOn) throw new Error("tldraw validation");
     const id = `s${++this.n}`;
-    this.list.push({ id, kind: item.kind, title: itemTitle(item), item });
+    this.list.push({ id, kind: item.kind, title: itemTitle(item), item, ...(mark ?? {}) });
     if (at) this.placed.push({ id, at });
     return id;
   }
@@ -81,9 +113,13 @@ class FakeBoard implements BoardPort {
     this.ops.push(`remove ${t.id}.${t.part}`);
     return true;
   }
-  connect(from: Target, to: Target, label?: string) {
-    if (!this.found(from) || !this.found(to)) return null;
-    return this.create({ kind: "shape", shape: "arrow", title: `${from.id}->${to.id}${label ? ` ${label}` : ""}` });
+  /** The board can't draw arrows right now (connect fails). */
+  noLinks = false;
+  connect(from: Target, to: Target, label?: string, style?: "or") {
+    if (this.noLinks || !this.found(from) || !this.found(to)) return null;
+    const id = this.create({ kind: "shape", shape: "arrow", title: `${from.id}->${to.id}${label ? ` ${label}` : ""}${style ? ` (${style})` : ""}` })!;
+    this.list.find((x) => x.id === id)!.ends = [from.id, to.id];
+    return id;
   }
   change(t: Target, c: PortChange) {
     const row = this.list.find((x) => x.id === t.id);
@@ -387,6 +423,30 @@ describe("BoardSession: deciding", () => {
     expect(last.earlier).toBe("Today we learn the water cycle.");
     expect(last.board.map((b) => b.title)).toEqual(Array.from({ length: 20 }, (_, i) => `item ${i + 5}`));
     expect(last.board.map((b) => !!b.parts)).toEqual([...Array(12).fill(false), ...Array(8).fill(true)]);
+    // What is older than those 20 goes as OLDER: title and kind only, oldest first.
+    expect(last.older).toEqual(Array.from({ length: 5 }, (_, i) => ({ id: `s${i + 1}`, kind: "note", title: `item ${i}` })));
+  });
+
+  it("OLDER holds at most the newest 60 older drawings, titles cut to fit, headings marked; none when the board is small", async () => {
+    const r = rig();
+    for (let i = 0; i < 90; i++) r.board.create(note(`item ${i}`));
+    r.s.onFinal("go on.", true);
+    await settle();
+    const older = r.calls[0]!.older!;
+    expect(older).toHaveLength(SESSION.olderItems);
+    expect(older[0]!.title).toBe("item 10");
+    const r2 = rig();
+    r2.board.create(note("one"));
+    r2.s.onFinal("go on.", true);
+    await settle();
+    expect(r2.calls[0]!.older).toBeUndefined();
+    // A heading among them keeps its mark, and a long title is cut.
+    const r3 = rig();
+    for (let i = 0; i < 25; i++) r3.board.create(note(i === 0 ? `Topic ${"y".repeat(100)}` : `item ${i}`, i === 0 ? "heading" : "text"));
+    r3.board.headings.add("s1");
+    r3.s.onFinal("go on.", true);
+    await settle();
+    expect(r3.calls[0]!.older![0]).toEqual({ id: "s1", kind: "note", title: `Topic ${"y".repeat(74)}`, heading: true });
   });
 
   it("a topic heading is looked up once in the background; its notes go with every later request; a new topic replaces them; never in a demo", async () => {
@@ -422,6 +482,20 @@ describe("BoardSession: deciding", () => {
     s.onFinal("Pack topic.", true);
     await settle();
     expect(research).toHaveBeenCalledTimes(2); // a demo has its pack: no web research
+  });
+
+  it("notes from setup (the teacher's own material) go with every request and are never replaced by a lookup", async () => {
+    const research = vi.fn(async () => ({ topic: "x", things: [{ label: "A" }, { label: "B" }], links: [], order: [], sources: [] }));
+    const r = rig([ok(draw(0.9, note("Volcanoes", "heading")))]);
+    const s = new BoardSession({ decide: r.decide, research, board: r.board, clock: r.clock });
+    s.setNotes("The water cycle", "The water cycle: Sun, Sea\naudience: Year 7 (draw and label for them)" + "x".repeat(2000));
+    s.onFinal("Now, volcanoes.", true);
+    await settle();
+    s.onFinal("Lava comes out.", true);
+    await settle();
+    expect(research).not.toHaveBeenCalled();
+    expect(r.calls.map((c) => c.notes!.slice(0, 40))).toEqual(["The water cycle: Sun, Sea\naudience: Year", "The water cycle: Sun, Sea\naudience: Year"]);
+    expect(r.calls[0]!.notes).toHaveLength(1500);
   });
 
   it("a failed or late lookup changes nothing; a board without research never looks anything up", async () => {
@@ -804,6 +878,91 @@ describe("BoardSession: orders to the board", () => {
   });
 });
 
+describe("BoardSession: redraw (board-composition rule 10)", () => {
+  const redraw = (id: string, ...items: Item[]): Plan => ({ ...draw(0.9, ...items), redrawOf: { id } });
+  it("the new drawing takes the old one's place and its arrows; the old one goes; one undo brings it all back", async () => {
+    const sketch: Item = { kind: "sketch", title: "Chloroplast", sketch: { parts: [] } } as never;
+    const r = rig([ok(draw(0.9, note("Chloroplast"))), ok(draw(0.9, note("Cell"))), ok(plan(0.9, { do: "connect", from: { id: "s1" }, to: { id: "s2" } })), ok(redraw("s1", sketch))]);
+    for (const line of ["A chloroplast.", "In a cell.", "Linked.", "No, a chloroplast is a green oval."]) { r.s.onFinal(line, true); await settle(); }
+    expect(r.board.ops).toContain("replace s1 with s4");
+    expect(r.board.titles()).toEqual(["Cell", "Chloroplast", "s4->s2"]); // the same name is not a repeat: it is the redraw
+    expect(r.board.list.find((x) => x.id === "s4")!.kind).toBe("sketch");
+    expect(r.s.state.activity!.did).toEqual([{ k: "drew", what: "Chloroplast" }]);
+    expect(r.s.undo()).toBe(true);
+    expect(r.board.titles().sort()).toEqual(["Cell", "Chloroplast", "s1->s2"].sort());
+    expect(r.board.list.find((x) => x.title === "Chloroplast")!.kind).toBe("note"); // the old one is back
+  });
+  it("a redraw of a drawing that is gone, or one the board can't draw, changes nothing; a ref to the new one works", async () => {
+    const r = rig([ok(draw(0.9, note("Bee"))), ok(redraw("s9", note("Bee striped"))), ok({ ...redraw("s1", { kind: "formula", tex: "x", variables: [], title: "F" }) }), ok({ ...redraw("s1", note("Bee with wings")), steps: [{ do: "draw", item: note("Bee with wings"), ref: "b" }, { do: "animate", target: { ref: "b" } as never, motion: "pulse" }] })]);
+    r.board.failKinds.add("formula");
+    for (const line of ["A bee.", "Draw it striped.", "As a formula.", "With wings."]) { r.s.onFinal(line, true); await settle(); }
+    expect(r.board.titles()).toEqual(["Bee striped", "Bee with wings"]); // s9 unknown: a plain drawing; the formula failed; then replaced
+    expect(r.s.state.activity!.did[0]).toEqual({ k: "drew", what: "Bee with wings" });
+    expect(r.board.ops).toContain("pulse s3");
+  });
+});
+
+describe("BoardSession: a fast talker", () => {
+  // A seeded run of real-looking speech: finals every 150 to 900 ms, sentence ends, run-ons, pauses, interims, and a
+  // model that takes 0.4 to 6 s per call. Every word must reach the model, at most one call runs at a time, and no
+  // word waits longer than the call already running plus the quiet flush.
+  function talk(seed: number, busyEvery = 0) {
+    let x = seed;
+    const rand = () => ((x = (x * 1103515245 + 12345) % 2 ** 31) / 2 ** 31);
+    const c = fakeClock();
+    const board = new FakeBoard();
+    const calls: { at: number; fresh: string; ms: number }[] = [];
+    let running = 0, most = 0, n = 0;
+    const decide = (ctx: DecideContext) => new Promise<DecideResult>((res) => {
+      const ms = 400 + Math.floor(rand() * 5600);
+      calls.push({ at: c.clock.now(), fresh: ctx.fresh, ms });
+      most = Math.max(most, ++running);
+      const busy = busyEvery > 0 && ++n % busyEvery === 0;
+      c.clock.setTimeout(() => { running--; res(busy ? { ok: false, error: "busy" } : ok(rand() < 0.5 ? NOTHING : draw(0.9, note(`n${calls.length}`)))); }, ms);
+    });
+    const s = new BoardSession({ decide, board, clock: c.clock });
+    const said: { at: number; words: string[] }[] = [];
+    return { s, c, calls, said, rand, most: () => most };
+  }
+  async function run(t: ReturnType<typeof talk>, finals: number) {
+    for (let i = 0; i < finals; i++) {
+      const words = Array.from({ length: 2 + Math.floor(t.rand() * 9) }, (_, k) => `w${i}x${k}`);
+      const end = t.rand() < 0.45;
+      t.said.push({ at: t.c.clock.now(), words });
+      t.s.onFinal(words.join(" ") + (end ? "." : ""), end);
+      if (t.rand() < 0.3) t.s.onSpeech("more");
+      if (end && t.rand() < 0.3) t.s.onUtteranceEnd();
+      await t.c.advance(150 + Math.floor(t.rand() * 750));
+    }
+    await t.c.advance(60_000);
+  }
+
+  it("every word reaches the model; one call at a time; no word waits longer than the running call plus the flush", async () => {
+    const waits: number[] = [];
+    for (const seed of [1, 7, 42, 99, 2026]) {
+      const t = talk(seed);
+      await run(t, 300);
+      expect(t.most()).toBe(1);
+      const longest = Math.max(...t.calls.map((k) => k.ms));
+      for (const u of t.said) {
+        const first = t.calls.find((k) => u.words.every((w) => k.fresh.split(/[\s.]+/).includes(w)));
+        expect(first, `seed ${seed}: ${u.words.join(" ")}`).toBeDefined();
+        // Interims push the flush back by up to one more flush; a mid-sentence word may wait for the sentence to end.
+        expect(first!.at - u.at).toBeLessThanOrEqual(longest + 3 * SESSION.flushMs);
+        waits.push(first!.at - u.at);
+      }
+    }
+    waits.sort((a, b) => a - b);
+    if (process.env.STATS) console.warn(`words waited p50 ${waits[waits.length >> 1]} ms, p95 ${waits[Math.floor(waits.length * 0.95)]} ms, max ${waits.at(-1)} ms`);
+  });
+
+  it("with the model busy now and then, words are still sent again until they get through (never more than maxCarries)", async () => {
+    const t = talk(5, 4); // every 4th call is busy: never 3 in a row, so nothing is dropped
+    await run(t, 200);
+    for (const u of t.said) expect(t.calls.some((k) => u.words.every((w) => k.fresh.split(/[\s.]+/).includes(w)))).toBe(true);
+  });
+});
+
 describe("BoardSession: held half-sentences expire", () => {
   for (const [name, end] of [["UtteranceEnd", "utterance"], ["the quiet flush", "flush"]] as const) {
     it(`after ${name}, an order is an order again and old words don't leak into the next sentence`, async () => {
@@ -891,6 +1050,22 @@ describe("BoardSession: carrying out plans", () => {
   const circle: Item = { kind: "shape", shape: "circle", title: "circle" };
   const square: Item = { kind: "shape", shape: "square", title: "square" };
   const say = async (r: ReturnType<typeof rig>, t: string) => { r.s.onFinal(t, true); await settle(); };
+
+  it("a topic's picture goes under its heading (seen live: the heading stayed in one column, the picture started the next)", async () => {
+    const heart: Item = { kind: "doodle", doodle: "heart", title: "The heart" };
+    const r = rig([ok(plan(0.9, { do: "draw", item: note("The Human Heart", "heading") }, { do: "draw", item: heart }, { do: "draw", item: circle }))]);
+    await say(r, "Today we'll learn how the human heart works.");
+    expect(r.board.placed).toEqual([{ id: "s2", at: { relation: "below", of: { id: "s1" } } }]); // only the drawing right after it
+    // The model put it below an older drawing (seen live: under the team, which pushed its own heading below it).
+    const older = rig([ok(draw(0.9, note("Team"))), ok(plan(0.9, { do: "draw", item: note("The Human Heart", "heading") }, { do: "draw", item: heart, at: { relation: "below", of: { id: "s1" } } }))]);
+    await say(older, "This is the team.");
+    await say(older, "Today we'll learn how the human heart works.");
+    expect(older.board.placed).toEqual([{ id: "s3", at: { relation: "below", of: { id: "s2" } } }]);
+    // Placed by the model, or after words: placed as said, or in reading order.
+    const own = rig([ok(plan(0.9, { do: "draw", item: note("Heart", "heading") }, { do: "draw", item: heart, at: { relation: "right_of", of: { id: "s1" } } }, { do: "draw", item: note("Blood", "text") }, { do: "draw", item: circle }))]);
+    await say(own, "The heart.");
+    expect(own.board.placed).toEqual([{ id: "s2", at: { relation: "right_of", of: { id: "s1" } } }]);
+  });
 
   it("a square inside a circle: the second drawing is placed by the first one's ref; one undo takes both", async () => {
     const r = rig([ok(plan(0.9, { do: "draw", ref: "c1", item: circle }, { do: "draw", item: square, at: { relation: "inside", of: { ref: "c1" } } }))]);
@@ -1342,6 +1517,31 @@ describe("BoardSession: the demo opening plays from the presenter's words", () =
     expect(opening(words)).toEqual(["Chalkify"]);
   });
 
+  it("once anything else is drawn after it began, the opening is over: no late step (seen live: 'Up next' after the team)", async () => {
+    const TEAM = { product: "Chalkify", brand: "#3B3FD8", members: [{ name: "Asha" }] };
+    const r = rig();
+    r.s.setPack("chalkify", { names: [], opening: CUES, team: TEAM });
+    r.s.onFinal("Say it, see it. This is Chalkify.", true);
+    await r.advance(gap);
+    r.s.onFinal("I'm Asha.", true);
+    r.s.onFinal("First, how it listens.", true);
+    expect(opening(r)).toEqual(["Say it. See it."]);
+    // A step still waiting from one line is dropped too, when the board moved on before its turn.
+    const w = rig([ok(draw(0.9, { kind: "diagram", title: "D", nodes: [{ id: "a", label: "A" }], edges: [] }))]);
+    w.s.setPack("chalkify", { names: [], opening: CUES });
+    w.s.onFinal("Slide decks are dead, so we built Chalkify.", true);
+    await settle();
+    await w.advance(gap);
+    expect(opening(w)).toEqual(["slide decks"]);
+    // Something on the board before the opening began doesn't end it.
+    const before = rig();
+    before.s.setPack("chalkify", { names: [], opening: CUES, team: TEAM });
+    before.s.onFinal("I'm Asha.", true);
+    before.s.onFinal("This is Chalkify.", true);
+    before.s.onFinal("Say it, see it.", true);
+    expect(opening(before)).toEqual(["Say it. See it."]);
+  });
+
   it("after a reload it carries on from the step on the board; a step the board can't draw is not counted", () => {
     const r = demo();
     r.board.create({ kind: "opening", look: { stage: "name", text: "Chalkify", fontPx: 112, ink: "#3B3FD8", underline: true } });
@@ -1542,5 +1742,544 @@ describe("BoardSession: the closing (Bookend) recaps the talk, then the call to 
     const r = demo();
     r.s.onFinal("Thanks for coming.", true);
     for (const x of [lesson, bare, r]) expect(x.board.ops).not.toContain("zoom_fit");
+  });
+});
+
+describe("BoardSession: second take", () => {
+  const diagram = (title: string, n = 2): Item => ({ kind: "diagram", title, nodes: Array.from({ length: n }, (_, i) => ({ id: `n${i}`, label: `${title} ${i}` })), edges: [] });
+  const heart: Item = { kind: "doodle", doodle: "heart", title: "Heart" };
+  /** A diagram on the board lists its nodes as parts, as the real board does. */
+  const onBoard = (r: ReturnType<typeof rig>, item: Item) => {
+    const id = r.board.create(item)!;
+    r.board.list.find((x) => x.id === id)!.parts = item.kind === "diagram" ? item.nodes.map((n) => ({ id: n.id, label: n.label })) : undefined;
+  };
+  const takePlan = (of: string, item: Item, more: Partial<Plan> = {}): Plan => ({ ...draw(0.9, item), retakeOf: { id: of }, ...more });
+
+  it("draws the take right of the original, marks it take 1, and joins them with a dashed 'or' link; one undo takes both", async () => {
+    const r = rig([ok(takePlan("s1", heart))]);
+    onBoard(r, diagram("Blood flow"));
+    r.s.onFinal("Let me put it differently: think of the heart as a pump.", true);
+    await settle();
+    expect(r.board.placed).toEqual([{ id: "s2", at: { relation: "right_of", of: { id: "s1" } } }]);
+    expect(r.board.items()[1]).toMatchObject({ id: "s2", takeOf: "s1", take: 1 });
+    expect(r.board.titles()).toEqual(["Blood flow", "Heart", "s1->s2 (or)"]);
+    expect(r.board.revealed.at(-1)).toEqual(["s1", "s2", "s3"]); // framed with its original
+    r.s.undo();
+    expect(r.board.titles()).toEqual(["Blood flow"]);
+  });
+
+  it("a take named by a ref can be used later in the answer; no room for the 'or' link: the take still stands", async () => {
+    const r = rig([ok({ ...takePlan("s1", heart), steps: [{ do: "draw", item: heart, ref: "t" }, { do: "animate", target: { ref: "t" }, motion: "pulse" }] })]);
+    onBoard(r, diagram("Blood flow"));
+    r.board.noLinks = true;
+    r.s.onFinal("Put differently, a beating heart.", true);
+    await settle();
+    expect(r.board.titles()).toEqual(["Blood flow", "Heart"]);
+    expect(r.board.ops).toEqual(["pulse s2"]);
+  });
+
+  it("right blocked: below; the model's own placement (even inside) is never used for a take", async () => {
+    const r = rig([ok({ ...takePlan("s1", heart), steps: [{ do: "draw", item: heart, at: { relation: "inside", of: { id: "s1" } } }] })]);
+    onBoard(r, diagram("Blood flow"));
+    r.board.side = "below";
+    r.s.onFinal("In other words, a pump.", true);
+    await settle();
+    expect(r.board.placed[0]!.at).toEqual({ relation: "below", of: { id: "s1" } });
+  });
+
+  it("a copy in the same form is dropped; the rest of the answer still runs", async () => {
+    const r = rig([ok({ ...takePlan("s1", diagram("Again")), steps: [{ do: "draw", item: diagram("Again") }, { do: "animate", target: { id: "s1" }, motion: "point" }] })]);
+    onBoard(r, diagram("Blood flow"));
+    r.s.onFinal("Let me put it differently.", true);
+    await settle();
+    expect(r.board.titles()).toEqual(["Blood flow"]);
+    expect(r.board.ops).toEqual(["highlight s1"]);
+  });
+
+  it("a third take replaces the newest: erase plus draw, one undo step that brings take 2 back", async () => {
+    const sketch: Item = { kind: "shape", shape: "circle", title: "Pump" };
+    const r = rig([ok(takePlan("s1", heart)), ok(takePlan("s1", sketch)), ok(takePlan("s1", { kind: "doodle", doodle: "lungs", title: "Lungs" }))]);
+    onBoard(r, diagram("Blood flow"));
+    for (const line of ["Put differently, a heart.", "Or think of a pump.", "Or think of lungs."]) {
+      r.s.onFinal(line, true);
+      await settle();
+    }
+    const takes = r.board.items().filter((b) => b.takeOf === "s1").map((b) => `${b.title}:${b.take}`);
+    expect(takes).toEqual(["Heart:1", "Lungs:2"]);
+    r.s.undo();
+    expect(r.board.items().filter((b) => b.takeOf === "s1").map((b) => `${b.title}:${b.take}`)).toEqual(["Heart:1", "Pump:2"]);
+  });
+
+  it("erasing the original by voice erases its takes too, in one undo step", async () => {
+    const r = rig([ok(takePlan("s1", heart)), ok(plan(0.95, { do: "erase", what: "it", target: { id: "s1" } }))]);
+    onBoard(r, diagram("Blood flow"));
+    r.s.onFinal("Put differently, a heart.", true);
+    await settle();
+    r.s.onFinal("Chalkify, erase the blood flow.", true);
+    await settle();
+    expect(r.board.titles().filter((t) => !t.includes("->"))).toEqual([]); // the real board takes the link with them
+    r.s.undo();
+    expect(r.board.titles().sort()).toEqual(["Blood flow", "Heart", "s1->s2 (or)"].sort());
+  });
+
+  it("no camera on a take unless it is an order to the board", async () => {
+    const zoom: Step = { do: "camera", op: "zoom_in" };
+    const r = rig([ok({ ...takePlan("s1", heart, { to: "teaching" }), steps: [{ do: "draw", item: heart }, zoom] }), ok({ ...takePlan("s1", { kind: "shape", shape: "star", title: "Star" }, { to: "board" }), steps: [{ do: "draw", item: { kind: "shape", shape: "star", title: "Star" } }, zoom] })]);
+    onBoard(r, diagram("Blood flow"));
+    r.s.onFinal("Put differently, a heart.", true);
+    await settle();
+    expect(r.board.ops).not.toContain("zoom_in");
+    r.s.onFinal("Chalkify, draw it as a star and zoom in.", true);
+    await settle();
+    expect(r.board.ops).toContain("zoom_in");
+  });
+
+  it("the original gone meanwhile: drawn as an ordinary drawing, no link; a take that fails to draw draws no link", async () => {
+    const r = rig([ok(takePlan("s9", heart)), ok(takePlan("s1", { kind: "shape", shape: "star", title: "Star" }))]);
+    onBoard(r, diagram("Blood flow"));
+    r.s.onFinal("Put differently, a heart.", true);
+    await settle();
+    expect(r.board.titles()).toEqual(["Blood flow", "Heart"]);
+    expect(r.board.placed).toEqual([]);
+    r.board.failNext = true;
+    r.s.onFinal("Or a star.", true);
+    await settle();
+    expect(r.board.titles()).toEqual(["Blood flow", "Heart"]);
+  });
+});
+
+describe("BoardSession: callbacks and clean-board limits", () => {
+  const diagram = (title: string, n = 2): Item => ({ kind: "diagram", title, nodes: Array.from({ length: n }, (_, i) => ({ id: `n${i}`, label: `${title} ${i}` })), edges: [] });
+  /** A diagram at `x` (100 x 100), listing its nodes as parts, on screen unless `off`. */
+  const put = (r: ReturnType<typeof rig>, title: string, x: number, o: { off?: boolean; n?: number; w?: number; h?: number } = {}) => {
+    const item = diagram(title, o.n);
+    const id = r.board.create(item)!;
+    Object.assign(r.board.list.find((y) => y.id === id)!, { parts: item.kind === "diagram" ? item.nodes.map((n) => ({ id: n.id, label: n.label })) : [], box: { x, y: 0, w: o.w ?? 100, h: o.h ?? 100 }, inView: !o.off });
+    return id;
+  };
+  const point = (id: string): Step => ({ do: "animate", target: { id }, motion: "point" });
+  const link = (a: string, b: string, label?: string): Step => ({ do: "connect", from: { id: a }, to: { id: b }, ...(label ? { label } : {}) });
+  const recall = (of: string, ...steps: Step[]): Plan => ({ ...plan(0.9, ...steps), recalls: { id: of } });
+
+  it("on screen: ring it; a link to the newest only when the speaker linked them", async () => {
+    const r = rig([ok(recall("s1", point("s1"))), ok(recall("s1", point("s1"), link("s2", "s1", "uses")))]);
+    put(r, "Cell", 0);
+    put(r, "Energy", 300);
+    r.s.onFinal("Remember the cell from earlier?", true);
+    await settle();
+    expect(r.board.ops).toEqual(["highlight s1"]);
+    expect(r.board.titles()).toEqual(["Cell", "Energy"]);
+    r.s.onFinal("The energy uses the cell.", true);
+    await settle();
+    expect(r.board.titles()).toEqual(["Cell", "Energy", "s2->s1 uses"]);
+  });
+
+  it("on screen with no point from the model: the board rings it anyway", async () => {
+    const r = rig([ok(recall("s1", { do: "draw", item: note("ATP") }))]);
+    put(r, "Cell", 0);
+    r.s.onFinal("Remember the cell? It makes ATP.", true);
+    await settle();
+    expect(r.board.ops).toContain("highlight s1");
+  });
+
+  it("off screen: a small copy beside the newest, plus one link; the model's point and link go to the copy, not the camera", async () => {
+    const r = rig([ok(recall("s1", point("s1"), link("s2", "s1"), { do: "draw", item: note("ATP") }))]);
+    put(r, "Cell", -5000, { off: true });
+    put(r, "Energy", 300);
+    r.s.onFinal("Like the cell we saw at the start, which makes ATP.", true);
+    await settle();
+    expect(r.board.ops).toEqual(["copy s1 by s2", "highlight s3"]);
+    expect(r.board.items()[2]).toMatchObject({ id: "s3", copyOf: "s1" });
+    expect(r.board.titles()).toEqual(["Cell", "Energy", "Cell", "s2->s3", "ATP"]);
+    expect(r.s.state.activity!.did[0]).toEqual({ k: "copied", what: "Cell" });
+    expect(r.board.ops.some((o) => o.startsWith("zoom"))).toBe(false);
+    r.s.undo();
+    expect(r.board.titles()).toEqual(["Cell", "Energy"]); // one undo: copy, link and note
+  });
+
+  it("the copy can't be made: the plan runs as the model gave it", async () => {
+    const r = rig([ok(recall("s1", point("s1")))]);
+    put(r, "Cell", -5000, { off: true });
+    put(r, "Energy", 300);
+    r.board.failNext = true;
+    r.s.onFinal("Like the cell.", true);
+    await settle();
+    expect(r.board.ops).toEqual(["highlight s1"]);
+  });
+
+  it("off screen with no link from the model: the board adds one between the newest and the copy", async () => {
+    const r = rig([ok(recall("s1", point("s1")))]);
+    put(r, "Cell", -5000, { off: true });
+    put(r, "Energy", 300);
+    r.s.onFinal("Like the cell.", true);
+    await settle();
+    expect(r.board.titles()).toEqual(["Cell", "Energy", "Cell", "s2->s3"]);
+  });
+
+  it("a copy over 25% of the visible board: falls back to ringing the original", async () => {
+    const r = rig([ok(recall("s1", point("s1")))]);
+    put(r, "Cell", -5000, { off: true, w: 2500, h: 2500 }); // its copy would be 1000 x 1000 on a 1000 x 800 view
+    put(r, "Energy", 300);
+    r.s.onFinal("Like the cell.", true);
+    await settle();
+    expect(r.board.ops).toEqual(["highlight s1"]);
+  });
+
+  it("on screen but the link would cross two drawings: a copy is brought instead", async () => {
+    const r = rig([ok(recall("s1", point("s1"), link("s4", "s1")))]);
+    put(r, "Cell", 0);
+    put(r, "Wall", 200);
+    put(r, "Door", 400);
+    put(r, "Energy", 600);
+    r.s.onFinal("And energy goes back to the cell.", true);
+    await settle();
+    expect(r.board.ops[0]).toBe("copy s1 by s4");
+    expect(r.board.titles().at(-1)).toBe("s4->s5");
+  });
+
+  it("a recall of a copy is a recall of its original; a copy whose original is gone stands for itself", async () => {
+    const r = rig([ok(recall("s2", point("s2"))), ok(recall("s3", point("s3")))]);
+    put(r, "Cell", 0);
+    const c = r.board.create(diagram("Cell"), undefined, { copyOf: "s1" })!;
+    Object.assign(r.board.list.find((y) => y.id === c)!, { box: { x: 300, y: 0, w: 40, h: 40 }, inView: true });
+    r.s.onFinal("Remember the cell.", true);
+    await settle();
+    expect(r.board.ops).toEqual(["highlight s1"]);
+    const c2 = r.board.create(diagram("Lost"), undefined, { copyOf: "gone" })!;
+    Object.assign(r.board.list.find((y) => y.id === c2)!, { box: { x: 600, y: 0, w: 40, h: 40 }, inView: true });
+    r.s.onFinal("Remember the lost one.", true);
+    await settle();
+    expect(r.board.ops.at(-1)).toBe("highlight s3");
+  });
+
+  it("a recall that is not on the board, or with nothing else to copy beside: just the model's steps", async () => {
+    const r = rig([ok(recall("s9", point("s1"))), ok(recall("s1", point("s1")))]);
+    put(r, "Cell", -5000, { off: true });
+    r.s.onFinal("Remember?", true);
+    await settle();
+    expect(r.board.ops).toEqual(["highlight s1"]);
+    r.s.onFinal("Remember the cell?", true); // off screen, but nothing to copy it beside: ring it
+    await settle();
+    expect(r.board.ops).toEqual(["highlight s1", "highlight s1"]);
+  });
+
+  it("a copy is never grown: add_to on it grows its original; a copy whose original is gone stands for itself", async () => {
+    const r = rig([ok(plan(0.9, { do: "add_to", target: { id: "s2" }, nodes: [{ id: "x", label: "mitochondria" }], edges: [] })), ok(plan(0.9, { do: "add_to", target: { id: "s3" }, nodes: [{ id: "x", label: "y" }], edges: [] }))]);
+    put(r, "Cell", 0);
+    r.board.create(diagram("Cell"), undefined, { copyOf: "s1" });
+    r.s.onFinal("The cell also has mitochondria.", true);
+    await settle();
+    expect(r.board.ops).toEqual(["add_to s1"]);
+    r.board.create(diagram("Lost"), undefined, { copyOf: "gone" });
+    r.s.onFinal("It has a y.", true);
+    await settle();
+    expect(r.board.ops).toEqual(["add_to s1", "add_to s3"]);
+  });
+
+  it("limits on every link: a second link to the same pair, a fourth drawing in a cluster, and a link crossing two drawings are left out and said", async () => {
+    const r = rig([ok(plan(0.9, link("s1", "s2"))), ok(plan(0.9, link("s2", "s1", "again"))), ok(plan(0.9, link("s2", "s3"))), ok(plan(0.9, link("s3", "s4"))), ok(plan(0.9, link("s7", "s10")))]);
+    for (const [i, t] of ["A", "B", "C", "D"].entries()) put(r, t, i * 1000);
+    r.s.onFinal("A to B.", true);
+    await settle();
+    r.s.onFinal("B to A again.", true);
+    await settle();
+    expect(r.s.state.activity!.did).toEqual([{ k: "repeat" }]);
+    r.s.onFinal("B to C.", true);
+    await settle();
+    r.s.onFinal("C to D.", true);
+    await settle();
+    expect(r.s.state.activity!.did).toEqual([{ k: "kept_clean" }]);
+    for (const [i, t] of ["E", "F", "G", "H"].entries()) put(r, t, i * 200 + 10_000); // s7 to s10 (s5, s6 are arrows)
+    r.s.onFinal("E to H.", true);
+    await settle();
+    expect(r.s.state.activity!.did).toEqual([{ k: "kept_clean" }]);
+    expect(r.board.titles().filter((t) => t.includes("->"))).toEqual(["s1->s2", "s2->s3"]);
+  });
+
+  it("growth past 8 nodes: a new diagram, linked once; one undo takes all of it", async () => {
+    const nodes = Array.from({ length: 4 }, (_, i) => ({ id: `k${i}`, label: `new ${i}` }));
+    const r = rig([ok(plan(0.9, { do: "add_to", target: { id: "s1" }, nodes, edges: [] }))]);
+    put(r, "Cell", 0, { n: 6 });
+    r.s.onFinal("It also has four more things.", true);
+    await settle();
+    expect(r.board.ops).toEqual(["add_to s1"]);
+    expect(r.board.titles()).toEqual(["Cell + new 0, new 1", "new 2, new 3", "s1->s2"]);
+    r.s.undo();
+    expect(r.board.titles()).toEqual(["Cell"]);
+  });
+
+  it("no camera on a callback unless it is an order to the board", async () => {
+    const r = rig([ok({ ...recall("s1", point("s1"), { do: "camera", op: "zoom_in" }), to: "teaching" })]);
+    put(r, "Cell", 0);
+    r.s.onFinal("Remember the cell.", true);
+    await settle();
+    expect(r.board.ops).toEqual(["highlight s1"]);
+  });
+
+  it("the board list sent to the model never carries boxes or arrow ends", async () => {
+    const r = rig();
+    put(r, "Cell", 0);
+    put(r, "Energy", 300);
+    r.board.connect({ id: "s1" }, { id: "s2" });
+    r.s.onFinal("go on.", true);
+    await settle();
+    for (const b of r.calls[0]!.board) { expect(b.box).toBeUndefined(); expect(b.ends).toBeUndefined(); }
+  });
+});
+
+describe("BoardSession: corrections (lessons only)", () => {
+  const fix = (wrong: string, right: string, at?: string): Step => ({ do: "draw", item: { kind: "correction", wrong, right }, ...(at ? { at: { relation: "right_of", of: { id: at } } } : {}) });
+  const said = "Force is mass over acceleration.";
+
+  it("a sure correction of words actually said is drawn right of the drawing it is about; Z takes it back", async () => {
+    const r = rig([ok(plan(0.95, fix("mass over acceleration", "F = m a", "s1")))]);
+    r.board.create(formula("Newton"));
+    r.s.onFinal(said, true);
+    await settle();
+    expect(r.board.titles()).toEqual(["Newton", "mass over acceleration → F = m a"]);
+    expect(r.board.placed).toEqual([{ id: "s2", at: { relation: "right_of", of: { id: "s1" } } }]);
+    r.s.undo();
+    expect(r.board.titles()).toEqual(["Newton"]);
+  });
+
+  it("sure 0.89 is not sure enough; the rest of the answer still runs", async () => {
+    const r = rig([ok(plan(0.89, fix("mass over acceleration", "F = m a"), { do: "draw", item: note("Force") }))]);
+    r.s.onFinal(said, true);
+    await settle();
+    expect(r.board.titles()).toEqual(["Force"]);
+  });
+
+  it("never in a demo", async () => {
+    const r = rig([ok(plan(0.95, fix("mass over acceleration", "F = m a")))]);
+    r.s.setPack("chalkify");
+    r.s.onFinal(said, true);
+    await settle();
+    expect(r.board.titles()).toEqual([]);
+  });
+
+  it("wrong must be words they said (FRESH or RECENT)", async () => {
+    const r = rig([ok(plan(0.95, fix("photosynthesis", "x"))), ok(plan(0.95, fix("acceleration", "F = m a")))]);
+    r.s.onFinal(said, true);
+    await settle();
+    expect(r.board.titles()).toEqual([]);
+    r.s.onFinal("And so on.", true); // FRESH no longer says it, RECENT still does
+    await settle();
+    expect(r.board.titles()).toEqual(["acceleration → F = m a"]);
+  });
+
+  it("at most one per 2 minutes, one per answer, never the same fact twice", async () => {
+    const r = rig([
+      ok(plan(0.95, fix("acceleration", "F = m a"), fix("mass", "m"))),
+      ok(plan(0.95, fix("1945", "1947"))),
+      ok(plan(0.95, fix("acceleration", "F = m a"))),
+      ok(plan(0.95, fix("1945", "1947"))),
+    ]);
+    r.s.onFinal(said, true);
+    await settle();
+    expect(r.board.titles()).toEqual(["acceleration → F = m a"]);
+    r.s.onFinal("India became independent in 1945.", true);
+    await settle();
+    expect(r.board.titles()).toHaveLength(1); // within 120 s
+    await r.advance(SESSION.correctEveryMs);
+    r.s.onFinal(said, true);
+    await settle();
+    expect(r.board.titles()).toHaveLength(1); // the same fact again
+    r.s.onFinal("India became independent in 1945.", true);
+    await settle();
+    expect(r.board.titles()).toEqual(["acceleration → F = m a", "1945 → 1947"]);
+  });
+
+  it("never in the same answer as an erase or a camera step: the correction goes, the rest runs", async () => {
+    const r = rig([ok(plan(0.95, fix("acceleration", "F = m a"), { do: "camera", op: "zoom_in" })), ok(plan(0.95, fix("acceleration", "F = m a"), { do: "erase", what: "all" }))]);
+    r.board.create(note("x"));
+    r.s.onFinal(`Chalkify zoom in. ${said}`, true);
+    await settle();
+    expect(r.board.ops).toEqual(["zoom_in"]);
+    expect(r.board.titles()).toEqual(["x"]);
+    r.s.onFinal(`Erase the board. ${said}`, true);
+    await settle();
+    expect(r.board.titles()).toEqual([]);
+  });
+
+  it("'leave it', 'that's fine', 'I meant that' take it back within 20 s; Z brings it back", async () => {
+    const r = rig([ok(plan(0.95, fix("acceleration", "F = m a")))]);
+    r.s.onFinal(said, true);
+    await settle();
+    await r.advance(SESSION.takeBackMs - 1000);
+    r.s.onFinal("No, leave it.", true);
+    await settle();
+    expect(r.board.titles()).toEqual([]);
+    expect(r.s.state.activity).toMatchObject({ said: "No, leave it.", did: [{ k: "took_back" }] });
+    expect(r.decide).toHaveBeenCalledTimes(1); // no model call for it
+    r.s.undo();
+    expect(r.board.titles()).toEqual(["acceleration → F = m a"]);
+  });
+
+  it("after 20 s, or with no correction, those words are ordinary speech for the model", async () => {
+    const r = rig([ok(NOTHING), ok(plan(0.95, fix("acceleration", "F = m a"))), ok(NOTHING)]);
+    r.s.onFinal("That's fine.", true); // no correction yet
+    await settle();
+    expect(r.decide).toHaveBeenCalledTimes(1);
+    r.s.onFinal(said, true);
+    await settle();
+    expect(r.board.titles()).toHaveLength(1);
+    await r.advance(SESSION.takeBackMs + 1);
+    r.s.onFinal("I meant that.", true);
+    await settle();
+    expect(r.decide).toHaveBeenCalledTimes(3);
+    expect(r.board.titles()).toHaveLength(1); // still there
+  });
+
+  it("take_back run directly with no live correction does nothing", () => {
+    const r = rig();
+    r.board.create(note("x"));
+    r.s.runCommand("take_back");
+    expect(r.board.titles()).toEqual(["x"]);
+    expect(r.s.state.activity).toBeNull();
+  });
+
+  it("a correction taken back by Z first: 'leave it' then is ordinary speech", async () => {
+    const r = rig([ok(plan(0.95, fix("acceleration", "F = m a"))), ok(NOTHING)]);
+    r.s.onFinal(said, true);
+    await settle();
+    r.s.undo();
+    r.s.onFinal("Leave it.", true);
+    await settle();
+    expect(r.decide).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("BoardSession: roadmap coverage", () => {
+  const holder = (r: Roadmap) => {
+    const h = { value: r, sets: 0, get: () => h.value, set: (x: Roadmap) => { h.value = x; h.sets++; } };
+    return h;
+  };
+  const roadmapRig = (r: Roadmap, answers: DecideResult[]) => {
+    const c = fakeClock();
+    const board = new FakeBoard();
+    const calls: DecideContext[] = [];
+    const h = holder(r);
+    const s = new BoardSession({ decide: async (ctx) => { calls.push(ctx); return answers.shift() ?? ok(NOTHING); }, board, clock: c.clock, roadmap: h });
+    return { s, board, calls, h, ...c };
+  };
+  const water = fromOutline("Water", "Evaporation\nCondensation\nRain");
+  const st = (r: Roadmap) => r.items.map((i) => `${i.title}:${i.state}`);
+
+  it("every call carries the ROADMAP list; none when it is empty", async () => {
+    const r = roadmapRig(water, []);
+    r.s.onFinal("Hello.", true);
+    await settle();
+    expect(r.calls[0]!.roadmap).toEqual([{ id: "r1", title: "Evaporation", state: "todo" }, { id: "r2", title: "Condensation", state: "todo" }, { id: "r3", title: "Rain", state: "todo" }]);
+    const e = roadmapRig(EMPTY, []);
+    e.s.onFinal("Hello.", true);
+    await settle();
+    expect(e.calls[0]!.roadmap).toBeUndefined();
+  });
+
+  it("said in other words (analyze covers, sure 0.6+) covers it, even with nothing drawn; Z undoes the cover", async () => {
+    const r = roadmapRig(water, [ok({ ...plan(0.8, { do: "animate", target: { id: "s1" }, motion: "point" }), covers: ["r2"] })]);
+    r.board.create(note("Cloud"));
+    r.s.onFinal("The vapour cools into tiny droplets.", true);
+    await settle();
+    expect(st(r.h.value)).toEqual(["Evaporation:todo", "Condensation:now", "Rain:todo"]);
+    r.s.undo();
+    expect(st(r.h.value)).toEqual(["Evaporation:todo", "Condensation:todo", "Rain:todo"]);
+    expect(r.board.titles()).toEqual(["Cloud"]); // only the cover was taken back
+  });
+
+  it("the title said while drawing covers it; the topic picture under a heading and a heading alone cover nothing they weren't asked to", async () => {
+    const r = roadmapRig(water, [
+      ok(plan(0.9, { do: "draw", item: note("The water cycle", "heading") }, { do: "draw", item: { kind: "doodle", doodle: "water-cycle", title: "Rain and evaporation" } })),
+      ok(plan(0.9, { do: "draw", item: { kind: "diagram", title: "Rain", nodes: [{ id: "c", label: "cloud" }, { id: "r", label: "rain" }], edges: [] } })),
+    ]);
+    r.s.onFinal("Today: the water cycle, with evaporation and rain.", true);
+    await settle();
+    expect(st(r.h.value).slice(0, 3)).toEqual(["Evaporation:todo", "Condensation:todo", "Rain:todo"]);
+    r.s.onFinal("Rain falls from the clouds.", true);
+    await settle();
+    expect(st(r.h.value).slice(0, 3)).toEqual(["Evaporation:todo", "Condensation:todo", "Rain:now"]);
+  });
+
+  it("a heading or diagram that matches no item is added; a take or a split diagram adds nothing", async () => {
+    const r = roadmapRig(water, [
+      ok(plan(0.9, { do: "draw", item: note("Clouds", "heading") })),
+      ok(plan(0.9, { do: "draw", item: { kind: "diagram", title: "Weather fronts", nodes: [{ id: "a", label: "warm" }, { id: "b", label: "cold" }], edges: [] } })),
+      ok({ ...plan(0.9, { do: "draw", item: { kind: "doodle", doodle: "heart", title: "Pump idea" } }), retakeOf: { id: "s2" } }),
+    ]);
+    r.s.onFinal("Next, clouds.", true);
+    await settle();
+    r.s.onFinal("Warm and cold air meet.", true);
+    await settle();
+    expect(addedItems(r.h.value).map((i) => i.title)).toEqual(["Clouds", "Weather fronts"]);
+    r.board.list[1]!.parts = [{ id: "a", label: "warm" }, { id: "b", label: "cold" }];
+    r.s.onFinal("Put differently, a pump.", true);
+    await settle();
+    expect(addedItems(r.h.value).map((i) => i.title)).toEqual(["Clouds", "Weather fronts"]);
+  });
+
+  it("an unsure answer covers nothing; a roadmap left unchanged makes no undo step", async () => {
+    const r = roadmapRig(water, [ok({ ...plan(0.55, { do: "animate", target: { id: "s1" }, motion: "point" }), covers: ["r1"] })]);
+    r.board.create(note("x"));
+    r.s.onFinal("Maybe evaporation.", true);
+    await settle();
+    expect(r.h.sets).toBe(0);
+    expect(r.s.undo()).toBe(false); // no undo step was made for a cover that never happened
+  });
+
+  it("a demo: the topic's cue covers its item, with no model call needed", async () => {
+    const r = roadmapRig(fromTopics("Chalkify", ["How it listens"]), []);
+    r.s.setPack("chalkify", { names: [], closing: { product: "Chalkify", brand: "#3B3FD8", cta: "Try it", cues: [], topics: [{ title: "How it listens", cues: ["it listens"], part: "talk" }] } });
+    r.s.onFinal("So how it listens: the mic streams audio.", true);
+    expect(st(r.h.value)).toEqual(["How it listens:now"]);
+  });
+});
+
+describe("BoardSession: a pack made in setup, and the drawn-live log", () => {
+  it("an inline pack is sent whole with every decide, instead of by name", async () => {
+    const r = rig();
+    const pack = { schema: 1, product: { name: "Chalkify" } };
+    r.s.setPack("inline", { names: [] }, pack);
+    r.s.onFinal("Hello.", true);
+    await settle();
+    expect(r.calls[0]!.inlinePack).toEqual(pack);
+    expect(r.calls[0]!.pack).toBeUndefined();
+    r.s.setPack("chalkify", { names: [] });
+    r.s.onFinal("Again.", true);
+    await settle();
+    expect([r.calls[1]!.pack, r.calls[1]!.inlinePack]).toEqual(["chalkify", undefined]);
+  });
+
+  it("in a demo, what a drawing shows that the pack didn't have is logged: diagram nodes, pictures, sketches; never words or known parts", async () => {
+    const c = fakeClock();
+    const board = new FakeBoard();
+    const live: unknown[] = [];
+    const answers = [ok(plan(0.9,
+      { do: "draw", item: { kind: "diagram", title: "Flow", nodes: [{ id: "b", label: "Browser", icon: "browser" }, { id: "r", label: "Redis", icon: "database" }, { id: "q", label: "Queue" }], edges: [] } },
+      { do: "draw", item: { kind: "doodle", doodle: "heart", title: "Heart" } },
+      { do: "draw", item: { kind: "sketch", title: "Smart pen", sketch: { w: 1, h: 1, parts: [] } as never } },
+      { do: "draw", item: note("just words") },
+    ))];
+    const s = new BoardSession({ decide: async () => answers.shift()!, board, clock: c.clock, onDrawnLive: (e) => live.push(e) });
+    s.setPack("inline", { names: [{ label: "Browser", aliases: ["the page"] }] });
+    s.onFinal("The browser talks to Redis through a queue.", true);
+    await settle();
+    expect(live).toEqual([
+      { words: "The browser talks to Redis through a queue.", title: "Redis", picture: "database", at: 1000 },
+      { words: "The browser talks to Redis through a queue.", title: "Queue", at: 1000 },
+      { words: "The browser talks to Redis through a queue.", title: "Heart", picture: "heart", at: 1000 },
+      { words: "The browser talks to Redis through a queue.", title: "Smart pen", at: 1000 },
+    ]);
+  });
+
+  it("not in a demo, or with nobody listening: nothing is logged", async () => {
+    const r = rig([ok(draw(0.9, { kind: "doodle", doodle: "heart", title: "Heart" }))]);
+    r.s.onFinal("The heart.", true);
+    await settle();
+    const c = fakeClock();
+    const s = new BoardSession({ decide: async () => ok(draw(0.9, { kind: "doodle", doodle: "heart", title: "Heart" })), board: new FakeBoard(), clock: c.clock });
+    s.setPack("inline");
+    s.onFinal("The heart.", true);
+    await settle();
+    expect(r.board.titles()).toEqual(["Heart"]);
   });
 });

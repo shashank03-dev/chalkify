@@ -16,17 +16,18 @@ import { sketchPath, toneHex, type Tone } from "@/library/design";
 import { renderDoodle } from "@/library/doodles";
 import { renderDoodleData } from "@/library/doodles/engine";
 import { renderShape, type ShapeKind } from "@/library/shapes";
+import { correctionSvg } from "@/library/correction";
 import { openingLookOf, openingProps, openingSvg, type OpeningLook } from "@/demo/opening";
 import { teamSvg, type TeamDrawing } from "@/demo/team";
 import { recapPicPart, recapSvg } from "@/demo/closing";
 import { edgePart, layoutFreeform } from "@/library/miss";
 import { registry } from "@/library/registry";
 import { CAMERA, easeInOutCubic, type CameraFollow } from "./camera";
-import { nextSlot } from "./place";
-import { arrowRoom, COMPOSE, connector, growDiagram, placeRect } from "./compose";
-import type { DiagramEdge, DiagramNode, Motion } from "./plan";
-import type { BoardPort, PortChange, PortPlacement, Removed } from "./session";
-import { connectKey, itemKey, itemTitle, PARTS_MAX, type BoardItem, type Item, type Target } from "./types";
+import { CLEAN, nextSlot, takeScale } from "./place";
+import { arrowRoom, COMPOSE, connector, growDiagram, orLink, placeRect } from "./compose";
+import { PLAN, type DiagramEdge, type DiagramNode, type Motion } from "./plan";
+import type { BoardPort, PortChange, PortPlacement, Removed, ShapeMark } from "./session";
+import { connectKey, itemKey, itemTitle, LINKS_MAX, PARTS_MAX, type BoardItem, type Item, type Target } from "./types";
 
 export const NOTE = { headingPx: 64, textPx: 36, maxWidth: 900 } as const;
 const FORMULA_FRAME = { x: 0, y: 0, w: 4000, h: 4000, minFontPx: 24 };
@@ -157,6 +158,10 @@ export function buildShape(item: Item, seed: string): Built | null {
       const o = openingSvg(item.look, seed);
       return { type: SHAPE_TYPES.opening, props: openingProps(item.look, seed, o.w, o.h), w: o.w, h: o.h };
     }
+    case "correction": {
+      const c = correctionSvg(item.wrong, item.right);
+      return { type: SHAPE_TYPES.freeform, props: { svg: c.svg, w: c.w, h: c.h, ai: true }, w: c.w, h: c.h };
+    }
     case "shape": {
       const s = renderShape(item.shape, item.label);
       const source: Source = { kind: "shape", shape: item.shape, ...(item.label ? { label: item.label } : {}) };
@@ -235,6 +240,10 @@ export interface PortDeps {
   partScreenRect?: (shapeId: string, part: string) => Rect | null;
   /** The rendered body of a shape, for motion (default: looked up in the DOM). */
   shapeElement?: (shapeId: string) => HTMLElement | null;
+  /** A motion played on the page itself, not in the store (Playback records it): a move, or a part's wiggle. */
+  onMotion?: (e: { id: string; motion: string; part?: string }) => void;
+  /** Screen px hidden on the right by the side panel: that strip is not "in view" (the camera frames around it). */
+  cover?: () => number;
 }
 
 /** Looks a part up in the rendered shape: the visible `[data-part]` group (hidden boil variants measure 0×0). */
@@ -259,9 +268,20 @@ export class TldrawBoardPort implements BoardPort {
     const stale = editor.getCurrentPageShapes().filter((s) => isHighlight(s) || isMotion(s)).map((s) => s.id);
     if (stale.length) editor.run(() => editor.deleteShapes(stale), { history: "ignore", ignoreShapeLock: true });
     this.offHand = editor.sideEffects.registerAfterChangeHandler("shape", (prev, next) => this.onHandChange(prev, next));
+    this.offDelete = editor.sideEffects.registerAfterDeleteHandler("shape", (gone) => this.onDelete(gone));
     editor.on("event", this.onPointer);
   }
   private readonly offHand: () => void;
+  private readonly offDelete: () => void;
+
+  /**
+   * A drawing erased by hand: the dashed "or" link to its second take goes with it (the take stays). When the board
+   * erases one, the link is taken in the same step already (withJoined).
+   */
+  private onDelete(gone: TLShape) {
+    const links = this.aiShapes().filter((a) => a.meta.style === "or" && (a.meta.ends as Target[] | undefined)?.some((e) => e.id === gone.id));
+    if (links.length) this.editor.deleteShapes(links.map((a) => a.id));
+  }
 
   private aiShapes(): TLShape[] {
     return this.editor
@@ -331,13 +351,28 @@ export class TldrawBoardPort implements BoardPort {
 
   /** Offsets of joined drawings carried by the current hand gesture (reset when a new one starts). */
   private readonly carried = new Map<string, { x: number; y: number }>();
-  private readonly onPointer = (info: { name?: string }) => {
-    if (info.name === "pointer_down") this.carried.clear();
+  /** Where a press on a shape began, so a click (not a drag) on a callback's copy can show its original. */
+  private pressed: { id: string; x: number; y: number } | null = null;
+  private readonly onPointer = (info: { name?: string; point?: { x: number; y: number } }) => {
+    // tldraw sends pointer events from the canvas: the shape under the pointer is found by hit-testing.
+    const under = () => (info.point ? this.editor.getShapeAtPoint(this.editor.screenToPage(info.point), { hitInside: true })?.id : undefined);
+    if (info.name === "pointer_down") {
+      this.carried.clear();
+      const id = under();
+      this.pressed = id && info.point ? { id, x: info.point.x, y: info.point.y } : null;
+    }
+    if (info.name !== "pointer_up" || !this.pressed) return;
+    const p = this.pressed;
+    this.pressed = null;
+    if (!info.point || under() !== p.id || Math.hypot(info.point.x - p.x, info.point.y - p.y) > 4) return;
+    const of = this.editor.getShape(p.id as TLShapeId)?.meta.copy_of;
+    if (typeof of === "string" && this.editor.getShape(of as TLShapeId)) this.zoomTo({ id: of });
   };
 
   /** Stops following the teacher's hand (the board is closing). */
   dispose() {
     this.offHand();
+    this.offDelete();
     this.editor.off("event", this.onPointer);
   }
 
@@ -350,9 +385,11 @@ export class TldrawBoardPort implements BoardPort {
    * drawn later is not a repeat of it).
    */
   items(): BoardItem[] {
-    const view = this.editor.getViewportPageBounds();
+    const view = this.view();
     return this.aiShapes().map((s) => {
       const parts = (s.meta.parts as BuiltPart[] | undefined)?.slice(0, PARTS_MAX).map(({ id, label }) => ({ id, label }));
+      const src = s.meta.source as Source | undefined;
+      const links = src?.kind === "diagram" ? src.edges.slice(0, LINKS_MAX).map(({ from, to }) => ({ from, to })) : [];
       const r = this.rect(s);
       const member = this.isMember(s);
       const title = (x: TLShape) => String(x.meta.title ?? "");
@@ -360,7 +397,9 @@ export class TldrawBoardPort implements BoardPort {
         id: s.id, kind: s.meta.ai_kind as BoardItem["kind"],
         title: member ? `${title(s)} ${String(s.meta.relation ?? "with")} ${title(this.editor.getShape(s.meta.joined as TLShapeId)!)}` : title(s),
         ...(s.meta.heading ? { heading: true } : {}), ...(s.meta.ai_key && !member ? { key: String(s.meta.ai_key) } : {}),
-        ...(parts?.length ? { parts } : {}), inView: !!r && overlaps(r, { x: view.x, y: view.y, w: view.w, h: view.h }),
+        ...(parts?.length ? { parts } : {}), ...(links.length ? { links } : {}), inView: !!r && overlaps(r, { x: view.x, y: view.y, w: view.w, h: view.h }),
+        ...(typeof s.meta.take_of === "string" ? { takeOf: s.meta.take_of, take: Number(s.meta.take) } : {}), ...(typeof s.meta.copy_of === "string" ? { copyOf: s.meta.copy_of } : {}),
+        ...(r ? { box: r } : {}), ...(s.meta.ends ? { ends: (s.meta.ends as unknown as Target[]).map((e) => e.id) as [string, string] } : {}),
       };
     });
   }
@@ -383,7 +422,69 @@ export class TldrawBoardPort implements BoardPort {
     return s?.meta.ai_kind === "doodle" || s?.meta.ai_kind === "sketch";
   }
 
-  create(item: Item, at?: PortPlacement): string | null {
+  /**
+   * Where a second take of `of` goes: right of it (and of anything joined to it); below when that spot is taken and
+   * below is free; right again when both are taken (what is there is pushed aside).
+   */
+  freeSide(of: Target, item: Item): "right_of" | "below" {
+    return this.sideBy(of, buildShape(item, "preview") ?? { w: 320, h: 220 });
+  }
+
+  /** Right of `of` (and what is joined to it) when a drawing of `size` fits there, else below when that is free, else right. */
+  private sideBy(of: Target, size: { w: number; h: number }): "right_of" | "below" {
+    const anchor = this.anchorOf(of.id), g = this.groupRect(anchor);
+    const own = new Set([anchor, ...this.joinedTo(anchor).map((x) => x.id as string)]);
+    const others = this.editor.getCurrentPageShapes().filter((x) => !own.has(x.id) && !isHighlight(x) && !isMotion(x) && !x.meta.ends).flatMap((x) => this.rect(x) ?? []);
+    const free = (r: Rect) => !others.some((o) => overlaps(o, r));
+    if (free(placeRect(size, g, "right_of"))) return "right_of";
+    return free(placeRect(size, g, "below")) ? "below" : "right_of";
+  }
+
+  /**
+   * A small copy of a drawing for a callback: the same look at CLEAN.copyScale, beside `near` (right, else below), pushing
+   * aside what it lands on. Marked copy_of; it joins nothing and is not a take. Its id, or null.
+   */
+  copy(of: Target, near: Target): string | null {
+    const s = this.editor.getShape(of.id as TLShapeId), r = s && this.rect(s), n = this.targetRect(near);
+    if (!s || !r || !n) return null;
+    const k = CLEAN.copyScale, size = { w: r.w * k, h: r.h * k };
+    const side = this.sideBy(near, size);
+    const box = placeRect(size, this.groupRect(this.anchorOf(near.id)), side);
+    const id = createShapeId();
+    const { joined: _j, relation: _r, take_of: _t, take: _n, heading: _h, order_at: _o, grow: _g, morph: _m, ...meta } = s.meta as Record<string, unknown>;
+    const props = this.scaledProps(s.type, s.props as Record<string, unknown>, r.w, r.h, k);
+    this.editor.createShape({ id, type: s.type, x: box.x, y: box.y, props, meta: { ...meta, copy_of: s.id, ai_key: `copy:${String(s.meta.ai_key ?? s.id)}`, appear_at: this.now() } } as unknown as TLShapePartial);
+    this.makeRoom(id, box, side === "below" ? "down" : "right");
+    return id;
+  }
+
+  /**
+   * A redraw (board-composition rule 10): `item` centred where `old` was, pushing aside only what it now covers; the
+   * arrows that ended on `old` (or one of its parts) drawn again to it, with their words and style; then `old` and
+   * what is joined to it removed. Null (and nothing changed) when `old` is gone or `item` can't be drawn.
+   */
+  replace(old: Target, item: Item): { id: string; links: string[]; removed: Removed } | null {
+    const was = this.editor.getShape(old.id as TLShapeId), r = was && this.rect(was);
+    if (!was || !r) return null;
+    const arrows = this.aiShapes().filter((a) => (a.meta.ends as Target[] | undefined)?.some((e) => e.id === was.id)).map((a) => ({ ends: a.meta.ends as unknown as [Target, Target], label: a.meta.label as string | undefined, style: a.meta.style as "or" | undefined }));
+    const id = this.create(item);
+    if (!id) return null;
+    const s = this.editor.getShape(id as TLShapeId)!, n = this.rect(s)!;
+    this.editor.updateShape({ id: s.id, type: s.type, x: s.x + (r.x + r.w / 2) - (n.x + n.w / 2), y: s.y + (r.y + r.h / 2) - (n.y + n.h / 2) } as TLShapePartial);
+    const removed = this.remove([was.id])!;
+    this.makeRoom(id, this.rect(this.editor.getShape(id as TLShapeId)!)!);
+    const to = (e: Target): Target => (e.id === was.id ? { id } : e);
+    const links = arrows.flatMap((a) => this.connect(to(a.ends[0]), to(a.ends[1]), a.label, a.style) ?? []);
+    return { id, links, removed };
+  }
+
+  /** The part of the board on screen and not under the side panel, in page coordinates. */
+  view(): Rect {
+    const v = this.editor.getViewportPageBounds(), px = this.d.cover?.() ?? 0, hidden = px > 0 ? px / this.editor.getZoomLevel() : 0;
+    return { x: v.x, y: v.y, w: Math.max(0, v.w - hidden), h: v.h };
+  }
+
+  create(item: Item, at?: PortPlacement, mark?: ShapeMark): string | null {
     const id = createShapeId();
     const b = buildShape(item, id);
     if (!b) return null;
@@ -392,7 +493,9 @@ export class TldrawBoardPort implements BoardPort {
     if (at) {
       const of = this.targetRect(at.of);
       if (!of) return null;
-      box = placeRect(b, this.besideRect(at.of, of, at.relation), at.relation, this.isRound(this.editor.getShape(at.of.id as TLShapeId)), item.kind === "shape" && this.isRound({ meta: { source: b.source } } as unknown as TLShape));
+      // A second take takes at most a quarter of the visible board (board-composition rule 6): placed at that size.
+      const t = mark?.takeOf ? takeScale(b, this.view()) : 1, size = t === 1 ? b : { ...b, w: b.w * t, h: b.h * t };
+      box = placeRect(size, this.besideRect(at.of, of, at.relation), at.relation, this.isRound(this.editor.getShape(at.of.id as TLShapeId)), item.kind === "shape" && this.isRound({ meta: { source: b.source } } as unknown as TLShape));
       if (at.relation === "inside" || at.relation === "around") {
         joined = this.anchorOf(at.of.id);
         group = this.groupRect(joined);
@@ -403,6 +506,7 @@ export class TldrawBoardPort implements BoardPort {
       origin: "ai", ai_kind: kind, title: itemTitle(item), ai_key: itemKey(item), appear_at: this.now(), base_w: b.w, base_h: b.h,
       ...(item.kind === "note" && item.style === "heading" ? { heading: true } : {}), ...(b.parts?.length ? { parts: b.parts } : {}), ...(b.tone ? { tone: b.tone } : {}),
       ...(b.source ? { source: b.source } : {}), ...(b.edges?.length ? { edges: b.edges } : {}), ...(joined ? { joined, relation: at!.relation } : {}),
+      ...(mark?.takeOf ? { take_of: mark.takeOf, take: mark.take } : {}), ...(mark?.copyOf ? { copy_of: mark.copyOf } : {}),
     };
     const k = box.w / b.w;
     const props = Math.abs(k - 1) < 0.001 ? b.props : this.scaledProps(b.type, b.props, b.w, b.h, k);
@@ -442,7 +546,7 @@ export class TldrawBoardPort implements BoardPort {
     const shape = this.editor.getShape(t.id as TLShapeId);
     const src = shape?.meta.source as Source | undefined;
     if (!shape || src?.kind !== "diagram") return false; // not a diagram, or drawn before diagrams kept their source
-    const grown = growDiagram(src, nodes, edges);
+    const grown = growDiagram(src, nodes, edges, PLAN.maxNodes); // the session already split what doesn't fit (capGrowth)
     if (!grown) return false;
     const item: Item = { kind: "diagram", title: src.title, nodes: grown.nodes, edges: grown.edges, ...(src.color ? { color: src.color } : {}) };
     const b = buildShape(item, shape.id)!; // a diagram always builds
@@ -545,21 +649,22 @@ export class TldrawBoardPort implements BoardPort {
   private route(s: TLShape) {
     const ends = s.meta.ends as [Target, Target] | undefined;
     const a = ends && this.targetRect(ends[0]), b = ends && this.targetRect(ends[1]);
-    const c = a && b ? connector(a, b, s.meta.label as string | undefined) : null;
+    const c = a && b ? (s.meta.style === "or" ? orLink(a, b) : connector(a, b, s.meta.label as string | undefined)) : null;
     if (!c) return; // not an arrow, an end is gone (it goes with it), or the two now touch: leave it as it was
     this.editor.updateShape({ id: s.id, type: s.type, x: c.x, y: c.y, props: { svg: c.svg, w: c.w, h: c.h }, meta: { ...s.meta, base_w: c.w, base_h: c.h, edges: [{ from: "a", to: "b", points: c.points }] } } as TLShapePartial);
   }
 
-  connect(from: Target, to: Target, label?: string): string | null {
+  connect(from: Target, to: Target, label?: string, style?: "or"): string | null {
     if (!this.targetRect(from) || !this.targetRect(to)) return null;
     this.giveRoom(from, to, label);
     const a = this.targetRect(from)!, b = this.targetRect(to)!;
-    const c = connector(a, b, label);
+    // "or": the dashed link from a drawing to its second take, not an arrow (neither comes from the other).
+    const c = style === "or" ? orLink(a, b) : connector(a, b, label);
     if (!c) return null;
     const id = createShapeId();
-    const title = `${this.nameOf(from)} to ${this.nameOf(to)}`;
+    const title = style === "or" ? `${this.nameOf(from)} or ${this.nameOf(to)}` : `${this.nameOf(from)} to ${this.nameOf(to)}`;
     // `ends` ties the arrow to its two drawings: it follows them when they move and goes when either is erased.
-    const meta = { origin: "ai", ai_kind: "shape", title, ai_key: connectKey(from, to, label), appear_at: this.now(), base_w: c.w, base_h: c.h, edges: [{ from: "a", to: "b", points: c.points }], ends: [from, to], ...(label ? { label } : {}) };
+    const meta = { origin: "ai", ai_kind: "shape", title, ai_key: connectKey(from, to, label), appear_at: this.now(), base_w: c.w, base_h: c.h, edges: [{ from: "a", to: "b", points: c.points }], ends: [from, to], ...(label ? { label } : {}), ...(style ? { style } : {}) };
     this.editor.createShape({ id, type: SHAPE_TYPES.freeform, x: c.x, y: c.y, props: { svg: c.svg, w: c.w, h: c.h, ai: true }, meta } as unknown as TLShapePartial);
     return id;
   }
@@ -612,13 +717,21 @@ export class TldrawBoardPort implements BoardPort {
     // The closing's lockup is its own drawing, with the same look and morph as the opening.
     const kind = look.stage === "cta" || look.stage === "end" ? "closing" : "opening";
     const shape = this.aiShapes().find((s) => s.type === SHAPE_TYPES.opening && s.meta.ai_kind === kind);
-    if (!shape) return this.create({ kind, look }, at);
+    if (!shape) {
+      const id = this.create({ kind, look }, at);
+      // The closing sits centred under the recap (placing it below lines up left edges).
+      const of = id && at ? this.targetRect(at.of) : null, s = id && this.editor.getShape(id as TLShapeId);
+      if (of && s) this.editor.updateShape({ id: s.id, type: s.type, x: of.x + (of.w - this.rect(s)!.w) / 2 } as unknown as TLShapePartial);
+      return id;
+    }
     const p = shape.props as unknown as ReturnType<typeof openingProps>;
     const seed = p.seed; // the board gave it one when it drew the first step
     const o = openingSvg(look, seed);
     const before = this.groupRect(shape.id);
-    const meta = { ...shape.meta, title: look.text, ai_key: itemKey({ kind, look }), base_w: o.w, base_h: o.h, morph: { from: openingLookOf(p), at: this.now() } };
-    this.editor.updateShape({ id: shape.id, type: shape.type, props: openingProps(look, seed, o.w, o.h), meta } as unknown as TLShapePartial);
+    // Each step keeps the centre of the one before ("Try Chalkify today" becomes "Chalkify" where it was, not at its left end).
+    const dx = (o.w - p.w) / 2;
+    const meta = { ...shape.meta, title: look.text, ai_key: itemKey({ kind, look }), base_w: o.w, base_h: o.h, morph: { from: openingLookOf(p), at: this.now(), dx } };
+    this.editor.updateShape({ id: shape.id, type: shape.type, x: shape.x - dx, props: openingProps(look, seed, o.w, o.h), meta } as unknown as TLShapePartial);
     this.makeRoom(shape.id, before);
     this.rewire();
     return shape.id;
@@ -729,6 +842,7 @@ export class TldrawBoardPort implements BoardPort {
     if (!el || typeof el.animate !== "function") return this.highlight(t); // not rendered right now: point instead
     el.style.transformOrigin = "center";
     el.animate(MOVES[motion].keyframes, moveTiming(motion));
+    this.d.onMotion?.({ id: shape.id, motion });
     this.zoomTo({ id: shape.id });
     return true;
   }
@@ -775,6 +889,7 @@ export class TldrawBoardPort implements BoardPort {
     const g = ringShape(pr, color);
     this.overlay(g, g.svg, AMBIENT.ringMs);
     const el = (this.d.shapeElement ?? domShapeElement)(shape.id);
+    this.d.onMotion?.({ id: shape.id, motion: "wiggle", part: t.part! });
     // Every boil variant holds its own copy of the part; each one wiggles, so it does whichever is showing.
     for (const p of el?.querySelectorAll?.<SVGGElement>("[data-part]") ?? []) {
       if (p.getAttribute("data-part") !== t.part || typeof p.animate !== "function") continue;
@@ -946,8 +1061,7 @@ export class TldrawBoardPort implements BoardPort {
     // Not part of the lesson: kept out of undo, out of the AI items, and gone after a few seconds.
     this.editor.run(() => this.editor.createShape({ id, type: SHAPE_TYPES.freeform, x: g.x, y: g.y, isLocked: true, props: { svg: g.svg, w: g.w, h: g.h, ai: true }, meta: { origin: "highlight", appear_at: this.now() } } as TLShapePartial), { history: "ignore" });
     this.ring = { id, timer: (this.d.setTimeout ?? setTimeout)(() => this.unring(), HIGHLIGHT.ms) };
-    const view = this.editor.getViewportPageBounds();
-    if (!overlaps(r, { x: view.x, y: view.y, w: view.w, h: view.h })) this.zoomTo(t);
+    if (!overlaps(r, this.view())) this.zoomTo(t);
     return true;
   }
 

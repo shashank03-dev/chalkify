@@ -124,6 +124,15 @@ describe("OpenAI-compatible lane", () => {
     expect(b.tool_choice).toBe("required");
     expect((b.messages as { role: string }[]).map((m) => m.role)).toEqual(["system", "system", "user"]);
     expect((b.tools as { function: { parameters: unknown } }[])[0]!.function.parameters).toEqual({ type: "object", properties: { plan: { type: "string" }, sure: { type: "number" } }, required: ["plan"] });
+    expect(b).not.toHaveProperty("reasoning_effort");
+  });
+
+  it("turns thinking off for DeepSeek (it otherwise spends the token budget reasoning and is cut off)", async () => {
+    const { f, seen } = scripted(openaiMsg([oCall("c1", "analyze", {})]), openaiMsg([oCall("c2", "draw_shape", { shape: "circle" })]));
+    const t = await askTools({ provider: "openai", key: "b10", model: "deepseek-ai/DeepSeek-V4.1-Flash-1017-Fast", baseUrl: "https://inference.baseten.co/v1" }, ASK, f, sig());
+    if (!t.ok) throw new Error("expected ok");
+    await t.followUp("go", []);
+    expect(seen.map((s) => s.body.reasoning_effort)).toEqual(["none", "none"]);
   });
 
   it("the follow-up sends one tool message per call; a keyless lane (Ollama) sends no auth; the default base is OpenAI", async () => {

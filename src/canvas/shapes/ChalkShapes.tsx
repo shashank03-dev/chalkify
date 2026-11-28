@@ -230,12 +230,12 @@ export class FreeformShapeUtil extends BoxUtil<FreeformShape> {
 function OpeningBody({ shape }: { shape: OpeningShape }) {
   const p = shape.props;
   const seed = p.seed || shape.id;
-  const morph = shape.meta?.morph as { from?: OpeningLook; at?: number } | undefined;
+  const morph = shape.meta?.morph as { from?: OpeningLook; at?: number; dx?: number } | undefined;
   const [live] = useState(() => !!morph?.from && typeof morph.at === "number" && Math.abs(Date.now() - morph.at) < OPENING.liveMs);
   const fresh = live ? morph : undefined;
   const markup = useMemo(() => {
     const look = openingLookOf(p);
-    return fresh?.from ? morphSvg(fresh.from, look, seed).svg : openingSvg(look, seed).svg;
+    return fresh?.from ? morphSvg(fresh.from, look, seed, fresh.dx ?? 0).svg : openingSvg(look, seed).svg;
   }, [p, seed, fresh]);
   const drawRef = useDrawIn<SVGSVGElement>(shape.meta?.appear_at);
   return <svg ref={drawRef} width={p.w} height={p.h} role="img" aria-label={p.text} style={{ overflow: "visible" }} dangerouslySetInnerHTML={{ __html: markup }} />;

@@ -35,3 +35,13 @@ export function idleWav(): string {
   execFileSync("say", ["-o", file, "--data-format=LEI16@16000", script]);
   return file;
 }
+
+/** A spoken talk from these lines (cached by name): 1 s lead-in, 2 s pauses, 4 s at the end. */
+export function talkWav(name: string, lines: string[]): string {
+  const dir = join(process.cwd(), "test-results", "audio");
+  const file = join(dir, `${name}.wav`);
+  if (existsSync(file)) return file;
+  mkdirSync(dir, { recursive: true });
+  execFileSync("say", ["-o", file, "--data-format=LEI16@16000", "[[slnc 1000]] " + lines.join(" [[slnc 2000]] ") + " [[slnc 4000]]"]);
+  return file;
+}

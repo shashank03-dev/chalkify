@@ -7,7 +7,7 @@ import { normText, type OpName } from "./types";
  * Orders the grammar knows. "undo" is the session's own undo (Z); "focus" frames the newest drawing
  * ("focus on this", "zoom in on that"); the rest are board ops.
  */
-export type FastCommand = Exclude<OpName, "remove" | "zoom_to" | "highlight" | "enlarge" | "shrink"> | "undo" | "focus";
+export type FastCommand = Exclude<OpName, "remove" | "zoom_to" | "highlight" | "enlarge" | "shrink"> | "undo" | "focus" | "take_back";
 
 /** Commands safe to run on an interim transcript (cheap and harmless if the words change). */
 export const INTERIM_SAFE: ReadonlySet<FastCommand> = new Set(["zoom_in", "zoom_out", "zoom_fit", "focus"]);
@@ -30,6 +30,9 @@ const GRAMMAR: [FastCommand, RegExp][] = [
   ["zoom_out", /^(?:zoom out|zoom back out)$/],
   ["back", /^(?:go back|(?:go )?back to (?:the )?(?:previous|last) view)$/],
   ["undo", /^(?:undo(?: that)?|scratch that|remove that|delete that|erase that|take that (?:off|away|back)|get rid of that)$/],
+  // The teacher keeps what they said over a correction. Only within 20 s of one (the session checks); otherwise it is
+  // ordinary speech.
+  ["take_back", /^(?:no )?(?:leave it|thats fine|that is fine|i meant that)$/],
 ];
 
 /** At most this many words after trimming openers/closers: orders are short. */

@@ -9,6 +9,7 @@ import { ICONS } from "@/library/icons";
 import { SHAPE_KINDS } from "@/library/shapes";
 import { SKETCH, SKETCH_FILLS } from "@/library/sketch";
 import { catalog } from "./catalog";
+import { RULE_BLOCKS } from "./rules";
 import { BRAND } from "@/config/brand";
 import { ADDRESSEES, CAMERA_OPS, ERASE, MOTIONS, namesBoard, RELATIONS, SIZES } from "./plan";
 import type { BoardItem, DecideContext } from "./types";
@@ -35,12 +36,12 @@ function build() {
   const edge = O({ from: S("Node id."), to: S("Node id."), label: S("Optional verb, at most 2 words.") }, ["from", "to"]);
 
   const tools: FunctionDeclaration[] = [
-    { name: "analyze", description: "ALWAYS call this first, and never alone: in this same answer, right after it, call every tool your plan needs (or nothing). Who FRESH is said to, what it says, what you will do and why, how sure you are.", parameters: O({ to: E(ADDRESSEES, "Who FRESH is said to (see WHO THEY ARE TALKING TO)."), heard: S("What FRESH says, at most 12 words."), plan: S("What you will do on the board and why, at most 20 words."), sure: { type: "NUMBER", description: "0 to 1." } }, ["to", "heard", "plan", "sure"]) },
+    { name: "analyze", description: "ALWAYS call this first, and never alone: in this same answer, right after it, call every tool your plan needs (or nothing). Who FRESH is said to, what it says, what you will do and why, how sure you are.", parameters: O({ to: E(ADDRESSEES, "Who FRESH is said to (see WHO THEY ARE TALKING TO)."), heard: S("What FRESH says, at most 12 words."), plan: S("What you will do on the board and why, at most 20 words."), sure: { type: "NUMBER", description: "0 to 1." }, retake_of: S("Second take only: the BOARD ref of the drawing FRESH re-explains in a new way (see SECOND TAKE)."), recalls: S("Callback only: the BOARD or OLDER ref of the earlier drawing FRESH refers back to (see CALLBACK)."), redraw_of: S("Redraw only: the BOARD ref of the drawing they say is wrong; draw its replacement in this answer (see REDRAW)."), covers: A(S("A ROADMAP id."), "The ROADMAP ids FRESH actually explains now (see ROADMAP).") }, ["to", "heard", "plan", "sure"]) },
     { name: "nothing", description: "Nothing to draw or do (greetings, filler, admin, questions to the audience, anything you would have to guess).", parameters: O({ why: S("At most 8 words.") }, ["why"]) },
     { name: "draw_shape", description: "A plain shape asked for by name. No label unless they said words for it.", parameters: O({ ref, shape: E(SHAPE_KINDS, "The shape."), label: S("Words written under it, only if they said them."), color, at }, ["shape"]) },
     { name: "draw_picture", description: "One thing as a labelled picture: a DOODLE (with named parts) or an ICON.", parameters: O({ ref, picture: S("A DOODLES id, else an ICONS id."), label: S("Name under an icon picture, 1 to 3 words."), title: S("At most 6 words."), at }, ["picture"]) },
     { name: "draw_diagram", description: "Several things and how they connect: a flow, system, cycle, cause and effect. Nodes with icons, arrows between.", parameters: O({ ref, title: S("What THIS diagram shows, at most 6 words."), nodes: A(node, "1 to 8 nodes, in the order they were said."), edges: A(edge, "Arrows: what causes, sends, becomes or flows into what."), color, at }, ["title", "nodes"]) },
-    { name: "write", description: "Handwritten text: a topic heading, a short note (a definition no picture can show), or a formula.", parameters: O({ ref, style: E(["heading", "note", "formula"], "heading = topic name; note = at most 8 words; formula = TeX."), text: S("The heading, the note, or the TeX."), variables: A(O({ symbol: S("Exactly as in the TeX."), meaning: S("At most 4 words.") }, ["symbol", "meaning"]), "Formula only: up to 4 symbols."), color, at }, ["style", "text"]) },
+    { name: "write", description: "Handwritten text: a topic heading, a short note (a definition no picture can show), a formula, or (rarely, see CORRECTIONS) a correction.", parameters: O({ ref, style: E(["heading", "note", "formula", "correction"], "heading = topic name; note = at most 8 words; formula = TeX; correction = see CORRECTIONS."), text: S("The heading, the note, or the TeX (not for a correction)."), variables: A(O({ symbol: S("Exactly as in the TeX."), meaning: S("At most 4 words.") }, ["symbol", "meaning"]), "Formula only: up to 4 symbols."), wrong: S("Correction only: their wrong words, at most 6."), right: S("Correction only: the fact, at most 8 words."), color, at }, ["style"]) },
     { name: "draw_sketch", description: `Your own line drawing of ONE thing that no DOODLE, LIBRARY drawing or ICON shows (a hot-air balloon, a guitar, a printing press, a product's device). A simple, recognisable outline on a ${SKETCH.canvas}x${SKETCH.canvas} canvas (x right, y down), in named parts, like a teacher's quick sketch.`, parameters: O({ ref, title: S("What it shows, at most 6 words."), parts: A(O({ id: S("Short part id (body, wing)."), label: S("1 to 3 words, written beside it."), draw: S("Primitives separated by ';': circle cx cy r | ellipse cx cy rx ry | rect x y w h | line x1 y1 x2 y2 | path <SVG d, absolute M L Q C Z only>. Optional 'bold' or 'thin' at the end of one. At most 12."), fill: E(SKETCH_FILLS, "Crayon fill for its closed shapes. Leave out for none.") }, ["id", "label", "draw"]), `1 to ${SKETCH.maxParts} parts, drawn in order.`), at }, ["title", "parts"]) },
     { name: "draw_component", description: "A ready-made LIBRARY drawing (an incline, a circuit, a binary tree...).", parameters: O({ ref, component: S("A LIBRARY id."), params_json: S("JSON object of its params from what they said, or {}."), title: S("At most 6 words."), at }, ["component"]) },
     { name: "add_to", description: "Grow a diagram already on BOARD: new nodes and the arrows that join them (arrows may use the diagram's existing part ids).", parameters: O({ target: target("the diagram"), nodes: A(node, "New nodes, at most 6."), edges: A(edge, "New arrows.") }, ["target"]) },
@@ -111,6 +112,8 @@ Arrows show what causes, sends, becomes or flows into what; an edge label only w
 COLOURS (optional, by meaning; at most 3 per drawing; never just to decorate): red = blood, heart, heat, fire, danger, force; blue = water, cold, sky, oxygen, electricity; green = plants, life, growth; orange = sun, light, energy, food; brown = soil, rock, wood; purple = chemistry, abstract ideas, technology; teal = air, gases, sea life.
 sure: 0.9 when clearly said; 0.6 to 0.8 when plausible; below 0.5 when guessing (then call nothing instead).
 
+${RULE_BLOCKS.join("\n\n")}
+
 EXAMPLES (one answer each: analyze, then every action, in the same answer)
 FRESH "Today we will talk about the French Revolution." BOARD (empty) ->
 analyze{to:"teaching", heard:"topic: French Revolution", plan:"heading, then the core of it as one picture", sure:0.9}
@@ -125,6 +128,12 @@ add_to{target:"s1", nodes:[{id:"db",label:"database"}], edges:[{from:"s",to:"db"
 FRESH "A hot-air balloon has a big envelope, a burner, and a basket for the people." BOARD (empty) ->
 analyze{to:"teaching", heard:"hot-air balloon: envelope, burner, basket", plan:"no doodle or icon shows it: sketch it with those parts", sure:0.85}
 draw_sketch{title:"Hot-air balloon", parts:[{id:"envelope",label:"envelope",draw:"path M200 20 Q320 20 320 140 Q320 220 230 270 L170 270 Q80 220 80 140 Q80 20 200 20 Z bold",fill:"red"},{id:"burner",label:"burner",draw:"rect 185 280 30 20"},{id:"basket",label:"basket",draw:"line 172 270 180 320; line 228 270 220 320; rect 165 320 70 50",fill:"amber"}]}
+FRESH "Let me put it differently: the heart is like a pump pushing water through pipes." BOARD "- s1 diagram: Blood flow (newest) | parts: s1.h "heart", s1.l "lungs", s1.b "body"" ->
+analyze{to:"teaching", heard:"heart as a pump pushing water through pipes", plan:"second take of s1 in a new form: a sketch, not another diagram", sure:0.85, retake_of:"s1"}
+draw_sketch{title:"Heart as a pump", parts:[{id:"pump",label:"pump",draw:"rect 120 140 160 120 bold",fill:"red"},{id:"pipes",label:"pipes",draw:"line 40 200 120 200; line 280 200 360 200"}]}
+FRESH "In other words, the heart sends blood to the lungs and to the body." BOARD "- s1 diagram: Blood flow (newest) | parts: s1.h "heart", s1.l "lungs", s1.b "body"" ->
+analyze{to:"teaching", heard:"says the blood flow again, nothing new", plan:"everything is already on BOARD: no take, nothing to draw", sure:0.9}
+nothing{why:"nothing new"}
 FRESH "Priya, can you read the first step out for everyone?" ->
 analyze{to:"people", heard:"asks a student to read", plan:"talk to a student, nothing to draw", sure:0.9}
 nothing{why:"asking a student"}
@@ -163,17 +172,31 @@ export function agentPrompt(): string {
   return (cached ??= build()).prompt;
 }
 
-function boardLine(b: BoardItem, i: number, all: BoardItem[]): string {
-  const what = b.heading ? `heading: ${b.title}` : `${b.kind}: ${b.title}`;
-  const parts = b.parts?.length ? ` | parts: ${b.parts.map((p) => `s${i + 1}.${p.id} "${p.label}"`).join(", ")}` : "";
-  const tags = [i === all.length - 1 ? "newest" : "", b.inView === false ? "off screen" : ""].filter(Boolean).join(", ");
-  return `- s${i + 1} ${what}${tags ? ` (${tags})` : ""}${parts}`;
+const what = (b: BoardItem) => (b.heading ? `heading: ${b.title}` : `${b.kind}: ${b.title}`);
+
+/**
+ * `from`: the number of the first line (BOARD carries on after OLDER); `ref`: a drawing's number by id, so a second
+ * take says which drawing it is a take of ("take 1 of s3") and a copy what it copies.
+ */
+function boardLine(b: BoardItem, i: number, all: BoardItem[], from: number, ref: Map<string, number>): string {
+  const n = from + i;
+  const parts = b.parts?.length ? ` | parts: ${b.parts.map((p) => `s${n}.${p.id} "${p.label}"`).join(", ")}` : "";
+  const of = (id: string | undefined) => (id && ref.has(id) ? `s${ref.get(id)}` : "");
+  const tags = [
+    i === all.length - 1 ? "newest" : "", b.inView === false ? "off screen" : "",
+    of(b.takeOf) && `take ${b.take} of ${of(b.takeOf)}`, of(b.copyOf) && `small copy of ${of(b.copyOf)}`,
+  ].filter(Boolean).join(", ");
+  return `- s${n} ${what(b)}${tags ? ` (${tags})` : ""}${parts}`;
 }
 
 export function agentUserPrompt(ctx: DecideContext): string {
-  const board = ctx.board.length ? ctx.board.map(boardLine).join("\n") : "(empty)";
+  const older = ctx.older ?? [];
+  const ref = new Map([...older, ...ctx.board].map((b, i) => [b.id, i + 1]));
+  const board = ctx.board.length ? ctx.board.map((b, i, all) => boardLine(b, i, all, older.length + 1, ref)).join("\n") : "(empty)";
+  const olderText = older.length ? `OLDER (drawn earlier, further back; use these refs too):\n${older.map((b, i) => `- s${i + 1} ${what(b)}`).join("\n")}\n\n` : "";
+  const roadmap = ctx.roadmap?.length ? `ROADMAP (what this talk plans to cover; see ROADMAP rules):\n${ctx.roadmap.map((r) => `- ${r.id} ${r.title} (${r.state})`).join("\n")}\n\n` : "";
   const earlier = ctx.earlier ? `EARLIER (said before RECENT, this session):\n${ctx.earlier}\n\n` : "";
   const notes = ctx.notes ? `TOPIC NOTES (looked up on the web when the topic was announced; reference only: when they talk about these things, use these names, icons and links. Never draw anything from here before FRESH says it):\n${ctx.notes}\n\n` : "";
   const tags = [ctx.unfinished ? "UNFINISHED: they are still mid-sentence" : "", namesBoard(ctx.fresh, BRAND.name) ? `they said "${BRAND.name}": if it is said to you, it is an order` : ""].filter(Boolean).join("; ");
-  return `${earlier}${notes}BOARD:\n${board}\n\nRECENT:\n${ctx.recent}\n\nFRESH${tags ? ` (${tags})` : ""}:\n${ctx.fresh}`;
+  return `${earlier}${notes}${roadmap}${olderText}BOARD:\n${board}\n\nRECENT:\n${ctx.recent}\n\nFRESH${tags ? ` (${tags})` : ""}:\n${ctx.fresh}`;
 }

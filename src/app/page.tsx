@@ -1,9 +1,9 @@
 "use client";
 import dynamic from "next/dynamic";
 
-// tldraw needs the browser; the board never renders on the server.
-const BoardPage = dynamic(() => import("@/components/board/BoardPage").then((m) => m.BoardPage), { ssr: false });
+// Setup keeps what was typed in this tab (sessionStorage): it renders in the browser only.
+const SetupPage = dynamic(() => import("@/components/setup/SetupPage").then((m) => m.SetupPage), { ssr: false });
 
-export default function Home() {
-  return <BoardPage />;
+export default function Setup() {
+  return <SetupPage />;
 }

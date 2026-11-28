@@ -7,6 +7,7 @@ const log = (s: string) => process.stdout.write(`${s}\n`);
 
 test.skip(!process.env.LIVE || !canSay, "live test: set LIVE=1 on macOS");
 
+test.skip(({ browserName }) => browserName !== "chromium", "uses Chrome's fake audio file and its H.264 encoder");
 test.use({
   permissions: ["microphone"],
   launchOptions: { args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", `--use-file-for-fake-audio-capture=${canSay ? lectureWav() : ""}%noloop`] },
@@ -37,7 +38,7 @@ test("teaching out loud draws the lesson, animates it and follows it with the ca
   });
   page.on("console", (m) => { if (m.type() === "error" || m.type() === "warning") log(`console.${m.type()}: ${m.text().slice(0, 300)}`); });
   page.on("pageerror", (e) => log(`pageerror: ${e.message.slice(0, 300)}`));
-  await page.goto("/");
+  await page.goto("/board");
   await page.waitForFunction(() => !!(window as unknown as { __chalkEditor?: unknown }).__chalkEditor);
   const camera0 = await page.evaluate(() => (window as unknown as { __chalkEditor: { getCamera(): { x: number; y: number; z: number } } }).__chalkEditor.getCamera());
 

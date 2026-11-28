@@ -13,7 +13,7 @@ export function didText(d: Did): string {
   const t = en.board.activity;
   switch (d.k) {
     case "animated": return t.animated[d.motion](d.what);
-    case "cleared": case "undid": case "camera": case "unsure": case "missing": case "repeat": case "failed": case "whole_only": return t[d.k];
+    case "cleared": case "undid": case "camera": case "unsure": case "missing": case "repeat": case "failed": case "whole_only": case "kept_clean": case "took_back": return t[d.k];
     default: return t[d.k](d.what);
   }
 }
@@ -34,7 +34,7 @@ export function ActivityLine({ activity }: { activity: Activity | null }) {
   if (!shown) return null;
   const { said, did } = activityText(shown);
   return (
-    <p role="status" aria-live="polite" aria-label={en.board.activity.label} data-testid="activity" className="pointer-events-none mt-2 max-w-[min(92vw,640px)] truncate rounded-full border border-border bg-surface/90 px-3 py-1 text-xs text-ink-2 shadow-sm backdrop-blur">
+    <p role="status" aria-live="polite" aria-label={en.board.activity.label} data-testid="activity" className="pointer-events-none max-w-[min(92vw,640px)] truncate rounded-full border border-border bg-surface/90 px-3 py-1 text-xs text-ink-2 shadow-sm backdrop-blur">
       <span className="text-muted">“{said}”</span> <span aria-hidden>→</span> <span className="text-ink">{did}</span>
     </p>
   );

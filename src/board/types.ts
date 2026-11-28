@@ -25,10 +25,12 @@ export type Item =
   | { kind: "team"; team: TeamDrawing }
   /** A demo's closing (src/demo/closing.ts): the call to action that turns back into the name, and the recap row. */
   | { kind: "closing"; look: OpeningLook }
-  | { kind: "recap"; titles: string[] };
+  | { kind: "recap"; titles: string[] }
+  /** A plain fact the teacher got wrong, corrected in one red line (board-corrections skill; lessons only). */
+  | { kind: "correction"; wrong: string; right: string };
 
 /** Every drawing kind, for checks that must accept all of them (the decide route's board list). */
-export const ITEM_KINDS = ["component", "formula", "diagram", "note", "doodle", "shape", "opening", "team", "closing", "recap", "sketch"] as const satisfies readonly Item["kind"][];
+export const ITEM_KINDS = ["component", "formula", "diagram", "note", "doodle", "shape", "opening", "team", "closing", "recap", "sketch", "correction"] as const satisfies readonly Item["kind"][];
 // Compile error here when a kind is added to Item but not to ITEM_KINDS.
 const _allKinds: Record<Item["kind"], true> = Object.fromEntries(ITEM_KINDS.map((k) => [k, true])) as Record<(typeof ITEM_KINDS)[number], true>;
 void _allKinds;
@@ -63,8 +65,10 @@ export const DECISION_MAX_ITEMS = 3;
 export const DECISION_MAX_OPS = 3;
 /** Parts sent per drawing, so the decide request stays well under its size cap. */
 export const PARTS_MAX = 12;
+/** Arrows sent per diagram (a demo adds a prepared arrow only when the diagram doesn't have it). */
+export const LINKS_MAX = 40;
 /** What the decide route accepts for each board line (handlers.ts); the session cuts the board to fit. */
-export const SENT = { id: 80, title: 200, partId: 40, partLabel: 60 } as const;
+export const SENT = { id: 80, title: 200, partId: 40, partLabel: 60, older: 60, olderTitle: 80, roadmap: 16 } as const;
 
 /** A named part of a drawing, with its box relative to the shape's top-left when known. */
 export interface Part {
@@ -83,8 +87,18 @@ export interface BoardItem {
   key?: string;
   /** Named parts the teacher can point at ("the root node"). */
   parts?: Part[];
+  /** A diagram's arrows, by part id. */
+  links?: { from: string; to: string }[];
   /** On screen right now. */
   inView?: boolean;
+  /** A second take (spec section 1): the drawing it re-explains, and which take it is (1 or 2). */
+  takeOf?: string;
+  take?: number;
+  /** A small copy brought for a callback (spec section 2): the drawing it copies. */
+  copyOf?: string;
+  /** Board only (never sent): its page box, and for an arrow drawn by connect, the two drawings it joins. */
+  box?: { x: number; y: number; w: number; h: number };
+  ends?: [string, string];
 }
 
 export interface DecideContext {
@@ -100,16 +114,28 @@ export interface DecideContext {
   earlier?: string;
   /** The Demo Pack this board runs (demo-packs/<pack>.json); the server adds its brief to the prompt. */
   pack?: string;
+  /** A pack made in setup, sent whole (the server checks it like a file pack before using it). */
+  inlinePack?: unknown;
   /** TOPIC NOTES looked up on the web when the lesson's topic was announced (notesText), if any. */
   notes?: string;
+  /**
+   * Drawings older than `board`, oldest first, by title and kind only (at most SENT.older). They are numbered first:
+   * OLDER is s1..sK and BOARD carries on from sK+1, so one ref means one drawing everywhere.
+   */
+  older?: BoardItem[];
+  /** The talk's roadmap (src/board/roadmap.ts), sent per call so the system prompt stays the same. */
+  roadmap?: RoadmapLine[];
 }
+
+/** One roadmap item as the model reads it. */
+export interface RoadmapLine { id: string; title: string; state: "todo" | "now" | "done" }
 
 export type DecideResult = { ok: true; plan: Plan; ms: number } | { ok: false; error: "busy" | "failed" | "limited" | "quota" };
 
 export const NONE: Decision = { action: "none", confidence: 0, items: [] };
 
 export function itemTitle(item: Item): string {
-  return item.kind === "note" ? item.text : item.kind === "opening" || item.kind === "closing" ? item.look.text : item.kind === "team" ? "Team" : item.kind === "recap" ? "Recap" : item.title;
+  return item.kind === "note" ? item.text : item.kind === "opening" || item.kind === "closing" ? item.look.text : item.kind === "team" ? "Team" : item.kind === "recap" ? "Recap" : item.kind === "correction" ? `${item.wrong} → ${item.right}` : item.title;
 }
 
 /** Loose text compare: case, punctuation and apostrophes ("Newton's" = "Newtons") do not matter. */
@@ -133,6 +159,7 @@ export function itemKey(item: Item): string {
     case "team": return `team:${item.team.members.map((m) => normText(m.name)).join("|")}`;
     case "closing": return `closing:${item.look.stage}`;
     case "recap": return `recap:${item.titles.map(normText).join("|")}`;
+    case "correction": return `correction:${normText(item.wrong)}|${normText(item.right)}`;
   }
 }
 

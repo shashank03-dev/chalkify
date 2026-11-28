@@ -9,6 +9,13 @@ const config: NextConfig = {
   // Demo Packs are read by name at request time, which file tracing can't follow: ship them with the routes that
   // read them (on Vercel, files not traced are not deployed).
   outputFileTracingIncludes: { "/api/demo/pack": ["./demo-packs/*.json"], "/api/board/decide": ["./demo-packs/*.json"] },
+  // The board moved to /board when setup took /: an old Demo Pack link keeps working, with its query. (A bare ?clean
+  // has no value, which this matcher never matches: the setup page sends it on instead.)
+  async redirects() {
+    return [
+      { source: "/", has: [{ type: "query", key: "pack" }], destination: "/board", permanent: false },
+    ];
+  },
   async headers() {
     return [
       {

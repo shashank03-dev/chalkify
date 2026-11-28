@@ -122,7 +122,7 @@
 html, body { background: var(--c-paper); color: var(--c-ink); }
 body { font-family: var(--font-sans); -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
 h1, h2, h3 { font-family: var(--font-display); letter-spacing: -0.015em; text-wrap: balance; }
-p { text-wrap: pretty; }
+p { text-wrap-style: pretty; } /* the longhand: the text-wrap shorthand also resets wrapping and beat Tailwind's truncate on every <p> */
 :focus-visible { outline: none; box-shadow: var(--focus-ring); border-radius: 6px; }
 ::selection { background: var(--c-accent-soft); }
 
@@ -139,6 +139,7 @@ p { text-wrap: pretty; }
 .ghost-in { animation: ghost-in 120ms ease-out; }
 @keyframes chalk-spin { to { transform: rotate(360deg); } }
 .chalk-spin { animation: chalk-spin 0.8s linear infinite; }
+@keyframes dock-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 @keyframes toast-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 .toast-in { animation: toast-in 180ms cubic-bezier(0.25, 0.8, 0.25, 1); }
 @media (prefers-reduced-motion: reduce) {

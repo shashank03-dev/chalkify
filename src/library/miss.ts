@@ -8,7 +8,7 @@
 import { graphlib, layout } from "@dagrejs/dagre";
 import type { FreeformDiagram, Rect } from "@contracts/types";
 import { HAND, handStrokes } from "../canvas/handwriting/handwriting";
-import { arrowHead, boiled, DIAGRAM, oneStroke } from "./design";
+import { arrowHead, boiled, dashPaths, DIAGRAM, oneStroke } from "./design";
 import { iconSvg } from "./icons";
 import { esc, group, path, text } from "./svg";
 
@@ -201,21 +201,7 @@ function zoneSvg(z: FreeformLayout["zones"][number]): string {
   const corner = (cx: number, cy: number, a0: number) => { for (let i = 0; i <= 4; i++) { const a = a0 + (i * Math.PI) / 8; pts.push({ x: cx + r * Math.cos(a), y: cy + r * Math.sin(a) }); } };
   corner(x + w - r, y + r, -Math.PI / 2); corner(x + w - r, y + h - r, 0); corner(x + r, y + h - r, Math.PI / 2); corner(x + r, y + r, Math.PI);
   pts.push(pts[0]!);
-  const dashes: string[] = [];
-  let pen = true, left: number = PICTURE.dash, cur: Pt[] = [pts[0]!];
-  for (let i = 1; i < pts.length; i++) {
-    let a = pts[i - 1]!;
-    const b = pts[i]!;
-    let seg = Math.hypot(b.x - a.x, b.y - a.y);
-    while (seg > left) {
-      const t = left / seg, m = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
-      if (pen) dashes.push([...cur, m].map((p, j) => `${j ? "L" : "M"}${f1(p.x)} ${f1(p.y)}`).join(" "));
-      pen = !pen; left = pen ? PICTURE.dash : PICTURE.dashGap; cur = [m]; seg -= Math.hypot(m.x - a.x, m.y - a.y); a = m;
-    }
-    left -= seg;
-    cur.push(b);
-  }
-  if (pen && cur.length > 1) dashes.push(cur.map((p, j) => `${j ? "L" : "M"}${f1(p.x)} ${f1(p.y)}`).join(" "));
+  const dashes = dashPaths(pts, PICTURE.dash, PICTURE.dashGap);
   // One stroke for the whole loop: it draws around in one go, not one draw-on slot per dash.
   return group(zonePart(z.label), `<g opacity="0.55">${oneStroke(dashes.map((d) => path(d, "none", DIAGRAM.stroke.thin)).join(""))}</g>` +
     text(x + 16, y + 26, z.label, PICTURE.zoneLabel, "start"));

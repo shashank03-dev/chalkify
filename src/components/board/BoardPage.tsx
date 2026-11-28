@@ -1,23 +1,42 @@
 "use client";
 // The whole app for now: an infinite board that listens and draws.
 // mic -> BrowserAsr (Deepgram) -> BoardSession (decide via Gemini) -> TldrawBoardPort (place, draw-in, camera).
-import { useCallback, useEffect, useRef, useState } from "react";
-import { Tldraw, type Editor } from "tldraw";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { DefaultToolbar, Tldraw, type Editor, type TLComponents } from "tldraw";
 import "tldraw/tldraw.css";
 import { startCapture } from "@/ai/audio/capture";
+import { LevelMeter } from "@/ai/audio/level";
 import { BrowserAsr, type AsrStatus, type WsLike } from "@/board/asr";
 import { CameraFollow } from "@/board/camera";
-import { fetchAsrToken, fetchPack, postDecide, postResearch } from "@/board/client";
+import { fetchAsrToken, fetchInlinePack, fetchPack, postDecide, postResearch } from "@/board/client";
 import { Listener, statusFor, type MicState } from "@/board/listener";
-import { BoardSession, type Clock, type SessionState } from "@/board/session";
+import { BoardSession, type Clock, type DemoLook, type DrawnLive, type SessionState } from "@/board/session";
 import { TldrawBoardPort } from "@/board/tldrawPort";
+import { started, type Roadmap } from "@/board/roadmap";
+import { roadmapKey, RoadmapStore } from "@/board/roadmapStore";
+import { IdbChunks, MemoryChunks } from "@/playback/chunks";
+import { mediaAudio, StreamBox, talkOf } from "@/playback/media";
+import { Recorder } from "@/playback/recorder";
+import { LIVE_KEY, PACK_KEY } from "@/setup/demo";
+import { finishOnBoard, notesFor, takePending } from "@/setup/bowl";
+import type { Understood } from "@/setup/understand";
+import { snapshotOf, tapEditor, type TapEditor } from "@/playback/tap";
 import { CHALK_SHAPE_UTILS } from "@/canvas/shapes/ChalkShapes";
 import { en } from "@/i18n/en";
 import { MicPill } from "./MicPill";
 import { ActivityLine } from "./ActivityLine";
+import { BoardActions, LessonStrip, LightBoard } from "./LessonStrip";
 import { ThinkingMark } from "./ThinkingMark";
+import { RoadmapSection } from "./RoadmapSection";
+import { SidePanel } from "./SidePanel";
 
 const licenseKey = process.env.NEXT_PUBLIC_TLDRAW_LICENSE_KEY;
+/**
+ * The tool bar runs down the left edge (tldraw's own vertical layout), keeping the bottom of the board clear.
+ * No style panel (colours, fill, dash, size): Chalkify's drawings come from its own component library.
+ * Top left is the lesson strip (LessonStrip.tsx) instead of tldraw's menus.
+ */
+const COMPONENTS: TLComponents = { Toolbar: () => <DefaultToolbar orientation="vertical" />, StylePanel: null, MenuPanel: LessonStrip };
 const NOTICE_MS = 3000;
 /** A Demo Pack problem stays up longer: the presenter must see it before the demo starts. */
 const PACK_NOTICE_MS = 10_000;
@@ -28,6 +47,21 @@ const clock: Clock = {
   clearTimeout: (t) => clearTimeout(t as ReturnType<typeof setTimeout>),
 };
 const reducedMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+
+/** Screen px the open side panel hides on the board's right (its width and margin); 0 when it is closed. */
+function panelCover(): number {
+  const el = document.getElementById("side-panel"), board = el?.parentElement?.getBoundingClientRect();
+  return el && board ? Math.max(0, board.right - el.getBoundingClientRect().left) : 0;
+}
+
+/** The pack setup made for this talk, kept in this browser (none, or one that doesn't read, is no pack). */
+function inlineOf(talk: string): unknown {
+  try {
+    return JSON.parse(localStorage.getItem(PACK_KEY(talk)) ?? "null") ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 /** Keys that belong to the board unless the teacher is typing somewhere. */
 function isTyping(e: KeyboardEvent, editor: Editor | null): boolean {
@@ -45,59 +79,161 @@ export function BoardPage() {
   const [mic, setMic] = useState<MicState>("off");
   const [asr, setAsr] = useState<AsrStatus>("off");
   const [notice, setNotice] = useState<string | null>(null);
+  const [meter] = useState(() => new LevelMeter());
+  // The talk: the setup's session id, else one for this tab (kept through reloads).
+  const [talk] = useState(() => talkOf(window.location.search, window.sessionStorage));
+  // The roadmap panel is for lessons: never in a demo (the screen is shared) or in ?clean.
+  const [demo, setDemo] = useState(() => new URLSearchParams(window.location.search).has("pack") || !!inlineOf(talk));
+  // A demo drew something its pack didn't have: kept for setup to offer back after the talk (session-setup rule 7).
+  const [logLive] = useState(() => (e: DrawnLive) => {
+    try {
+      const k = LIVE_KEY(talk), list = JSON.parse(localStorage.getItem(k) ?? "[]") as DrawnLive[];
+      localStorage.setItem(k, JSON.stringify([...list, e].slice(-50)));
+    } catch {
+      // storage blocked: nothing is offered later, the talk carries on
+    }
+  });
+  // The talk's roadmap: one for the whole talk (every board shares it), kept for the talk in sessionStorage.
+  const [roadmap] = useState(() => new RoadmapStore(window.sessionStorage, roadmapKey(talk)));
+  // Playback: the voice and everything the board shows, recorded in this browser while the mic is on.
+  // The mic stream, shared by the capture and the audio recording (a plain holder: it is read outside render only).
+  const [stream] = useState(() => new StreamBox());
+  const [recorder] = useState(() => new Recorder({
+    clock, store: typeof indexedDB === "undefined" ? new MemoryChunks() : new IdbChunks(),
+    ...(navigator.storage?.estimate ? { estimate: () => navigator.storage.estimate() } : {}),
+    audio: mediaAudio(() => stream.get()),
+    say: (n) => {
+      const text = en.board.recording[n];
+      setNotice(text);
+      setTimeout(() => setNotice((x) => (x === text ? null : x)), PACK_NOTICE_MS);
+    },
+  }));
+  const plan = useSyncExternalStore((fn) => roadmap.subscribe(fn), () => roadmap.get(), () => roadmap.get());
+  // The panel's "minutes so far" line moves on its own; once a minute is enough.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(t);
+  }, []);
 
   const onMount = useCallback((editor: Editor) => {
     editorRef.current = editor;
     // Dev and e2e only: lets Playwright read the camera and shapes. Never in production builds.
-    if (process.env.NODE_ENV !== "production") (window as unknown as { __chalkEditor?: Editor }).__chalkEditor = editor;
-    const camera = new CameraFollow(editor, Date.now, reducedMotion);
-    const port = new TldrawBoardPort(editor, camera, { reducedMotion });
-    const s = new BoardSession({ decide: (ctx) => postDecide(ctx), research: (topic) => postResearch(topic), board: port, clock });
-    sessionRef.current = s;
-    const offSession = s.subscribe(setSession);
+    if (process.env.NODE_ENV !== "production") Object.assign(window, { __chalkEditor: editor, __chalkRecorder: recorder, __chalkPlayback: () => Promise.all([import("@/playback/export"), import("@/playback/replay"), import("@/canvas/animation/frameAt"), import("@/canvas/animation/boil")]) });
+    const offTap = tapEditor(editor as unknown as TapEditor, recorder);
+    const offRoadmap = roadmap.subscribe((r) => recorder.event({ k: "roadmap", roadmap: r }));
+    // One session per board (tldraw page): its undo history and the drawings it knows about are that board's, so
+    // switching boards starts a fresh one (an old history would take drawings off a board nobody is looking at).
+    let pack: { name: string; look: DemoLook; inline?: unknown } | null = null;
+    // A lesson set up in setup: the teacher's material and who is watching, sent with every request.
+    let notes = notesFor(window.sessionStorage, talk);
+    let live: { s: BoardSession; port: TldrawBoardPort; camera: CameraFollow; off: () => void } | null = null;
+    const close = () => {
+      if (!live) return;
+      live.off();
+      live.s.dispose();
+      live.port.dispose();
+      live.camera.dispose();
+      live = null;
+    };
+    const build = () => {
+      close();
+      const camera = new CameraFollow(editor, Date.now, reducedMotion, panelCover);
+      const port = new TldrawBoardPort(editor, camera, { reducedMotion, cover: panelCover, onMotion: (e) => recorder.event({ k: "motion", ...e }) });
+      const s = new BoardSession({ decide: (ctx) => postDecide(ctx), research: (topic) => postResearch(topic), board: port, clock, roadmap, onDrawnLive: logLive });
+      if (pack) s.setPack(pack.name, pack.look, pack.inline);
+      if (notes) s.setNotes(notes.topic, notes.text);
+      sessionRef.current = s;
+      live = { s, port, camera, off: s.subscribe(setSession) };
+      setSession(s.state);
+    };
+    build();
+    const offPage = editor.sideEffects.registerAfterChangeHandler("instance", (prev, next) => {
+      if (prev.currentPageId !== next.currentPageId) build();
+    });
 
     const speech = new BrowserAsr({ getToken: () => fetchAsrToken(), // WsLike is the slice of WebSocket BrowserAsr uses; DOM handler types are wider than it needs.
       openSocket: (url, protocols) => new WebSocket(url, protocols) as unknown as WsLike });
     const offAsr = speech.onEvent((e) => {
-      if (e.type === "final") s.onFinal(e.text, e.sentenceEnd);
+      const s = sessionRef.current;
+      if (e.type === "status") setAsr(e.status);
+      else if (!s) return;
+      else if (e.type === "final") {
+        recorder.event({ k: "line", text: e.text });
+        s.onFinal(e.text, e.sentenceEnd);
+      }
       else if (e.type === "speech") s.onSpeech(e.text);
       else if (e.type === "utterance_end") s.onUtteranceEnd();
-      else setAsr(e.status);
     });
     // ?pack=<name>: run this board as a product demo with demo-packs/<name>.json. A pack that fails to load says so
     // (every problem in the console) and the board still works, without the brief.
+    // A pack made in setup for this talk (kept in this browser) runs the board the same way, sent whole with each call.
     const packName = new URLSearchParams(window.location.search).get("pack");
-    if (packName) {
-      packReady.current = fetchPack(packName).then((p) => {
-        if (sessionRef.current !== s) return; // the board closed meanwhile
+    const inline = inlineOf(talk);
+    const loadPack = (inline: unknown) => (packName ? fetchPack(packName) : fetchInlinePack(inline)).then((p) => {
+        if (editorRef.current !== editor) return; // the board closed meanwhile
         let text: string;
         if (p.ok) {
-          s.setPack(p.name, p.look);
+          pack = { name: p.name, look: p.look, ...(inline && !packName ? { inline } : {}) };
+          sessionRef.current?.setPack(p.name, p.look, pack.inline);
           speech.setKeyterms(p.keyterms);
           text = en.board.pack.loaded(p.product);
         } else {
-          console.error(`Demo pack "${packName}" did not load:\n- ${p.problems.join("\n- ")}`);
+          console.error(`Demo pack "${packName ?? "from setup"}" did not load:\n- ${p.problems.join("\n- ")}`);
           text = en.board.pack.failed(p.problems[0]!);
         }
         setNotice(text);
         setTimeout(() => setNotice((n) => (n === text ? null : n)), PACK_NOTICE_MS);
       });
-    }
-    const listener = new Listener(speech, startCapture);
+    if (packName || inline) packReady.current = loadPack(inline);
+    // Go was pressed before setup finished understanding the talk: finish it here. The talk doesn't wait for it; the
+    // roadmap and notes (a lesson) or the brief (a demo) join when it comes.
+    const pending = packName ? null : takePending(window.sessionStorage, talk);
+    if (pending) void fetch("/api/setup/understand", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pieces: pending }) })
+      .then((r) => (r.ok ? (r.json() as Promise<Understood>) : null)).catch(() => null).then((u) => {
+        if (!u?.kind || editorRef.current !== editor) return;
+        const got = finishOnBoard(window.sessionStorage, window.localStorage, talk, u);
+        if (got.roadmap) roadmap.set(got.roadmap as Roadmap);
+        if (got.notes) { notes = got.notes; sessionRef.current?.setNotes(got.notes.topic, got.notes.text); }
+        if (got.pack) { setDemo(true); void loadPack(got.pack); }
+      });
+    // Every mic frame also feeds the dock's waveform (read on the renderer's clock, not through React).
+    const listener = new Listener(speech, (onFrame) => startCapture((pcm, isSpeech, raw) => {
+      meter.push(raw);
+      onFrame(pcm, isSpeech);
+    }, (s) => stream.set(s)));
     listenerRef.current = listener;
     const offMic = listener.subscribe(setMic);
 
     return () => {
-      offSession();
+      offTap();
+      offRoadmap();
+      offPage();
       offAsr();
       offMic();
       listener.stop();
-      s.dispose();
-      port.dispose();
-      camera.dispose();
+      close();
       sessionRef.current = listenerRef.current = editorRef.current = null;
     };
-  }, []);
+  }, [meter, roadmap, recorder, stream, talk, logLive]);
+
+  // The waveform falls silent when the mic stops (no frames come to bring it down).
+  useEffect(() => {
+    if (mic !== "on") meter.reset();
+  }, [mic, meter]);
+
+  // The talk starts when the mic first comes on: roadmap times count from there. Recording runs while the mic is on;
+  // stopping the mic pauses it (starting again carries on the same recording).
+  useEffect(() => {
+    const editor = editorRef.current;
+    if (mic === "on") {
+      roadmap.set(started(roadmap.get(), Date.now()));
+      if (editor) void recorder.start(talk, () => snapshotOf(editor as unknown as TapEditor));
+    } else if (mic !== "starting") {
+      stream.set(null);
+      void recorder.stop();
+    }
+  }, [mic, roadmap, recorder, talk, stream]);
 
   // Session notices show briefly in the pill.
   useEffect(() => {
@@ -131,6 +267,8 @@ export function BoardPage() {
   // are hidden. Read once: the board only ever renders in the browser.
   const [clean] = useState(() => new URLSearchParams(window.location.search).has("clean"));
 
+  const [actions] = useState(() => ({ undo: () => void sessionRef.current?.undo() }));
+
   const start = () => {
     const l = listenerRef.current;
     if (!l) return;
@@ -140,11 +278,16 @@ export function BoardPage() {
 
   return (
     <main id="main" aria-label={en.board.label} className="fixed inset-0">
-      <Tldraw licenseKey={licenseKey} persistenceKey="chalkify-board" shapeUtils={CHALK_SHAPE_UTILS} onMount={onMount} hideUi={clean}>
-        <ThinkingMark at={session.thinkingAt} />
-      </Tldraw>
-      <div className="pointer-events-none absolute inset-x-0 top-3 z-[400] flex flex-col items-center px-4">
-        <MicPill mic={mic} status={statusFor(mic, asr, session.thinking)} notice={notice} onStart={start} onStop={() => listenerRef.current?.stop()} />
+      <BoardActions.Provider value={actions}>
+        <Tldraw licenseKey={licenseKey} persistenceKey="chalkify-board" shapeUtils={CHALK_SHAPE_UTILS} onMount={onMount} hideUi={clean} components={COMPONENTS}>
+          <ThinkingMark at={session.thinkingAt} />
+          <LightBoard />
+        </Tldraw>
+      </BoardActions.Provider>
+      {!clean && !demo && <SidePanel sections={[{ id: "roadmap", title: plan.title || en.board.roadmap.title, body: <RoadmapSection roadmap={plan} now={now} /> }]} />}
+      {/* Bottom centre: the tool bar is on the left and the lesson strip top left, so nothing ever sits under it. */}
+      <div className="pointer-events-none absolute inset-x-0 bottom-2 z-[400] flex flex-col-reverse items-center gap-2 px-3">
+        <MicPill mic={mic} status={statusFor(mic, asr, session.thinking)} notice={notice} meter={meter} onStart={start} onStop={() => listenerRef.current?.stop()} />
         <ActivityLine activity={session.activity} />
       </div>
     </main>

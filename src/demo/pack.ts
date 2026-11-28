@@ -5,6 +5,7 @@
 import { z } from "zod";
 import { doodleCatalog } from "@/library/doodles";
 import { ICON_IDS } from "@/library/icons";
+import { buildSketch, SKETCH } from "@/library/sketch";
 import type { DiagramEdge, DiagramNode, Plan, Step } from "@/board/plan";
 import { normText, type BoardItem } from "@/board/types";
 import type { OpeningCues } from "./opening";
@@ -45,7 +46,15 @@ const Pack = z.object({
     screen: z.object({ image: z.string().max(300), callouts: z.array(z.object({ id, label: text(40), box: z.tuple([z.number(), z.number(), z.number(), z.number()]) }).strict()).max(12) }).strict().optional(),
   }).strict()).max(PACK_LIMITS.topics),
   inventory: z.array(z.object({ picture: text(40), status: z.enum(["exists", "needed"]) }).strict()).max(PACK_LIMITS.inventory),
+  /**
+   * A part no doodle or icon shows, drawn once in setup as a sketch (the draw_sketch mini-language), so the live board
+   * draws the same picture every time. Its part's picture is "sketch".
+   */
+  sketches: z.record(id, z.object({ title: text(60), parts: z.array(z.object({ id: z.string().max(40), label: z.string().max(80), draw: z.string().max(4000), fill: z.string().max(20).optional() }).strict()).min(1).max(SKETCH.maxParts) }).strict()).optional(),
 }).strict();
+
+/** A part's picture when it is the pack's own sketch. */
+export const SKETCH_PICTURE = "sketch";
 
 export type DemoPack = z.infer<typeof Pack>;
 export type PackCheck = { ok: true; pack: DemoPack } | { ok: false; problems: string[] };
@@ -91,7 +100,10 @@ export function checkPack(raw: unknown): PackCheck {
 
   for (const part of sys.parts) {
     if (part.group && !groups.has(part.group)) problems.push(`system.parts.${part.id}: group "${part.group}" does not exist`);
-    if (!pictureExists(part.picture)) problems.push(`system.parts.${part.id}: picture "${part.picture}" does not exist; use the closest existing picture and list the missing one in inventory as needed`);
+    if (part.picture === SKETCH_PICTURE) {
+      const sk = p.sketches?.[part.id];
+      if (!sk || !buildSketch(sk.title, sk.parts)) problems.push(`system.parts.${part.id}: picture "sketch" needs a sketch in sketches.${part.id} that draws`);
+    } else if (!pictureExists(part.picture)) problems.push(`system.parts.${part.id}: picture "${part.picture}" does not exist; use the closest existing picture and list the missing one in inventory as needed`);
     if (longLabel(part.label)) problems.push(`system.parts.${part.id}: label "${part.label}" is over the text budget (${PACK_LIMITS.labelWords} words, ${PACK_LIMITS.labelChars} characters)`);
   }
   const linked = new Set<string>();
@@ -164,7 +176,7 @@ export function briefOf(p: DemoPack): string {
   if (sys?.parts.length) {
     const group = new Map(sys.groups.map((g) => [g.id, g.label]));
     lines.push("PARTS (id: label [picture] group: what it does | aliases):");
-    for (const x of sys.parts) lines.push(`- ${x.id}: ${x.label} [${x.picture}]${x.group ? ` ${group.get(x.group)}` : ""}${x.does ? `: ${x.does}` : ""}${x.aliases?.length ? ` | ${x.aliases.join(", ")}` : ""}`);
+    for (const x of sys.parts) lines.push(`- ${x.id}: ${x.label} [${x.picture === SKETCH_PICTURE ? "sketch: its own picture; drawn alone, draw_sketch titled with its label (the board draws the prepared one)" : x.picture}]${x.group ? ` ${group.get(x.group)}` : ""}${x.does ? `: ${x.does}` : ""}${x.aliases?.length ? ` | ${x.aliases.join(", ")}` : ""}`);
     if (sys.links.length) lines.push(`LINKS: ${sys.links.map((l) => `${l.from} -> ${l.to}${l.label ? ` (${l.label})` : ""}`).join("; ")}`);
   }
   if (p.flows?.length) {
@@ -238,8 +250,11 @@ export function heardWith(text: string, p: DemoPack): string {
  * The prepared links between parts in a step (for add_to, also the parts already in that diagram, from `board` or a
  * draw earlier in the plan) are added when the step leaves them out: the model often drops arrows, and a flow has
  * nothing to run along without them. One arrow per pair, in pack order, never a second one the step has either way.
+ * `fresh` (the line just said) names parts already in the newest system diagram: the prepared arrows between them
+ * that it doesn't have yet are added too, in the direction prepared ("Gemini answers with tool calls, and the server
+ * sends that plan back" drew nothing live: both parts were there, only the way back was new).
  */
-export function fitPlan(plan: Plan, p: DemoPack, spoken: string, board: BoardItem[] = []): Plan {
+export function fitPlan(plan: Plan, p: DemoPack, spoken: string, board: BoardItem[] = [], fresh?: string): Plan {
   const sys = p.system;
   if (!sys?.parts.length) return plan;
   const parts = sys.parts;
@@ -296,7 +311,31 @@ export function fitPlan(plan: Plan, p: DemoPack, spoken: string, board: BoardIte
     }
     return [s];
   });
-  return { ...plan, steps };
+  // A part with its own prepared sketch, drawn alone: the prepared sketch, so it looks the same every time.
+  const sketched = (title: string) => parts.find((x) => x.picture === SKETCH_PICTURE && [x.label, ...(x.aliases ?? [])].some((a) => norm(a) === norm(title)));
+  for (const [i, s] of steps.entries()) {
+    if (s.do !== "draw" || (s.item.kind !== "sketch" && s.item.kind !== "doodle")) continue;
+    const part = sketched(s.item.title), sk = part && p.sketches?.[part.id];
+    const built = sk ? buildSketch(sk.title, sk.parts) : null;
+    if (part && built) steps[i] = { ...s, item: { kind: "sketch", title: part.label, sketch: built } };
+  }
+  const back = fresh ? saidLinks(p, fresh, board, steps) : null;
+  if (!back) return { ...plan, steps };
+  // What they said, not a guess: on its own it is drawn even when the model was unsure there was anything to draw.
+  return { ...plan, sure: steps.length ? plan.sure : Math.max(plan.sure, 0.9), steps: [...steps, back] };
+}
+
+/** The prepared arrows between parts `fresh` names that the newest system diagram has both of but not that arrow. */
+function saidLinks(p: DemoPack, fresh: string, board: BoardItem[], steps: Step[]): Step | null {
+  const sys = p.system!, ids = new Set(sys.parts.map((x) => x.id));
+  const d = board.findLast((b) => b.kind === "diagram" && (b.parts ?? []).some((x) => ids.has(x.id)));
+  if (!d) return null;
+  const heard = heardWith(fresh, p), on = new Set(d.parts!.map((x) => x.id));
+  const now = new Set(sys.parts.filter((x) => on.has(x.id) && said(heard, x.label)).map((x) => x.id));
+  const key = (e: { from: string; to: string }) => `${e.from}\u0000${e.to}`;
+  const have = new Set([...(d.links ?? []), ...steps.flatMap((s) => (s.do === "add_to" && "id" in s.target && s.target.id === d.id ? s.edges : []))].map(key));
+  const edges = sys.links.filter((l) => now.has(l.from) && now.has(l.to) && !have.has(key(l))).map((l) => (l.label ? { from: l.from, to: l.to, label: l.label } : { from: l.from, to: l.to }));
+  return edges.length ? { do: "add_to", target: { id: d.id }, nodes: [], edges } : null;
 }
 
 /**

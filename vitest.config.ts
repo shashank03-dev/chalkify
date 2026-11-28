@@ -27,6 +27,8 @@ export default defineConfig({
         "src/canvas/handwriting/**": { statements: 100, branches: 100, functions: 100, lines: 100 },
         "src/library/doodles/**": { statements: 100, branches: 100, functions: 100, lines: 100 },
         "src/demo/**": { statements: 100, branches: 100, functions: 100, lines: 100 },
+        "src/playback/**": { statements: 100, branches: 100, functions: 100, lines: 100 },
+        "src/setup/**": { statements: 100, branches: 100, functions: 100, lines: 100 },
       },
     },
   },

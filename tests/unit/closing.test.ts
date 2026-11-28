@@ -62,5 +62,11 @@ describe("closing: the bookend", () => {
     expect(closingLook(C, "end")).not.toHaveProperty("logo");
     const m = morphSvg(closingLook(c, "cta"), closingLook(c, "end"), "s");
     expect(m.ms).toBe(MORPH.frames * MOTION.frameMs); // no scratch: the call to action is not a problem
+    // dx moves the step before (the first frame of a problem is it, scratched); the finished step doesn't move.
+    const problem = { stage: "problem" as const, text: "slide decks", fontPx: 72, ink: "#6B6C75", underline: false };
+    const first = (svg: string) => Number(/d="M([\d.-]+)/.exec(svg.slice(svg.indexOf("chalk-mf")))![1]);
+    const still = morphSvg(problem, closingLook(c, "end"), "s"), moved = morphSvg(problem, closingLook(c, "end"), "s", -100);
+    expect(first(moved.svg)).toBeCloseTo(first(still.svg) - 100, 0);
+    expect(moved.svg.slice(moved.svg.indexOf("chalk-mend"))).toBe(still.svg.slice(still.svg.indexOf("chalk-mend")));
   });
 });

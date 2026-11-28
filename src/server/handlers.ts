@@ -1,7 +1,8 @@
-import { closingCuesOf, openingCuesOf, teamCuesOf } from "@/demo/pack";
+import { briefOf, closingCuesOf, openingCuesOf, teamCuesOf } from "@/demo/pack";
+import { checkInline } from "@/setup/demo";
 // Logic behind /api/asr/token and /api/board/decide, with injectable deps so it is testable outside Next.
 import { z } from "zod";
-import { ITEM_KINDS, PARTS_MAX, SENT } from "@/board/types";
+import { ITEM_KINDS, LINKS_MAX, PARTS_MAX, SENT } from "@/board/types";
 import { decideWithPool } from "./gemini";
 import type { LaneEnv, Pool } from "./pool";
 import { PACK_NAME, type PackStore } from "./packs";
@@ -75,9 +76,15 @@ const Ctx = z.object({
   unfinished: z.boolean().optional(),
   earlier: z.string().max(2000).optional(),
   pack: z.string().regex(PACK_NAME).optional(),
+  /** A pack made in setup, sent whole (at most 24 KB); checked here like a file pack before it is used. */
+  inlinePack: z.unknown().optional(),
   notes: z.string().max(1500).optional(),
   board: z.array(z.object({ id: z.string().max(SENT.id), kind: z.enum(ITEM_KINDS), title: z.string().max(SENT.title), heading: z.boolean().optional(), inView: z.boolean().optional(),
-    parts: z.array(z.object({ id: z.string().max(SENT.partId), label: z.string().max(SENT.partLabel) })).max(PARTS_MAX).optional() })).max(20),
+    takeOf: z.string().max(SENT.id).optional(), take: z.number().int().min(1).max(2).optional(), copyOf: z.string().max(SENT.id).optional(),
+    parts: z.array(z.object({ id: z.string().max(SENT.partId), label: z.string().max(SENT.partLabel) })).max(PARTS_MAX).optional(),
+    links: z.array(z.object({ from: z.string().max(SENT.partId), to: z.string().max(SENT.partId) })).max(LINKS_MAX).optional() })).max(20),
+  older: z.array(z.object({ id: z.string().max(SENT.id), kind: z.enum(ITEM_KINDS), title: z.string().max(SENT.olderTitle), heading: z.boolean().optional() })).max(SENT.older).optional(),
+  roadmap: z.array(z.object({ id: z.string().regex(/^r\d{1,2}$/), title: z.string().max(60), state: z.enum(["todo", "now", "done"]) })).max(SENT.roadmap).optional(),
 });
 
 export async function decideHandler(req: Request, d: Deps): Promise<Response> {
@@ -90,7 +97,10 @@ export async function decideHandler(req: Request, d: Deps): Promise<Response> {
   if (!d.pool?.lanes.length) return json(503, { error: "ai_not_configured" });
   // A demo's brief. Live, a pack that is gone or broken means no brief, never a failed request (it was checked at page load).
   const loaded = ctx.data.pack && d.packs ? await d.packs.load(ctx.data.pack) : null;
-  const r = await decideWithPool(ctx.data, d.pool, { fetchFn: d.fetchFn, ...(loaded?.ok ? { demo: { pack: loaded.pack, brief: loaded.brief } } : {}) });
+  const inline = ctx.data.inlinePack !== undefined ? checkInline(ctx.data.inlinePack) : null;
+  const demo = loaded?.ok ? { pack: loaded.pack, brief: loaded.brief } : inline?.ok ? { pack: inline.pack, brief: briefOf(inline.pack) } : null;
+  const { inlinePack: _inline, ...decideCtx } = ctx.data;
+  const r = await decideWithPool(decideCtx, d.pool, { fetchFn: d.fetchFn, ...(demo ? { demo } : {}) });
   const c = ctx.data;
   const entry = (status: number, more: Partial<DecideLogEntry>): DecideLogEntry => ({
     at: new Date().toISOString(), fresh: c.fresh, midSentence: !!c.unfinished, recent: c.recent.slice(-300),

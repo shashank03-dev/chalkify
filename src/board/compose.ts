@@ -1,8 +1,8 @@
 // Pure geometry and merging for the board tools: where a drawing goes relative to another ("a square inside the
 // circle"), how a diagram grows (add_to), and the arrow between two drawings (connect). No editor, no DOM.
 import type { Rect } from "@contracts/types";
-import { DIAGRAM, boiled, esc } from "@/library/design";
-import { arrow, text } from "@/library/svg";
+import { DIAGRAM, boiled, dashPaths, esc, oneStroke } from "@/library/design";
+import { arrow, path, text } from "@/library/svg";
 import { HAND, handStrokes } from "@/canvas/handwriting/handwriting";
 import type { DiagramEdge, DiagramNode, Relation } from "./plan";
 
@@ -129,4 +129,34 @@ export function connector(a: Rect, b: Rect, label?: string): { x: number; y: num
   const body = () => arrow(s.x, s.y, e.x, e.y, DIAGRAM.stroke.normal) + caption();
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-label="${esc(words ? `arrow: ${words}` : "arrow")}">${boiled(body)}</svg>`;
   return { x: left, y: top, w, h, svg, points: [s, e] };
+}
+
+/** The link between a drawing and its second take: a dashed curve, bowed, with "or" beside its middle. */
+export const OR_LINK = { label: "or", bow: 0.2, dash: 14, gap: 10, samples: 24, labelGap: 20 } as const;
+
+/**
+ * The "or" link from drawing `a` to its second take `b`: a dashed hand-drawn curve between their edges, no arrow head
+ * (neither comes from the other), "or" written beside its middle. Same box and path shape as connector. Null when the
+ * drawings touch or overlap.
+ */
+export function orLink(a: Rect, b: Rect): ReturnType<typeof connector> {
+  const ca = { x: a.x + a.w / 2, y: a.y + a.h / 2 }, cb = { x: b.x + b.w / 2, y: b.y + b.h / 2 };
+  const p = exitPoint(a, cb), q = exitPoint(b, ca);
+  if ((q.x - p.x) * (cb.x - ca.x) + (q.y - p.y) * (cb.y - ca.y) <= 0) return null;
+  const dx = q.x - p.x, dy = q.y - p.y, len = Math.hypot(dx, dy);
+  // Bowed to the side that points up the board (or left when the link is upright), so "or" sits over the curve.
+  let n = { x: -dy / len, y: dx / len };
+  if (n.y > 0 || (n.y === 0 && n.x > 0)) n = { x: -n.x, y: -n.y };
+  const bow = len * OR_LINK.bow, c = { x: (p.x + q.x) / 2 + n.x * bow, y: (p.y + q.y) / 2 + n.y * bow };
+  const at = (t: number) => ({ x: (1 - t) ** 2 * p.x + 2 * (1 - t) * t * c.x + t ** 2 * q.x, y: (1 - t) ** 2 * p.y + 2 * (1 - t) * t * c.y + t ** 2 * q.y });
+  const pts = Array.from({ length: OR_LINK.samples + 1 }, (_, i) => at(i / OR_LINK.samples));
+  const mid = at(0.5), lab = { x: mid.x + n.x * OR_LINK.labelGap, y: mid.y + n.y * OR_LINK.labelGap + LABEL_PX * 0.35 };
+  const lw = handStrokes(OR_LINK.label, { fontPx: LABEL_PX, seed: "w" }).width + HAND.padLeft * LABEL_PX * 2;
+  const pad = 24;
+  const left = Math.min(...pts.map((v) => v.x), lab.x - lw / 2) - pad, top = Math.min(...pts.map((v) => v.y), lab.y - LABEL_PX * 1.3) - pad;
+  const w = Math.ceil(Math.max(...pts.map((v) => v.x), lab.x + lw / 2) + pad - left), h = Math.ceil(Math.max(...pts.map((v) => v.y), lab.y) + pad - top);
+  const local = pts.map((v) => ({ x: f1(v.x - left), y: f1(v.y - top) }));
+  const body = () => oneStroke(dashPaths(local, OR_LINK.dash, OR_LINK.gap).map((d) => path(d, "none", DIAGRAM.stroke.thin)).join("")) + text(f1(lab.x - left), f1(lab.y - top), OR_LINK.label, LABEL_PX, "middle");
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-label="or">${boiled(body)}</svg>`;
+  return { x: left, y: top, w, h, svg, points: local };
 }

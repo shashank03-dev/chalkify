@@ -11,7 +11,7 @@ import { siteFonts } from "@/components/site/fonts";
 import { GoogleButton } from "@/components/site/GoogleButton";
 import { Logo } from "@/components/site/Logo";
 import { SignInBoard } from "@/components/site/SignInBoard";
-import { W, Weighted } from "@/components/site/Weighted";
+import { RiseBlock, RiseHeading, Words } from "@/components/site/Rise";
 import { en } from "@/i18n/en";
 import { grainFilter } from "@/library/design";
 import { userOf } from "@/server/auth";
@@ -22,7 +22,7 @@ import { safeNext } from "@/site/routes";
 const t = en.signIn;
 
 export const metadata: Metadata = { title: "Sign in", description: en.site.description };
-export const viewport: Viewport = { themeColor: "#f1ede4", colorScheme: "light" };
+export const viewport: Viewport = { themeColor: "#f6f8fc", colorScheme: "light" };
 
 type Search = Promise<{ next?: string | string[]; error?: string | string[] }>;
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
@@ -47,10 +47,12 @@ export default async function SignIn({ searchParams }: { searchParams: Search })
           </Link>
         </div>
         <div className="mx-auto flex w-full max-w-[420px] flex-1 flex-col justify-center py-16">
-          <Weighted as="h1" label={t.title} className="s-display text-[clamp(48px,5.4vw,76px)] text-s-ink">
-            <span className="block"><W text={t.titleParts[0]} /></span>
-            <span className="block"><W text={t.titleParts[1]} kind="serif" className="text-s-indigo" /></span>
-          </Weighted>
+          <RiseBlock mode="load">
+            <RiseHeading as="h1" label={t.title} className="s-display text-[clamp(48px,5.4vw,76px)] text-s-ink">
+              <span className="block"><Words text={t.titleParts[0]} /></span>
+              <span className="block"><Words text={t.titleParts[1]} className="s-serif text-s-indigo" /></span>
+            </RiseHeading>
+          </RiseBlock>
           <p className="mt-5 text-[17px] leading-[1.5] text-s-muted">{t.sub}</p>
           <div className="mt-10"><GoogleButton next={next} error={!!one(q.error)} /></div>
           <p className="mt-3 text-[13.5px] leading-[1.5] text-s-muted">

@@ -3,14 +3,15 @@
 // helpers on its left. On a wide screen the hero's characters fly into that dock as the stage comes up; then, pinned,
 // each helper in turn hops out onto the board and does its job while you scroll: the mic hears the opening line and
 // the title is written, the marker draws the rain, the arrow rings the sun, the eraser rubs out a wrong tree, the
-// clapper rolls the recording and the MP4 is ready. The step list on the left follows along, and a step can be picked.
+// clapper rolls the recording and the MP4 is ready. The step list on the left is a cast call: the helper at work stands up in a card with what was
+// said, a line under it filling as its step plays; done helpers sit back with a chalk tick. A step can be picked.
 // Every frame is a function of scroll progress (src/site/flight.ts), so scrolling back plays it backwards.
 // Phones: the dock's own copies hop out (no flight). Reduced motion: not pinned, every job shown done.
 import { gsap } from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
 import { useEffect, useRef, type MutableRefObject } from "react";
 import { en } from "@/i18n/en";
-import { CHARACTER_IDS } from "@/site/cast";
+import { CHARACTER_IDS, type CharacterId } from "@/site/cast";
 import { clamp01, pose, poseTransform, span, type Box } from "@/site/flight";
 import { stepAt, typed } from "@/site/story";
 import { Stage, Window } from "@/vendor/stageshow";
@@ -18,7 +19,7 @@ import { act, Character } from "./Character";
 import { InkDrawing } from "./InkDrawing";
 import { LogoMark } from "./Logo";
 import { smooth } from "./SmoothScroll";
-import { W, Weighted } from "./Weighted";
+import { Chars, RiseHeading, useRise, Words } from "./Rise";
 
 gsap.registerPlugin(ScrollTrigger);
 
@@ -90,6 +91,8 @@ function Board({ sizes, refs }: { sizes: StorySizes; refs: Record<"heading" | "r
 
 export function Story({ sizes }: { sizes: StorySizes }) {
   const section = useRef<HTMLElement>(null);
+  const head = useRef<HTMLDivElement>(null);
+  useRise(head, { start: "top 70%", trigger: () => section.current });
   const heading = useRef<((p: number) => void) | null>(null);
   const rain = useRef<((p: number) => void) | null>(null);
   const point = useRef<((p: number) => void) | null>(null);
@@ -153,7 +156,8 @@ export function Story({ sizes }: { sizes: StorySizes }) {
       const done = (n: number) => all || i > n;
       // The step list.
       rows.forEach((r, n) => r.toggleAttribute("data-on", all || n === i));
-      bars.forEach((b, n) => { b.style.transform = `scaleY(${all || n < i ? 1 : n === i ? clamp01(k).toFixed(3) : 0})`; });
+      bars.forEach((b, n) => { b.style.transform = `scaleX(${(all || n < i ? 1 : n === i ? clamp01(k) : 0).toFixed(3)})`; });
+      rows.forEach((r, n) => r.toggleAttribute("data-done", all || n < i));
       if (now) now.textContent = `${String(i + 1).padStart(2, "0")} / ${String(steps).padStart(2, "0")}`;
       if (nowJob) nowJob.textContent = t.steps[i]!.job;
       if (nowDetail) nowDetail.textContent = t.steps[i]!.detail;
@@ -223,22 +227,32 @@ export function Story({ sizes }: { sizes: StorySizes }) {
   return (
     <section id="how" ref={section} aria-labelledby="how-title" className="relative z-10 motion-safe:h-[420vh] motion-safe:lg:h-[520vh]">
       <div className="mx-auto flex max-w-[1280px] flex-col gap-6 px-4 pb-24 pt-28 sm:px-6 motion-safe:sticky motion-safe:top-0 motion-safe:h-svh motion-safe:justify-center motion-safe:pb-6 motion-safe:pt-[88px] lg:flex-row lg:items-center lg:gap-14">
-        <div className="shrink-0 lg:w-[340px]">
-          <p className="s-eyebrow">{t.eyebrow}</p>
-          <Weighted as="h2" id="how-title" label={t.label} className="s-display mt-3 text-[clamp(38px,4.6vw,68px)] text-s-ink">
-            <span className="block"><W text={t.title[0]} /></span>
-            <span className="block"><W text={t.title[1]} kind="serif" className="text-s-indigo" /></span>
-          </Weighted>
-          <ol className="mt-8 hidden flex-col gap-1 lg:flex">
+        <div ref={head} className="shrink-0 lg:w-[340px]">
+          <p className="s-eyebrow"><Chars text={t.eyebrow} /></p>
+          <RiseHeading id="how-title" label={t.label} className="s-display mt-3 text-[clamp(38px,4.6vw,68px)] text-s-ink">
+            <span className="block"><Words text={t.title[0]} /></span>
+            <span className="block"><Words text={t.title[1]} className="s-serif text-s-indigo" /></span>
+          </RiseHeading>
+          {/* Cast call: each step is its helper. The one at work stands up in a card with what was said and its job;
+              the ones done sit back with a chalk tick; the ones to come wait, faded. */}
+          <ol className="mt-7 hidden flex-col gap-1.5 lg:flex">
             {t.steps.map((s, n) => (
-              <li key={s.id}>
-                <button type="button" data-step={n} className="story-row group">
-                  <span className="story-rail"><i data-step-bar /></span>
-                  <span className="text-[13px] font-medium tabular-nums text-s-muted">0{n + 1}</span>
-                  <span className="min-w-0">
-                    <span className="block text-[17px] font-semibold tracking-[-0.01em]">{s.job}</span>
-                    <span className="story-detail block text-[14px] leading-[1.45] text-s-muted">{s.detail}</span>
+              <li key={s.id} data-rise-word>
+                <button type="button" data-step={n} className="cast-row">
+                  <span className="cast-seat" aria-hidden="true">
+                    <Character id={s.id as CharacterId} copy interactive={false} />
+                    <svg className="cast-tick" viewBox="0 0 20 20"><circle cx="10" cy="10" r="9" /><path d="M5.6 10.4 8.7 13.3 14.6 6.9" pathLength="1" /></svg>
                   </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="cast-job block">{s.job}</span>
+                    <span className="cast-more">
+                      <span className="min-h-0 overflow-hidden">
+                        <span className="cast-said">“{s.said}”</span>
+                        <span className="block text-[14px] leading-[1.45] text-s-muted">{s.detail}</span>
+                      </span>
+                    </span>
+                  </span>
+                  <span className="cast-prog" aria-hidden="true"><i data-step-bar /></span>
                 </button>
               </li>
             ))}

@@ -1,15 +1,16 @@
 "use client";
-// Questions. Each one is a card tinted from the page's own paper (no white boxes on cream). Hovering grows the card's
-// ground a hair without moving its words; opening one springs its answer open with a small bounce past its height
-// (stiffness 190, damping 18, as andreas.vision does it), the plus turns into a minus, and the helper who knows the
-// answer peeks up beside it. One open at a time. Closed answers stay findable: hidden="until-found" opens one when
+// Questions. A closed question sits pressed into the page; opening one lifts it into a raised card, its colour
+// flooding out from the plus as a circle (and drawing back into it on close), so the change has a direction and a
+// depth rather than a fade. The answer springs open with a small bounce past its height (stiffness 190, damping 18),
+// its words pop up one after another, the plus turns into a minus, and the helper who knows the answer peeks up. One open at a time. Closed answers stay findable: hidden="until-found" opens one when
 // find-in-page lands in it. Reduced motion: answers open and close at once.
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useId, useRef, useState } from "react";
 import { en } from "@/i18n/en";
 import type { CharacterId } from "@/site/cast";
 import { BOUNCE, settled, stepSpring, type SpringState } from "@/site/spring";
 import { Character } from "./Character";
-import { W, Weighted } from "./Weighted";
+import { Chars, RiseHeading, useRise, Words } from "./Rise";
+import { wordTokens } from "@/site/chalk";
 
 const t = en.site.faq;
 
@@ -75,22 +76,24 @@ function Answer({ open, id, labelledBy, children, onFound }: { open: boolean; id
 export function Faq() {
   const [open, setOpen] = useState<number | null>(0);
   const base = useId();
+  const root = useRef<HTMLDivElement>(null);
+  useRise(root);
 
   return (
     <section id="faq" aria-labelledby="faq-title" className="relative z-10 px-4 pb-32 sm:px-6 sm:pb-40">
-      <div className="mx-auto grid max-w-[1200px] gap-10 lg:grid-cols-[0.9fr_1.4fr] lg:gap-16">
+      <div ref={root} className="mx-auto grid max-w-[1200px] gap-10 lg:grid-cols-[0.9fr_1.4fr] lg:gap-16">
         <div className="lg:sticky lg:top-28 lg:self-start">
-          <p className="s-eyebrow">{t.eyebrow}</p>
-          <Weighted as="h2" id="faq-title" label={t.label} className="s-display mt-3 text-[clamp(44px,6vw,92px)] text-s-ink">
-            <span className="block"><W text={t.title[0]} /></span>
-            <span className="block"><W text={t.title[1]} kind="serif" className="text-s-indigo" /></span>
-          </Weighted>
+          <p className="s-eyebrow"><Chars text={t.eyebrow} /></p>
+          <RiseHeading id="faq-title" label={t.label} className="s-display mt-3 text-[clamp(44px,6vw,92px)] text-s-ink">
+            <span className="block"><Words text={t.title[0]} /></span>
+            <span className="block"><Words text={t.title[1]} className="s-serif text-s-indigo" /></span>
+          </RiseHeading>
         </div>
         <ul className="flex flex-col gap-2.5">
           {t.items.map((item, i) => {
             const on = open === i, id = `${base}-a${i}`, qid = `${base}-q${i}`;
             return (
-              <li key={item.q} className="s-qa" data-open={on || undefined}>
+              <li key={item.q} data-rise-right className="s-qa" data-open={on || undefined}>
                 <h3>
                   <button
                     id={qid}
@@ -101,14 +104,16 @@ export function Faq() {
                     className="flex w-full items-center justify-between gap-6 rounded-[20px] py-5 pl-6 pr-5 text-left text-[18px] font-medium tracking-[-0.012em] text-s-ink"
                   >
                     {item.q}
-                    <span className={`grid size-9 shrink-0 place-items-center rounded-full transition-colors duration-300 ${on ? "bg-s-ink text-s-chalk" : "bg-[rgb(20_19_16/0.06)] text-s-ink-2"}`}>
+                    <span className="s-qa-btn">
                       <span className="s-qa-sign" aria-hidden="true"><i /><i /></span>
                     </span>
                   </button>
                 </h3>
                 <Answer open={on} id={id} labelledBy={qid} onFound={() => setOpen(i)}>
                   <div className="qa-answer flex items-end gap-5 pb-6 pl-6 pr-5">
-                    <p className="max-w-[34em] flex-1 text-[16.5px] leading-[1.6] text-s-muted">{item.a}</p>
+                    <p className="max-w-[34em] flex-1 text-[16.5px] leading-[1.6] text-s-ink-2">
+                      {wordTokens(item.a).map((w, k) => <Fragment key={k}>{w.space && " "}<span className="qa-word" style={{ "--i": k } as React.CSSProperties}>{w.text}</span></Fragment>)}
+                    </p>
                     <span className="qa-peek hidden w-[56px] shrink-0 sm:block" aria-hidden="true">
                       <Character id={item.who as CharacterId} copy interactive={false} />
                     </span>

@@ -1,4 +1,4 @@
-// The site's two type families. Both are variable, because the headings change weight under the pointer.
+// The site's two type families. Both are variable (the condensed headings use the width axis).
 //
 // They stand in for the fonts extrafazant.nl uses: Helvetica Now Variable (Monotype) and Serrif (both paid). Mona Sans
 // has the same weight and width axes as Helvetica Now; Newsreader is a light display serif like Serrif. With licensed

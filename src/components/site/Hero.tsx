@@ -1,19 +1,19 @@
-// The first screen. A serif kicker, the line in two halves (the grotesk thins and the serif fills in under the
-// pointer), a mic sticker standing in for a word, die-cut stickers you can flick, one sentence, two buttons, and the
-// five characters standing at the foot of the screen. Chalk dust drifts behind it all. The characters here are the
-// ones that fly into the board below (data-actor); everywhere else they are copies.
+// The first screen. A serif kicker, the line in two halves (a condensed grotesk and a light serif), a mic sticker standing in for a word, die-cut stickers you can flick, one sentence, two buttons, and the
+// characters standing on a chalk line bent into a smile (src/site/slope.ts). Chalk dust drifts behind it all.
+// Of these, the five helpers fly into the board below (data-actor); everywhere else they are copies.
 import { ArrowRight, Clapperboard, Hand, Play, Presentation } from "lucide-react";
 import Link from "next/link";
 import { en } from "@/i18n/en";
-import { CHARACTER_IDS } from "@/site/cast";
+import { HERO_IDS } from "@/site/cast";
+import { CHAR_SHARE, SLOPE_BOX, slopePath, standOn } from "@/site/slope";
 import { SITE_ROUTES } from "@/site/routes";
 import { Character } from "./Character";
 import { Dust } from "./Dust";
 import { HeroRise } from "./HeroRise";
 import { Sticker } from "./Sticker";
-import { W, Weighted } from "./Weighted";
 
 const t = en.site.hero;
+const FEET = standOn(HERO_IDS.length);
 
 /** "You (mic) talk.": a round mic sticker sits in the line like a word. */
 function MicSticker() {
@@ -67,16 +67,19 @@ export function Hero() {
         <p data-rise className="s-serif text-[clamp(19px,1.8vw,25px)] italic leading-tight tracking-[-0.01em] text-s-ink-2">{t.kicker}</p>
 
         <div className="relative mt-[clamp(14px,2.2vh,24px)] max-w-full">
-          <Weighted as="h1" label={t.label} className="s-display text-[clamp(50px,8.7vw,148px)] text-s-ink">
-            <span data-rise className="block">
-              <W text={t.line1[0]} />
-              <MicSticker />
-              <W text={t.line1[1]} />
+          <h1 className="s-display text-[clamp(50px,8.7vw,148px)] text-s-ink">
+            <span className="sr-only">{t.label}</span>
+            <span aria-hidden="true">
+              <span data-rise className="block">
+                {t.line1[0]}
+                <MicSticker />
+                {t.line1[1]}
+              </span>
+              <span data-rise className="block">
+                {t.line2[0]} <span className="s-serif text-s-indigo">{t.line2[1]}</span>
+              </span>
             </span>
-            <span data-rise className="block">
-              <W text={t.line2[0]} /> <W text={t.line2[1]} kind="serif" className="text-s-indigo" />
-            </span>
-          </Weighted>
+          </h1>
           <Sticker className="hidden lg:block" style={{ left: "-13%", top: "-26%" }} tilt={-9}>{SLIDES}</Sticker>
           <Sticker className="hidden lg:block" style={{ right: "-9%", top: "-30%" }} tilt={8}>{MP4}</Sticker>
           <Sticker className="hidden lg:block" style={{ right: "-14%", bottom: "-24%" }} tilt={-6}>{HANDS}</Sticker>
@@ -93,7 +96,14 @@ export function Hero() {
             </span>
           </Link>
           <a href="#how" className="s-btn s-btn-glass">
-            <span className="s-btn-badge" aria-hidden="true"><Play className="ml-0.5 size-4 fill-current" strokeWidth={0} /></span>
+            <span aria-hidden="true" className="s-glass" />
+            <span className="s-ring-wrap" aria-hidden="true">
+              <span className="s-btn-badge"><Play className="ml-0.5 size-4 fill-current" strokeWidth={0} /></span>
+              <svg className="s-chalk-ring" viewBox="0 0 62 62" focusable="false">
+                <path pathLength={1} d="M33 4.5C47 4 57.5 14.5 57 30C56.5 45.5 45 57.5 30 57C15 56.5 4.5 45 5 30.5C5.5 16 16.5 5.5 36 6.5" />
+                <path pathLength={1} d="M28 7C42 5.5 55 15 55.5 31C56 46 44 55.5 29.5 55" />
+              </svg>
+            </span>
             {t.watch}
           </a>
         </div>
@@ -104,17 +114,24 @@ export function Hero() {
         </div>
       </div>
 
-      <div className="relative mx-auto mt-10 w-full max-w-[820px] px-4 pb-[clamp(16px,3vh,32px)]">
-        <div className="flex items-end justify-center gap-[clamp(6px,2.6vw,34px)]">
-          {CHARACTER_IDS.map((id) => (
-            <div key={id} data-actor={id} data-rise-char className="w-[clamp(54px,8.2vw,108px)]">
+      <div className="pointer-events-none relative mx-auto mt-6 w-full max-w-[980px] px-4 lg:-mt-[clamp(60px,9vw,140px)] pb-[clamp(16px,3vh,32px)]">
+        <div className="relative w-full" style={{ aspectRatio: `${SLOPE_BOX.w} / ${SLOPE_BOX.h}` }}>
+          <svg aria-hidden="true" focusable="false" viewBox={`0 0 ${SLOPE_BOX.w} ${SLOPE_BOX.h}`} className="absolute inset-0 size-full text-s-ink/20">
+            <path d={slopePath()} fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+          </svg>
+          {HERO_IDS.map((id, n) => (
+            <div
+              key={id}
+              data-actor={id}
+              data-rise-char
+              className="pointer-events-auto absolute -translate-x-1/2 -translate-y-[94%]"
+              style={{ left: `${FEET[n]!.x}%`, top: `${FEET[n]!.y}%`, width: `max(${CHAR_SHARE * 100}%, 42px)` }}
+            >
               <Character id={id} />
             </div>
           ))}
         </div>
-        <svg aria-hidden="true" focusable="false" viewBox="0 0 800 10" preserveAspectRatio="none" className="mx-auto -mt-1 block h-2.5 w-full max-w-[720px] text-s-ink/20">
-          <path d="M6 5 C150 2 300 8 420 5 C560 2 680 7 794 4" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
-        </svg>
+        {/* The row rises over the buttons on a wide screen: only the characters take the pointer, the box and line do not. */}
       </div>
     </section>
   );

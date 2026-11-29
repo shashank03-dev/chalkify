@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { chromium } from "@playwright/test";
 import { it } from "vitest";
 import { artFile, artNames } from "@/site/art";
-import { CAST, CHARACTER_IDS } from "@/site/cast";
+import { CAST, HERO_IDS } from "@/site/cast";
 
 const OUT = resolve(process.env.SITE_SHEET_DIR ?? "test-results/site");
 const img = (name: string, style = "") => {
@@ -26,7 +26,7 @@ it("writes the site contact sheet", async () => {
     await tab.waitForTimeout(300);
     await tab.screenshot({ path: join(OUT, `${name}.png`), fullPage: true });
   };
-  const chars = CHARACTER_IDS.map((id) => {
+  const chars = HERO_IDS.map((id) => {
     const c = CAST[id];
     const pupils = c.eyes.map((e) => `<circle cx="${e.cx + 2}" cy="${e.cy + 1}" r="${e.r * 0.46}" fill="#1c1d22"/>`).join("");
     const limb = c.limb ? img(`char-${id}-limb-still`, `transform-origin:${c.limb.pivot[0] / 2}% ${c.limb.pivot[1] / 2.2}%;transform:rotate(-14deg)`) : "";

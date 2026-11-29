@@ -1,6 +1,7 @@
 // The mark: a stick of chalk still drawing its line, with an amber spark. `draw` plays the line on once, in stop motion,
 // then the spark pops. The lockup sets the drawing a little larger in its tile than the favicon does, so it reads at nav
-// size, with a condensed wordmark that matches the site's headings. Hovering the lockup makes the spark hop.
+// size, with a condensed wordmark that matches the site's headings, bevelled and shining (.s-wordmark). Hovering the lockup
+// makes the spark hop and the shine cross again.
 // src/app/icon.svg and src/app/apple-icon.png are the same drawing; change them together.
 import { BRAND } from "@/config/brand";
 
@@ -41,7 +42,7 @@ export function Logo({ draw = false, tone = "ink" }: { draw?: boolean; tone?: "i
   return (
     <span className="s-logo inline-flex items-center gap-2.5">
       <LogoMark className="size-[30px] shrink-0" draw={draw} large />
-      <span className={`text-[20px] font-[650] leading-none tracking-[-0.025em] [font-stretch:88%] ${tone === "chalk" ? "text-s-chalk" : "text-s-ink"}`}>{BRAND.name}</span>
+      <span data-text={BRAND.name} className={`s-wordmark ${tone === "chalk" ? "s-wordmark-chalk" : ""} text-[20px] font-[650] leading-none tracking-[-0.025em] [font-stretch:88%]`}>{BRAND.name}</span>
     </span>
   );
 }

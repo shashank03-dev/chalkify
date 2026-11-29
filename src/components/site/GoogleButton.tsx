@@ -1,6 +1,6 @@
 "use client";
-// "Continue with Google": the only way in. A tall white button in Google's colours (its "G" on a white disc, as their
-// branding asks), an arrow that slides in on hover, a press that gives. Idle, opening (busy, a spinner in the disc,
+// "Continue with Google": the only way in. A white pill like the site's other buttons (Google's "G" on a pale disc, as
+// their branding asks); hover darkens the edge and nudges the arrow, a press gives a little. No lift, no tilt. Idle, opening (busy, a spinner in the disc,
 // ignores more clicks, stays busy while the browser leaves for Google), and a status line under it when sign-in isn't
 // switched on, Google can't be reached, or the last round trip came back with an error.
 import { ArrowRight } from "lucide-react";

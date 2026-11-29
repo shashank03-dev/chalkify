@@ -1,5 +1,5 @@
 // The public site's pure parts: old-link redirects (and the proxy that uses them), the scroll choreography maths, the
-// headings' weight-on-hover, the springs, the chalk dust, the scroll story's steps, the chalkboard's eraser, the
+// headings' words, the springs, the chalk dust, the scroll story's steps, the chalk on the board, the bento's live tiles, the
 // scroll-driven draw-on, the characters' eyes, the art files, the sign-in gate and Google sign-in.
 import { NextRequest } from "next/server";
 import { describe, expect, it } from "vitest";
@@ -7,15 +7,17 @@ import { signInWithGoogle, type SocialSignIn } from "@/auth/google";
 import { authClient } from "@/auth/client";
 import { proxy, config } from "@/proxy";
 import { artFile, artNames, drawingSize } from "@/site/art";
-import { artUrl, CAST, CHARACTER_IDS, lookAt, PUPIL, pupilReach } from "@/site/cast";
+import { artUrl, CAST, CHARACTER_IDS, HERO_IDS, lookAt, PUPIL, pupilReach } from "@/site/cast";
+import { CHAR_SHARE, SLOPE, SLOPE_BOX, slopePath, standOn } from "@/site/slope";
 import { DEPTHS, makeDust, moteAt, pushFrom, seeded } from "@/site/dust";
-import { hash01, markAlpha, puffs, rubPath, strands } from "@/site/erase";
+import { pose as pilePose, settle, turnOver } from "@/site/bento";
+import { clamp01 as clamp01c, grainAlpha, spawnGrain, stepGrain, wordTokens, type Grain } from "@/site/chalk";
+import { hash01, markAlpha, strands } from "@/site/erase";
 import { clamp01, easeInOut, pose, poseTransform, span, type Box } from "@/site/flight";
 import { APP_PAGES, oldBoardTarget, safeNext, signInFor, SITE_ROUTES } from "@/site/routes";
 import { pieceShown, slotReveal } from "@/site/scrub";
 import { BOUNCE, GLIDE, settled, stepSpring, type Spring, type SpringState } from "@/site/spring";
 import { stepAt, typed } from "@/site/story";
-import { lettersOf, SANS, SERIF, weightAt } from "@/site/weight";
 
 describe("old board links", () => {
   it("send ?pack= and ?clean (with or without a value, with or without the ?) to the board with the query kept", () => {
@@ -137,31 +139,6 @@ describe("scroll maths", () => {
   });
 });
 
-describe("weight on hover", () => {
-  it("a letter under the pointer is at its near weight, one at the radius or beyond at rest, halfway between at half", () => {
-    expect([0, 200, 400, 1000].map((d) => weightAt(SANS, d))).toEqual([200, 450, 700, 700]);
-    expect([0, 200, 400, 1000].map((d) => weightAt(SERIF, d))).toEqual([800, 550, 300, 300]);
-  });
-  it("the grotesk only thins and the serif only fills as the pointer comes closer", () => {
-    const ds = Array.from({ length: 41 }, (_, i) => 400 - i * 10);
-    const sans = ds.map((d) => weightAt(SANS, d)), serif = ds.map((d) => weightAt(SERIF, d));
-    sans.slice(1).forEach((w, i) => expect(w).toBeLessThanOrEqual(sans[i]!));
-    serif.slice(1).forEach((w, i) => expect(w).toBeGreaterThanOrEqual(serif[i]!));
-  });
-  it("bad input rests: NaN or infinite distance, no radius; a negative distance counts as on top", () => {
-    for (const d of [NaN, Infinity, -Infinity]) expect(weightAt(SANS, d), String(d)).toBe(700);
-    expect(weightAt({ rest: 700, near: 200, radius: 0 }, 0)).toBe(700);
-    expect(weightAt({ rest: 700, near: 200, radius: NaN }, 0)).toBe(700);
-    expect(weightAt(SANS, -50)).toBe(200);
-  });
-  it("letters come grouped by word, spaces dropped, emoji kept whole", () => {
-    expect(lettersOf("You talk.")).toEqual([["Y", "o", "u"], ["t", "a", "l", "k", "."]]);
-    expect(lettersOf("  two   spaces ")).toEqual([["t", "w", "o"], ["s", "p", "a", "c", "e", "s"]]);
-    expect(lettersOf("")).toEqual([]);
-    expect(lettersOf("a😀")).toEqual([["a", "😀"]]);
-  });
-});
-
 describe("springs", () => {
   const run = (k: Spring, target = 100, seconds = 3) => {
     let s: SpringState = { x: 0, v: 0 }, peak = 0;
@@ -265,44 +242,11 @@ describe("the scroll story's steps", () => {
   });
 });
 
-describe("the chalkboard eraser", () => {
-  const nums = (d: string) => d.match(/-?[\d.]+/g)!.map(Number);
-  it("the rub sweeps edge to edge past the slide, steps down off it, and covers it top to bottom with overlap", () => {
-    const d = rubPath(640, 360, 7);
-    expect(d.match(/Q/g)).toHaveLength(7);
-    expect(d.match(/L/g)).toHaveLength(6);
-    expect(d).toMatch(/^M-40 /);
-    const ends = [...d.matchAll(/Q[-\d.]+ [-\d.]+ (-?[\d.]+) (-?[\d.]+)/g)].map((m) => [Number(m[1]), Number(m[2])] as const);
-    expect(ends.map(([x]) => x)).toEqual([680, -40, 680, -40, 680, -40, 680]);
-    const ys = ends.map(([, y]) => y), stroke = 92;
-    expect(ys[0]! - stroke / 2).toBeLessThanOrEqual(0);
-    expect(ys.at(-1)! + stroke / 2).toBeGreaterThanOrEqual(360);
-    ys.slice(1).forEach((y, i) => { expect(y).toBeGreaterThan(ys[i]!); expect(y - ys[i]!).toBeLessThan(stroke - 16 * 2); });
-    expect(nums(d).every(Number.isFinite)).toBe(true);
-    expect(rubPath()).toMatch(/^M-40 /);
-  });
+describe("the chalkboard doodle", () => {
   it("the hash is seeded and stays in 0 to under 1", () => {
     expect(hash01(3, 4)).toBe(hash01(3, 4));
     expect(hash01(3, 4)).not.toBe(hash01(4, 3));
     for (let i = 0; i < 300; i++) { const h = hash01(i, i * 7); expect(h).toBeGreaterThanOrEqual(0); expect(h).toBeLessThan(1); }
-  });
-  it("dust is knocked off only once the rub passes it, falls and fades, and is gone again; scrolling back un-knocks it", () => {
-    expect(puffs(0)).toEqual([]);
-    expect(puffs(NaN)).toEqual([]);
-    for (const e of [0.2, 0.5, 0.9, 1]) {
-      const ps = puffs(e);
-      expect(ps.length).toBeGreaterThan(0);
-      for (const p of ps) {
-        expect(p.at).toBeLessThanOrEqual(e);
-        expect(e - p.at).toBeLessThanOrEqual(0.18);
-        expect(p.alpha).toBeGreaterThanOrEqual(0);
-        expect(p.alpha).toBeLessThanOrEqual(0.7);
-        expect(p.dy).toBeGreaterThanOrEqual(24);
-      }
-      expect(puffs(e)).toEqual(ps);
-    }
-    expect(puffs(1).map((p) => p.k)).toEqual([21, 22, 23, 24, 25]);
-    expect(puffs(2)).toEqual(puffs(1));
   });
   it("chalk strands sit just off the line, the same for the same segment", () => {
     const a = strands(0, 0, 40, 10), b = strands(0, 0, 40, 10);
@@ -336,7 +280,7 @@ describe("scroll-driven draw-on", () => {
 describe("the characters' eyes", () => {
   const eye = CAST.mic.eyes[0]!;
   it("every character has two eyes inside its box, and pupils that fit inside them", () => {
-    for (const id of CHARACTER_IDS) {
+    for (const id of HERO_IDS) {
       expect(CAST[id].eyes).toHaveLength(2);
       for (const e of CAST[id].eyes) expect(pupilReach(e) + e.r * PUPIL.ratio).toBeLessThan(e.r);
     }
@@ -359,11 +303,63 @@ describe("the characters' eyes", () => {
   it("art URLs point at /art", () => expect(artUrl("char-mic")).toBe("/art/char-mic.svg"));
 });
 
+describe("the hero's cast", () => {
+  it("is the five story helpers plus the deck, lens and pen, each once, in the order of a talk", () => {
+    expect(new Set(HERO_IDS).size).toBe(HERO_IDS.length);
+    for (const id of CHARACTER_IDS) expect(HERO_IDS).toContain(id);
+    expect(HERO_IDS).toEqual(["deck", "mic", "marker", "arrow", "lens", "pen", "eraser", "clapper"]);
+    expect(Object.keys(CAST).sort()).toEqual([...HERO_IDS].sort());
+  });
+});
+
+describe("the hero's slope", () => {
+  const feet = standOn(HERO_IDS.length);
+  it("is one cubic bent into a smile, ends level and high, inside its box", () => {
+    expect(slopePath()).toBe(`M${SLOPE[0].join(" ")} C${SLOPE[1].join(" ")} ${SLOPE[2].join(" ")} ${SLOPE[3].join(" ")}`);
+    expect(SLOPE[0][1]).toBe(SLOPE[3][1]);
+    for (const [x, y] of SLOPE) {
+      expect(x).toBeGreaterThanOrEqual(0); expect(x).toBeLessThanOrEqual(SLOPE_BOX.w);
+      expect(y).toBeGreaterThanOrEqual(0); expect(y).toBeLessThanOrEqual(SLOPE_BOX.h);
+    }
+  });
+  it("stands everyone left to right: down into the middle, back up the other side, mirrored", () => {
+    expect(feet).toHaveLength(8);
+    for (let i = 1; i < feet.length; i++) expect(feet[i]!.x).toBeGreaterThan(feet[i - 1]!.x);
+    for (let i = 1; i < 4; i++) expect(feet[i]!.y).toBeGreaterThan(feet[i - 1]!.y);
+    for (let i = 5; i < 8; i++) expect(feet[i]!.y).toBeLessThan(feet[i - 1]!.y);
+    for (let i = 0; i < 4; i++) {
+      expect(feet[i]!.y).toBeCloseTo(feet[7 - i]!.y, 6);
+      expect(feet[i]!.x + feet[7 - i]!.x).toBeCloseTo(100, 6);
+    }
+  });
+  it("keeps a whole character inside the box: half a width in from each side, room above the highest", () => {
+    const half = (CHAR_SHARE * 100) / 2, tall = ((CHAR_SHARE * SLOPE_BOX.w * 1.1 * 0.94) / SLOPE_BOX.h) * 100;
+    expect(feet[0]!.x - half).toBeGreaterThanOrEqual(0);
+    expect(feet.at(-1)!.x + half).toBeLessThanOrEqual(100);
+    for (const f of feet) expect(f.y - tall).toBeGreaterThanOrEqual(0);
+  });
+  it("spaces them evenly along the line, never overlapping", () => {
+    const gaps = feet.slice(1).map((f, i) => Math.hypot((f.x - feet[i]!.x) * SLOPE_BOX.w, (f.y - feet[i]!.y) * SLOPE_BOX.h) / 100);
+    for (const g of gaps) {
+      expect(g).toBeCloseTo(gaps[0]!, -0.5);
+      expect(g).toBeGreaterThan(CHAR_SHARE * SLOPE_BOX.w);
+    }
+  });
+  it("one stands in the middle of the line; none or a bad count stands no one", () => {
+    const [one] = standOn(1);
+    expect(one!.x).toBeGreaterThan(30);
+    expect(one!.x).toBeLessThan(70);
+    expect(standOn(0)).toEqual([]);
+    expect(standOn(-2)).toEqual([]);
+    expect(standOn(NaN)).toEqual([]);
+  });
+});
+
 describe("art files", () => {
   const names = artNames();
   it("lists every layer of every character and every drawing, each once", () => {
     expect(new Set(names).size).toBe(names.length);
-    for (const id of CHARACTER_IDS) for (const n of [`char-${id}`, `char-${id}-still`, `char-${id}-eyes`]) expect(names).toContain(`${n}.svg`);
+    for (const id of HERO_IDS) for (const n of [`char-${id}`, `char-${id}-still`, `char-${id}-eyes`, `char-${id}-act`]) expect(names).toContain(`${n}.svg`.replace("char-clapper-act", "char-clapper-limb"));
     expect(names).toContain("char-clapper-limb.svg");
     expect(names).not.toContain("char-clapper-act.svg");
     expect(names).not.toContain("char-mic-limb.svg");
@@ -424,5 +420,98 @@ describe("Google sign-in", () => {
 
   it("the default client is Better Auth's", () => {
     expect(typeof authClient.signIn.social).toBe("function");
+  });
+});
+
+describe("headings split into words", () => {
+  it("each word is a token, punctuation is its own, spaces are remembered", () => {
+    expect(wordTokens("Just talk, it does the rest.")).toEqual([
+      { text: "Just", space: false }, { text: "talk", space: true }, { text: ",", space: false },
+      { text: "it", space: true }, { text: "does", space: true }, { text: "the", space: true }, { text: "rest", space: true }, { text: ".", space: false },
+    ]);
+  });
+  it("apostrophes and hyphens stay inside a word; a curly quote alone is a word; extra spaces collapse", () => {
+    expect(wordTokens("we're  early")).toEqual([{ text: "we're", space: false }, { text: "early", space: true }]);
+    expect(wordTokens("“Let me put it”").map((t) => t.text)).toEqual(["“", "Let", "me", "put", "it", "”"]);
+    expect(wordTokens("drawn-live H₂O")).toEqual([{ text: "drawn-live", space: false }, { text: "H₂O", space: true }]);
+  });
+  it("empty or blank text is no tokens; leading space is not a space before the first word", () => {
+    expect(wordTokens("")).toEqual([]);
+    expect(wordTokens("   ")).toEqual([]);
+    expect(wordTokens(" a")).toEqual([{ text: "a", space: false }]);
+    expect(wordTokens(undefined as unknown as string)).toEqual([]);
+  });
+});
+
+describe("chalk dust", () => {
+  const rnd = seeded(5);
+  const white: [number, number, number] = [1, 1, 1];
+  it("clamps to 0..1 and treats non-numbers as 0", () => {
+    expect([-1, 0, 0.4, 1, 3, NaN, Infinity].map(clamp01c)).toEqual([0, 0, 0.4, 1, 1, 0, 0]);
+  });
+  it("a grain starts where it was knocked off, young, in its colour, with a life of a couple of seconds", () => {
+    for (const kind of ["write", "idle", "rub"] as const) {
+      const g = spawnGrain(rnd, 100, 50, kind, white);
+      expect(Math.abs(g.x - 100)).toBeLessThanOrEqual(1.5);
+      expect(Math.abs(g.y - 50)).toBeLessThanOrEqual(1.5);
+      expect(g.age).toBe(0);
+      expect(g.life).toBeGreaterThanOrEqual(1.6);
+      expect(g.life).toBeLessThanOrEqual(4);
+      expect(g.rgb).toEqual(white);
+      if (kind === "idle") expect(g.vy).toBeGreaterThanOrEqual(0);
+    }
+  });
+  it("falls, slows in the air, and is gone at the end of its life", () => {
+    let g: Grain | null = { x: 0, y: 0, vx: 0, vy: 0, age: 0, life: 1, size: 1, alpha: 1, seed: 0, rgb: white };
+    const ys: number[] = [];
+    for (let i = 0; i < 59 && g; i++) { g = stepGrain(g, 1 / 60); if (g) ys.push(g.y); }
+    ys.slice(1).forEach((y, i) => expect(y).toBeGreaterThan(ys[i]!));
+    expect(stepGrain({ x: 0, y: 0, vx: 0, vy: 0, age: 0.99, life: 1, size: 1, alpha: 1, seed: 0, rgb: white }, 0.02)).toBeNull();
+  });
+  it("settles on the floor and stays there; a bad step changes nothing and returns the same grain", () => {
+    let g: Grain | null = { x: 10, y: 95, vx: 20, vy: 200, age: 0, life: 5, size: 2, alpha: 1, seed: 1, rgb: white };
+    for (let i = 0; i < 30 && g; i++) g = stepGrain(g, 1 / 60, 100);
+    expect(g!.y).toBe(100);
+    expect([g!.vx, g!.vy]).toEqual([0, 0]);
+    const same = { ...g! };
+    for (const dt of [0, -1, NaN, Infinity]) expect(stepGrain(same, dt)).toBe(same);
+  });
+  it("a long frame is cut to a short step, so a stall doesn't throw dust across the screen", () => {
+    const g: Grain = { x: 0, y: 0, vx: 0, vy: 0, age: 0, life: 5, size: 1, alpha: 1, seed: 0, rgb: white };
+    expect(stepGrain(g, 5)!.age).toBeCloseTo(0.05);
+  });
+  it("fades in fast and out slowly; never above its own alpha", () => {
+    const g = (age: number): Grain => ({ x: 0, y: 0, vx: 0, vy: 0, age, life: 2, size: 1, alpha: 0.8, seed: 0, rgb: white });
+    expect(grainAlpha(g(0))).toBe(0);
+    expect(grainAlpha(g(2))).toBe(0);
+    const mid = [0.2, 0.6, 1, 1.4, 1.8].map((a) => grainAlpha(g(a)));
+    mid.forEach((a) => { expect(a).toBeGreaterThan(0); expect(a).toBeLessThanOrEqual(0.8); });
+    mid.slice(1).forEach((a, i) => expect(a).toBeLessThan(mid[i]!));
+  });
+});
+
+describe("the bento's live tiles", () => {
+  it("a line goes to the lane it belongs in; dropping it on the other lane says it was moved; no lane, no change", () => {
+    expect(settle("draw", "draw")).toEqual({ lane: "draw", moved: false });
+    expect(settle("skip", "draw")).toEqual({ lane: "draw", moved: true });
+    expect(settle("draw", "skip")).toEqual({ lane: "skip", moved: true });
+    expect(settle(null, "skip")).toEqual({ lane: null, moved: false });
+  });
+  it("the pile turns over front to back and keeps every paper", () => {
+    expect(turnOver(["a", "b", "c", "d"])).toEqual(["b", "c", "d", "a"]);
+    expect(turnOver(turnOver(turnOver(turnOver(["a", "b", "c", "d"]))))).toEqual(["a", "b", "c", "d"]);
+    expect(turnOver([])).toEqual([]);
+    expect(turnOver(["a"])).toEqual(["a"]);
+    const p = ["a", "b"] as const;
+    turnOver(p);
+    expect(p).toEqual(["a", "b"]);
+  });
+  it("further back in the pile is higher, smaller and stacked lower; bad places are the front", () => {
+    const ps = [0, 1, 2, 3].map(pilePose);
+    ps.slice(1).forEach((p, i) => { expect(p.y).toBeLessThan(ps[i]!.y); expect(p.scale).toBeLessThan(ps[i]!.scale); expect(p.z).toBeLessThan(ps[i]!.z); });
+    expect(pilePose(0)).toEqual({ x: 0, y: -0, rotate: -2, scale: 1, z: 10 });
+    expect(pilePose(-3)).toEqual(pilePose(0));
+    expect(pilePose(NaN)).toEqual(pilePose(0));
+    expect(pilePose(9).scale).toBeCloseTo(1 - 3 * 0.045);
   });
 });

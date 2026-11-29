@@ -1,9 +1,12 @@
 // The footer, under the chalkboard's ledge: the same slate, chalk dust falling through it at three depths (near
 // specks big, soft and quick; far ones fine and slow). Editorial and quiet on top of that: the line, the page's own
-// links in three short columns, the legal line, and the wordmark set huge across the foot, cropped by the page.
+// links in three short columns, the legal line, and the wordmark set huge across the foot in WebGL chalk (written
+// when it comes into view, dust drifting off it and knocked off where the pointer rubs), cropped by the page.
 import Link from "next/link";
+import { BRAND } from "@/config/brand";
 import { en } from "@/i18n/en";
 import { SITE_ROUTES } from "@/site/routes";
+import { ChalkMark } from "./Chalk";
 import { Dust } from "./Dust";
 import { Logo } from "./Logo";
 
@@ -18,7 +21,7 @@ const COLUMNS = [
 export function Footer() {
   return (
     <footer data-nav-dark data-dark className="s-grain relative z-10 overflow-hidden bg-s-slate text-s-chalk">
-      <Dust mode="fall" count={190} seed={21} tone="slate" className="absolute inset-0 size-full" />
+      <Dust mode="fall" count={620} seed={21} tone="slate" className="absolute inset-0 size-full" />
       <div className="relative mx-auto max-w-[1200px] px-4 pt-20 sm:px-6 sm:pt-24">
         <div className="grid gap-12 md:grid-cols-[1.2fr_2fr]">
           <div>
@@ -49,7 +52,7 @@ export function Footer() {
           <a href="#top" className="foot-link">{t.top} ↑</a>
         </div>
       </div>
-      <p aria-hidden="true" className="foot-mark s-display s-chalk-text relative mt-6 select-none text-center">Chalkify</p>
+      <ChalkMark text={BRAND.name} className="foot-mark s-display relative mt-6 select-none text-center" />
     </footer>
   );
 }

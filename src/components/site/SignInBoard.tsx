@@ -14,7 +14,7 @@ const t = en.site.story;
 export function SignInBoard({ size }: { size: { w: number; h: number } }) {
   return (
     <div className="signin-ground s-grain relative flex h-full flex-col overflow-hidden rounded-[30px]">
-      <Dust mode="fall" count={90} seed={5} tone="slate" className="absolute inset-0 size-full" />
+      <Dust mode="fall" count={380} seed={5} tone="slate" className="absolute inset-0 size-full" />
       <div className="relative flex flex-1 items-start justify-center px-[7%] pt-[8%]">
         <div className="w-full max-w-[760px]">
           <Stage width={760} height={620} className="signin-stage">

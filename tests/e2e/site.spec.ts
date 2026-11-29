@@ -1,9 +1,10 @@
 // The public site (/) and sign-in (/sign-in): the opening plays once per visit, the landing renders with no console
-// errors, the bar's links lead to their sections, the phone menu opens by tap and keyboard and closes on Escape, an
-// outside press or a pick, headings thin under the pointer, Start free leads to sign-in (Back to home is at the top),
-// the Google button says sign-in isn't switched on yet, the questions open one at a time, the chalkboard rubs out the
-// slide as you scroll, reduced motion shows every final state, the art files are served, axe finds nothing, and
-// neither page scrolls sideways at phone width.
+// errors, the menu pill opens its panel (lamp under the pointer, links lead to their sections) by click and keyboard
+// and closes on Escape, an outside press or a pick, headings come in word by word as you scroll, lines in What it
+// draws can be dragged or tapped to where the board puts them, Start free leads to sign-in (Back to home is at the
+// top), the Google button says sign-in isn't switched on yet, the questions open one at a time, the chalkboard writes
+// its line as you scroll (in WebGL chalk in Chrome), reduced motion shows every final state, the art files are served,
+// axe finds nothing, and neither page scrolls sideways at phone width.
 import { expect, test, type Page } from "./fixtures";
 
 // The public site is seen signed out (signed in, /sign-in goes straight on to /start).
@@ -18,7 +19,7 @@ const errors = (page: Page) => {
 /** The opening plays once per visit; most tests are a second look, so it is already seen. */
 const skipIntro = (page: Page) => page.addInitScript(() => { try { sessionStorage.setItem("chalkify:intro", "1"); } catch { /* none */ } });
 const menuButton = (page: Page) => page.getByRole("button", { name: "Menu" });
-const sheet = (page: Page) => page.getByRole("banner").locator(".s-sheet");
+const panel = (page: Page) => page.getByRole("banner").locator(".nav-panel");
 const end = (page: Page) => page.locator('section[aria-labelledby="end-title"]');
 const noSideScroll = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
 /** Scroll so `frac` of a pinned section's scroll has passed. */
@@ -45,7 +46,7 @@ test("the landing renders every section with no console errors, in chalk", async
   await skipIntro(page);
   await page.goto("/");
   await expect(page.getByRole("heading", { level: 1, name: "You talk. The board draws." })).toBeVisible();
-  for (const name of ["Just talk, it does the rest.", "It draws what you mean.", "Free while we're early.", "Before your first talk.", "Your next talk, drawn live."]) {
+  for (const name of ["Just talk, it does the rest.", "It draws what you mean.", "Before your first talk.", "Your next talk, drawn live."]) {
     await expect(page.getByRole("heading", { name })).toBeAttached();
   }
   await expect(page.locator('[data-actor="mic"] img[src="/art/char-mic.svg"]')).toBeVisible();
@@ -56,42 +57,72 @@ test("the landing renders every section with no console errors, in chalk", async
   expect(seen).toEqual([]);
 });
 
-test("on a wide screen the sections are links in the bar: a lamp follows the pointer, a link scrolls to its section", async ({ page }) => {
+test("on a wide screen the Menu pill opens a panel: a lamp follows the pointer, a link scrolls to its section", async ({ page }) => {
   await skipIntro(page);
   await page.goto("/");
-  const bar = page.getByRole("banner").getByRole("navigation", { name: "Site" });
-  await expect(menuButton(page)).toBeHidden();
-  await expect(bar.getByRole("link")).toHaveText(["How it works", "What it draws", "Early access", "Questions"]);
-  const questions = bar.getByRole("link", { name: "Questions" });
+  await expect(menuButton(page)).toBeVisible();
+  await expect(menuButton(page)).toHaveAttribute("aria-expanded", "false");
+  await expect(panel(page)).toHaveAttribute("inert", "");
+  await menuButton(page).click();
+  await expect(panel(page)).not.toHaveAttribute("inert", "");
+  const links = panel(page).getByRole("navigation", { name: "Site" }).getByRole("link");
+  await expect(links).toHaveText([/How it works/, /What it draws/, /Questions/, /Sign in/]);
+  const questions = panel(page).locator('a[href="#faq"]'); // by CSS: a closed panel is inert, out of the role tree
   await questions.hover();
-  await expect(page.locator(".s-nav-lamp")).toHaveAttribute("data-on", "");
+  await expect(page.locator(".nav-lamp")).toHaveAttribute("data-on", "");
   await questions.click();
+  await expect(menuButton(page)).toHaveAttribute("aria-expanded", "false");
   await expect(page.getByRole("heading", { name: "Before your first talk." })).toBeInViewport();
   await expect(questions).toHaveAttribute("aria-current", "true");
+  // The pill's chip rolls to the section being read.
+  await expect(page.locator(".nav-chip-text:not(.nav-chip-out)")).toHaveText("Questions");
 });
 
-test("keyboard focus shows the indigo ring and keeps each control's own shape", async ({ page, browserName }) => {
+test("keyboard focus shows the indigo ring and keeps each control's own shape; Enter opens the menu, Escape closes it", async ({ page, browserName }) => {
   await skipIntro(page);
   await page.goto("/");
   await page.getByRole("banner").getByRole("link", { name: "Chalkify home" }).focus();
   await page.keyboard.press(browserName === "webkit" ? "Alt+Tab" : "Tab"); // Safari tabs to links with Option
-  const first = page.getByRole("banner").getByRole("link", { name: "How it works" });
-  await expect(first).toBeFocused();
-  await expect(first).toHaveCSS("border-radius", "20px");
-  await expect(first).toHaveCSS("box-shadow", /rgba\(59, 63, 216, 0\.6\) 0px 0px 0px 4px/);
+  await expect(menuButton(page)).toBeFocused();
+  await expect(menuButton(page)).toHaveCSS("border-radius", "999px");
+  await expect(menuButton(page)).toHaveCSS("box-shadow", /rgba\(59, 63, 216, 0\.6\) 0px 0px 0px 4px/);
+  await page.keyboard.press("Enter");
+  await expect(menuButton(page)).toHaveAttribute("aria-expanded", "true");
+  await page.keyboard.press("Escape");
+  await expect(menuButton(page)).toHaveAttribute("aria-expanded", "false");
+  await expect(menuButton(page)).toBeFocused();
 });
 
-test("a heading's letters thin under the pointer and fill back in when it leaves", async ({ page }) => {
+test("a section heading's words come in from off the left as you scroll, and settle in place", async ({ page }) => {
   await skipIntro(page);
   await page.goto("/");
-  const letter = page.locator("h1 .w-ch").first();
-  const weight = () => letter.evaluate((el) => Number(getComputedStyle(el).fontWeight));
-  await expect.poll(weight).toBe(700);
-  const b = (await letter.boundingBox())!;
-  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
-  await expect.poll(weight).toBeLessThan(400);
-  await page.mouse.move(5, 700);
-  await expect.poll(weight).toBe(700);
+  const words = page.locator("#draws-title [data-rise-word]");
+  await expect(words).toHaveCount(6); // It, draws, what, you, mean, "."
+  await expect(words.last()).toHaveText(".");
+  const box = () => words.first().evaluate((el) => { const r = el.getBoundingClientRect(); return { x: r.right, o: Number(getComputedStyle(el).opacity) }; });
+  await expect.poll(async () => (await box()).x).toBeLessThan(0); // still off screen, to the left (once hydrated)
+  await page.locator("#draws").evaluate((el) => window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - 40));
+  await expect.poll(async () => (await box()).o).toBe(1);
+  await expect.poll(async () => (await box()).x).toBeGreaterThan(0);
+  await expect(page.getByRole("heading", { name: "It draws what you mean." })).toBeAttached();
+});
+
+test("What it draws: a line dragged to the wrong lane goes where the board puts it, and says why; a tap sorts one", async ({ page }) => {
+  await skipIntro(page);
+  await page.goto("/");
+  const tile = page.locator(".bento-aud");
+  await tile.scrollIntoViewIfNeeded();
+  const draw = tile.locator('.bento-lane[data-k="draw"]'), skip = tile.locator('.bento-lane[data-k="skip"]');
+  await tile.getByRole("button", { name: /Can you hear me at the back/ }).dragTo(draw);
+  await expect(skip.getByRole("button", { name: /Can you hear me at the back/ })).toBeVisible();
+  await expect(tile.getByText("That's an aside, so it stays off the board.")).toBeVisible();
+  await tile.getByRole("button", { name: /Draw the heart/ }).click();
+  await expect(draw.getByRole("button", { name: /Draw the heart/ })).toBeVisible();
+  await tile.getByRole("button", { name: /Blood leaves through the aorta/ }).click();
+  await expect(draw.getByRole("button")).toHaveCount(2);
+  await tile.getByRole("button", { name: "Again" }).click();
+  await expect(draw.getByRole("button")).toHaveCount(0);
+  await expect(skip.getByRole("button")).toHaveCount(0);
 });
 
 test("picking a step in How it works scrolls the story to that step", async ({ page }) => {
@@ -135,26 +166,30 @@ test("the questions open one at a time; a closed answer is hidden until found", 
   await expect(qs.nth(2)).toHaveAttribute("aria-expanded", "true");
   await expect(qs.nth(0)).toHaveAttribute("aria-expanded", "false");
   await expect(page.getByRole("region", { name: "What if it draws something wrong?" })).toContainText("press Z");
+  await expect(page.locator(".s-qa").nth(2).locator(".qa-word").last()).toHaveCSS("opacity", "1"); // its words popped in
   await expect(await answer(0)).toHaveAttribute("hidden", "until-found");
   await qs.nth(2).click();
   await expect(qs.nth(2)).toHaveAttribute("aria-expanded", "false");
   await expect(await answer(2)).toHaveAttribute("hidden", "until-found");
 });
 
-test("scrolling through the chalkboard rubs the slide out, chalks the line, then brings up the buttons", async ({ page }) => {
+test("scrolling through the chalkboard writes the line in chalk, then brings up the buttons; scrolling back takes it off", async ({ page, browserName }) => {
   await skipIntro(page);
   await page.goto("/");
   const cta = end(page).locator("[data-cta]");
-  await scrollThrough(page, 'section[aria-labelledby="end-title"]', 0.33);
-  const rub = end(page).locator("[data-rub]");
-  await expect.poll(() => rub.evaluate((el: SVGPathElement) => parseFloat(el.style.strokeDashoffset) / el.getTotalLength())).toBeGreaterThan(0.05);
-  expect(await rub.evaluate((el: SVGPathElement) => parseFloat(el.style.strokeDashoffset) / el.getTotalLength())).toBeLessThan(0.95);
+  const written = () => end(page).evaluate((el) => Number(el.dataset.write));
+  await scrollThrough(page, 'section[aria-labelledby="end-title"]', 0.3);
+  await expect.poll(written).toBeGreaterThan(0.05);
+  expect(await written()).toBeLessThan(0.95);
   await expect(cta).toHaveAttribute("inert", "");
+  if (browserName === "chromium") await expect(end(page).locator(".end-slate")).toHaveAttribute("data-chalk", "gl");
   await scrollThrough(page, 'section[aria-labelledby="end-title"]', 1);
+  await expect.poll(written).toBe(1);
   await expect(cta).toHaveCSS("opacity", "1");
   await expect(cta).not.toHaveAttribute("inert", "");
-  await expect(end(page).locator("[data-slide]")).toBeHidden();
   await expect(end(page).getByRole("link", { name: "Start free" })).toBeVisible();
+  await scrollThrough(page, 'section[aria-labelledby="end-title"]', 0);
+  await expect.poll(written).toBe(0);
 });
 
 test("Start free leads to sign-in; Back to home is at the top; Continue with Google says sign-in isn't switched on yet", async ({ page }) => {
@@ -190,7 +225,7 @@ test.describe("reduced motion", () => {
     await expect(how.locator("[data-mp4]")).toHaveAttribute("data-on", "");
     expect((await how.boundingBox())!.height).toBeLessThan(page.viewportSize()!.height * 2);
     await end(page).scrollIntoViewIfNeeded();
-    await expect(end(page).locator("[data-slide]")).toBeHidden();
+    expect(await end(page).evaluate((el) => el.dataset.write)).toBe("1.000");
     await expect(end(page).locator("[data-cta]")).toHaveCSS("opacity", "1");
     await expect(end(page).locator("[data-cta]")).not.toHaveAttribute("inert", "");
     await expect(page.getByRole("link", { name: "Watch it draw" })).toHaveCSS("transition-duration", "0s");
@@ -210,7 +245,7 @@ test("the art is served as cached SVG files; an unknown name is a 404", async ({
 test("axe finds nothing on the landing or on sign-in", async ({ page }) => {
   await skipIntro(page);
   await page.goto("/");
-  await expect(page.locator('#how [data-step="0"] .story-detail')).toHaveCSS("opacity", "1"); // the first step's detail fades in
+  await expect(page.locator('#how [data-step="0"] .cast-more')).toHaveCSS("opacity", "1"); // the first step's card opens
   expect(await axe(page)).toEqual([]);
   await page.goto("/sign-in");
   expect(await axe(page)).toEqual([]);
@@ -223,12 +258,12 @@ test.describe("phone width", () => {
     await skipIntro(page);
     await page.goto("/");
     await expect(menuButton(page)).toHaveAttribute("aria-expanded", "false");
-    await expect(sheet(page)).toHaveAttribute("inert", "");
+    await expect(panel(page)).toHaveAttribute("inert", "");
 
     await menuButton(page).click();
     await expect(menuButton(page)).toHaveAttribute("aria-expanded", "true");
-    await expect(sheet(page)).not.toHaveAttribute("inert", "");
-    await expect(sheet(page).getByRole("link")).toHaveText([/How it works/, /What it draws/, /Early access/, /Questions/, /Sign in/]);
+    await expect(panel(page)).not.toHaveAttribute("inert", "");
+    await expect(panel(page).getByRole("navigation").getByRole("link")).toHaveText([/How it works/, /What it draws/, /Questions/, /Sign in/]);
     await page.mouse.move(8, 690);
     await page.mouse.down();
     await page.mouse.up();
@@ -242,9 +277,10 @@ test.describe("phone width", () => {
     await expect(menuButton(page)).toBeFocused();
 
     await menuButton(page).click();
-    await expect(sheet(page)).toHaveCSS("opacity", "1"); // axe blends colours through a fade that is still running
+    await expect(panel(page)).toHaveCSS("opacity", "1"); // axe blends colours through a fade that is still running
+    await expect(panel(page).locator("li").last()).toHaveCSS("opacity", "1");
     expect(await axe(page)).toEqual([]);
-    await sheet(page).getByRole("link", { name: /Questions/ }).click();
+    await panel(page).getByRole("link", { name: /Questions/ }).click();
     await expect(menuButton(page)).toHaveAttribute("aria-expanded", "false");
     await expect(page.getByRole("heading", { name: "Before your first talk." })).toBeInViewport();
   });

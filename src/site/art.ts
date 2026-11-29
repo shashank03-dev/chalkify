@@ -8,10 +8,10 @@ import { arrowHead, boiled, dashPaths, grainFilter, label, oneStroke, sketchCirc
 import { handStrokes } from "@/canvas/handwriting/handwriting";
 import { iconSvg } from "@/library/icons";
 import { layoutFreeform, renderFreeformSvg } from "@/library/miss";
-import { CAST, CHAR_BOX, CHARACTER_IDS, type CharacterId, type Eye } from "./cast";
+import { CAST, CHAR_BOX, HERO_IDS, type CharacterId, type Eye } from "./cast";
 
 /** Sticker crayon colours (icons.ts), so the characters sit in the same box of crayons as every board drawing. */
-export const CRAYON = { yellow: "#FFD27A", blue: "#BFE3F7", green: "#A8E6C8", steel: "#E3E3E8", white: "#FFFFFF", dark: "#55565E", pink: "#F9C6DE", violet: "#C9CBF7" } as const;
+export const CRAYON = { yellow: "#FFD27A", blue: "#BFE3F7", green: "#A8E6C8", steel: "#E3E3E8", white: "#FFFFFF", dark: "#55565E", pink: "#F9C6DE", violet: "#C9CBF7", red: "#F7B2B4" } as const;
 export const INK = "#1c1d22";
 export const INDIGO = "#3b3fd8";
 export const RED = "#D93D42";
@@ -96,6 +96,48 @@ const ART: Record<CharacterId, Art> = {
       P("M48 108 L48 140", undefined, 3.2, CRAYON.white) +
       smile(102, 160, 8),
     limb: () => P("M40 62 L164 62 L164 78 L40 78 Z", CRAYON.white) + stripes(62, 78),
+  },
+  // A small pile of slides: two sheets fanned behind, the front one with a title bar and a chart.
+  deck: {
+    body: () =>
+      P("M44 70 L150 52 L164 176 L58 194 Z", CRAYON.blue) +
+      P("M54 66 L162 66 L162 190 L54 190 Z", CRAYON.yellow) +
+      P("M40 76 L150 76 L150 204 L40 204 Z", CRAYON.white) +
+      P("M136 80 L146 80 L146 200 L136 200 Z", SHADE, 1) +
+      P("M54 92 L118 92", undefined, 4, INDIGO) +
+      P("M58 188 L58 168 L74 168 L74 188", undefined, 3) +
+      P("M84 188 L84 156 L100 156 L100 188", undefined, 3) +
+      P("M110 188 L110 174 L126 174 L126 188", undefined, 3) +
+      P("M48 84 L48 112", undefined, 3.2, CRAYON.yellow) +
+      smile(107, 140, 8),
+    act: () => P("M170 58 Q184 70 178 90", undefined, 3.5, INDIGO) + P("M184 46 Q202 66 194 94", undefined, 3.5, INDIGO),
+  },
+  // A magnifying glass standing on its handle, the eyes looking out through the lens.
+  lens: {
+    body: () =>
+      P("M124 118 L170 192 C174 200 166 208 158 204 L112 132 Z", CRAYON.dark) +
+      sketchCircle(91, 82, 58, 6, { fill: CRAYON.white }) +
+      sketchCircle(91, 82, 46, 3.2, { fill: CRAYON.blue }) +
+      `<path d="M45 82 A46 46 0 0 1 137 82 A46 46 0 0 1 45 82 Z" fill="${CRAYON.blue}" opacity="0.62"/>` +
+      P("M60 62 C66 50 76 44 88 42", undefined, 3.2, CRAYON.white) +
+      smile(91, 106, 8),
+    act: () => P("M152 24 L160 10", undefined, 3.5, INDIGO) + P("M166 40 L182 32", undefined, 3.5, INDIGO) + P("M20 30 L32 40", undefined, 3.5, INDIGO),
+  },
+  // The red pen, leaning the other way from the marker, with the line it strikes through a mistake.
+  pen: {
+    body: () =>
+      `<g transform="rotate(9 100 120)">` +
+      P("M80 52 L80 30 C80 24 86 18 92 18 L108 18 C114 18 120 24 120 30 L120 52 Z", CRAYON.white) +
+      P("M120 26 L128 26 L128 64", undefined, 4) +
+      P("M76 64 C76 58 82 52 88 52 L112 52 C118 52 124 58 124 64 L124 168 L76 168 Z", CRAYON.red) +
+      P("M114 58 C119 60 122 64 122 70 L122 164 L114 164 Z", SHADE, 1) +
+      P("M76 150 L124 150", undefined, 3) +
+      P("M80 168 L120 168 L106 194 L94 194 Z", CRAYON.steel) +
+      P("M96 194 L104 194 L100 205 Z", INK, 3) +
+      P("M84 66 L84 92", undefined, 3.2, CRAYON.white) +
+      smile(102, 124, 7) +
+      `</g>`,
+    act: () => P("M120 206 C140 200 160 210 190 202", undefined, 4.5, RED),
   },
 };
 function stripes(y0: number, y1: number) {
@@ -213,7 +255,7 @@ function file(w: number, h: number, inner: string, boil: boolean): string {
 /** Every art file by name, e.g. "char-mic.svg", "char-mic-still.svg", "draw-lesson.svg". */
 export function artNames(): string[] {
   const names: string[] = [];
-  for (const id of CHARACTER_IDS) {
+  for (const id of HERO_IDS) {
     const a = ART[id];
     names.push(`char-${id}`, `char-${id}-still`, `char-${id}-eyes`);
     if (a.act) names.push(`char-${id}-act`, `char-${id}-act-still`);
@@ -232,7 +274,7 @@ export function artFile(name: string): string | null {
     const d = Object.hasOwn(DRAWINGS, key!) && !layer && !still ? DRAWINGS[key!]!() : null;
     return d ? file(d.w, d.h, d.boiled ? d.body() : boiled(d.body), true) : null;
   }
-  if (!(CHARACTER_IDS as string[]).includes(key!)) return null;
+  if (!(HERO_IDS as string[]).includes(key!)) return null;
   const a = ART[key as CharacterId];
   const draw = layer === "eyes" ? (still ? null : () => CAST[key as CharacterId].eyes.map(sclera).join("")) : layer === "act" ? a.act : layer === "limb" ? a.limb : a.body;
   if (!draw) return null;

@@ -2,7 +2,7 @@
 // click a drawing, download the MP4 and check it with ffprobe; cancel an export; no VideoEncoder; no AAC (Opus).
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./fixtures";
 import { aiShapes, draw, fakeDeepgram, mockRoutes, plan, say, startListening } from "./harness";
 
 test.use({ viewport: { width: 1280, height: 720 } });

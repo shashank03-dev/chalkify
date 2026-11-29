@@ -5,7 +5,9 @@ export const BRAND = {
   nameSplit: 5, // "Chalk" | "ify" for the two-tone logo
   shortName: "Chalkify",
   domain: "chalkify.app",
-  tagline: "Teach it the way students want it, so that they don't get sketched out.",
+  /** Where people write about privacy, their data and the terms. CONFIRM this inbox exists before launch. */
+  contact: "hello@chalkify.app",
+  tagline: "You talk. The board draws.",
   taglineShort: "Say it. See it.",
 } as const;
 

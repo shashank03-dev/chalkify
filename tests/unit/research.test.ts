@@ -26,6 +26,23 @@ describe("searching the web", () => {
     expect(await searchWeb("x", { searchUrl: "http://s", searchKey: "K", fetchFn: (async () => new Response("no", { status: 403 })) as never })).toEqual([]);
     expect(await searchWeb("x", { searchUrl: "http://s", searchKey: "K", fetchFn: (async () => Response.json({})) as never })).toEqual([]);
   });
+
+  it("asks Tavily (production) with a bearer key, a basic search and only the topic; its results are read the same way", async () => {
+    const f = vi.fn(async (url: string, init?: RequestInit) => {
+      expect(url).toBe("https://api.tavily.com/search");
+      expect(init!.method).toBe("POST");
+      expect((init!.headers as Record<string, string>).authorization).toBe("Bearer tvly-K");
+      expect(JSON.parse(init!.body as string)).toEqual({ query: "The water cycle", max_results: RESEARCH.results, search_depth: "basic", topic: "general" });
+      return Response.json({ query: "The water cycle", answer: null, images: [], response_time: 1, ...hits });
+    });
+    for (const searchUrl of ["https://api.tavily.com", "https://api.tavily.com/"]) {
+      expect(await searchWeb("The water cycle", { searchUrl, searchKey: "tvly-K", fetchFn: f as never })).toHaveLength(2);
+    }
+    // Only Tavily's own address takes that path; a look-alike is treated as a SearXNG gate.
+    const g = vi.fn(async (url: string) => { expect(url).toBe("https://api.tavily.com.evil.example/search?format=json&q=x"); return Response.json({}); });
+    await searchWeb("x", { searchUrl: "https://api.tavily.com.evil.example", searchKey: "K", fetchFn: g as never });
+    expect(await searchWeb("x", { searchUrl: "https://api.tavily.com", searchKey: "K", fetchFn: (async () => new Response("{}", { status: 432 })) as never })).toEqual([]);
+  });
 });
 
 describe("cleaning the notes", () => {

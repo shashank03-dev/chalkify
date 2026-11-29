@@ -1,5 +1,5 @@
 // Topic research for the live board (server only): when a lesson topic is announced, look it up on the web
-// (SearXNG, docker/search) and turn what the results say into short TOPIC NOTES: the key things with an icon each,
+// (Tavily in production, SearXNG in docker/search locally) and turn what the results say into short TOPIC NOTES: the key things with an icon each,
 // how they connect, and the usual order. Runs in the background; it never slows or fails a drawing.
 // Web text is untrusted and the board's model can erase things: only labels, icon ids and links ever leave here,
 // each checked against a strict pattern. Never a sentence from the web.
@@ -22,10 +22,18 @@ export interface ResearchDeps {
   pool: Pool;
 }
 
-/** Asks SearXNG (behind its key gate). The topic is the only thing sent. */
+/** Tavily's search API (SEARCH_URL=https://api.tavily.com): what production uses, as SearXNG runs on one Mac. */
+const isTavily = (searchUrl: string) => /^https:\/\/api\.tavily\.com\/?$/.test(searchUrl);
+
+/**
+ * Asks the search backend: Tavily (a basic search, 1 credit), else SearXNG behind its key gate. The topic is the only
+ * thing sent.
+ */
 export async function searchWeb(topic: string, d: Pick<ResearchDeps, "searchUrl" | "searchKey" | "fetchFn">): Promise<SearchHit[]> {
-  const url = `${d.searchUrl.replace(/\/+$/, "")}/search?format=json&q=${encodeURIComponent(topic)}`;
-  const res = await d.fetchFn(url, { headers: { "x-search-key": d.searchKey }, signal: AbortSignal.timeout(RESEARCH.searchMs) });
+  const signal = AbortSignal.timeout(RESEARCH.searchMs);
+  const res = isTavily(d.searchUrl)
+    ? await d.fetchFn("https://api.tavily.com/search", { method: "POST", headers: { authorization: `Bearer ${d.searchKey}`, "content-type": "application/json" }, body: JSON.stringify({ query: topic, max_results: RESEARCH.results, search_depth: "basic", topic: "general" }), signal })
+    : await d.fetchFn(`${d.searchUrl.replace(/\/+$/, "")}/search?format=json&q=${encodeURIComponent(topic)}`, { headers: { "x-search-key": d.searchKey }, signal });
   if (!res.ok) return [];
   const body = (await res.json()) as { results?: { title?: unknown; url?: unknown; content?: unknown }[] };
   return (body.results ?? [])

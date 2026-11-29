@@ -1,8 +1,12 @@
 "use client";
 // The whole app for now: an infinite board that listens and draws.
 // mic -> BrowserAsr (Deepgram) -> BoardSession (decide via Gemini) -> TldrawBoardPort (place, draw-in, camera).
+import { CloudChunks, HEADER_WAIT_MS, MirroredChunks } from "@/account/recordings";
+import { DocSaver, loaded, readMark } from "@/account/boardSync";
+import { boardKey } from "@/account/local";
+import { useMe } from "@/components/account/Me";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { DefaultToolbar, Tldraw, type Editor, type TLComponents } from "tldraw";
+import { DefaultToolbar, loadSnapshot, Tldraw, type Editor, type TLComponents, type TLEditorSnapshot } from "tldraw";
 import "tldraw/tldraw.css";
 import { startCapture } from "@/ai/audio/capture";
 import { LevelMeter } from "@/ai/audio/level";
@@ -69,7 +73,8 @@ function isTyping(e: KeyboardEvent, editor: Editor | null): boolean {
   return !!editor?.getEditingShapeId() || !!t?.closest?.("input, textarea, select, [contenteditable=''], [contenteditable='true']");
 }
 
-export function BoardPage() {
+/** `initialDoc`: the board from the account, newer than this browser's (BoardWithAccount decides); loaded first. */
+export function BoardPage({ initialDoc }: { initialDoc?: { document: unknown; version: number } } = {}) {
   const editorRef = useRef<Editor | null>(null);
   const sessionRef = useRef<BoardSession | null>(null);
   const listenerRef = useRef<Listener | null>(null);
@@ -81,6 +86,7 @@ export function BoardPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [meter] = useState(() => new LevelMeter());
   // The talk: the setup's session id, else one for this tab (kept through reloads).
+  const me = useMe();
   const [talk] = useState(() => talkOf(window.location.search, window.sessionStorage));
   // The roadmap panel is for lessons: never in a demo (the screen is shared) or in ?clean.
   const [demo, setDemo] = useState(() => new URLSearchParams(window.location.search).has("pack") || !!inlineOf(talk));
@@ -98,8 +104,25 @@ export function BoardPage() {
   // Playback: the voice and everything the board shows, recorded in this browser while the mic is on.
   // The mic stream, shared by the capture and the audio recording (a plain holder: it is read outside render only).
   const [stream] = useState(() => new StreamBox());
+  // Each chunk also goes to the account behind this browser's copy (src/account/recordings.ts).
+  const [chunks] = useState(() => {
+    if (typeof indexedDB === "undefined") return new MemoryChunks();
+    if (!me) return new IdbChunks();
+    return new MirroredChunks(new IdbChunks(), new CloudChunks(me.id), () => {
+      const text = en.board.saving.storage_full;
+      setNotice(text);
+      setTimeout(() => setNotice((x) => (x === text ? null : x)), PACK_NOTICE_MS);
+    }, HEADER_WAIT_MS);
+  });
+  // Anything an earlier visit recorded that never reached the account goes now, once the board has settled.
+  useEffect(() => {
+    if (!(chunks instanceof MirroredChunks)) return;
+    chunks.prefetch(talk); // a talk carried on from another device: its recording's header, before the mic starts
+    const t = setTimeout(() => void chunks.resync().catch(() => 0), 8000);
+    return () => clearTimeout(t);
+  }, [chunks, talk]);
   const [recorder] = useState(() => new Recorder({
-    clock, store: typeof indexedDB === "undefined" ? new MemoryChunks() : new IdbChunks(),
+    clock, store: chunks,
     ...(navigator.storage?.estimate ? { estimate: () => navigator.storage.estimate() } : {}),
     audio: mediaAudio(() => stream.get()),
     say: (n) => {
@@ -118,6 +141,25 @@ export function BoardPage() {
 
   const onMount = useCallback((editor: Editor) => {
     editorRef.current = editor;
+    // The account's newer board replaces this browser's before anything reads it (a broken one is skipped).
+    if (initialDoc && me) {
+      try {
+        loadSnapshot(editor.store, { document: initialDoc.document } as Partial<TLEditorSnapshot>);
+        loaded(window.localStorage, me.id, initialDoc.version);
+      } catch { /* a board that won't load: keep this browser's */ }
+    }
+    // Every change is saved to the account a few seconds later; leaving the page saves what's left.
+    const saver = me ? new DocSaver(me.id, window.localStorage, () => editor.store.getStoreSnapshot(), (p) => {
+      if (!p) return;
+      const text = en.board.saving[p];
+      setNotice(text);
+      setTimeout(() => setNotice((x) => (x === text ? null : x)), PACK_NOTICE_MS);
+    }) : null;
+    const offDoc = saver ? editor.store.listen(() => saver.changed(), { scope: "document" }) : () => {};
+    // Never saved from this browser yet (a board from before accounts, or a first visit): save what is here.
+    if (saver && !readMark(window.localStorage, me!.id) && editor.getCurrentPageShapeIds().size) saver.changed();
+    const flushDoc = () => saver?.flush();
+    addEventListener("pagehide", flushDoc);
     // Dev and e2e only: lets Playwright read the camera and shapes. Never in production builds.
     if (process.env.NODE_ENV !== "production") Object.assign(window, { __chalkEditor: editor, __chalkRecorder: recorder, __chalkPlayback: () => Promise.all([import("@/playback/export"), import("@/playback/replay"), import("@/canvas/animation/frameAt"), import("@/canvas/animation/boil")]) });
     const offTap = tapEditor(editor as unknown as TapEditor, recorder);
@@ -206,6 +248,11 @@ export function BoardPage() {
     const offMic = listener.subscribe(setMic);
 
     return () => {
+      offDoc();
+      removeEventListener("pagehide", flushDoc);
+      // Save what this board has, then this saver is done: a late change event or timer never saves an old board.
+      saver?.flush();
+      saver?.dispose();
       offTap();
       offRoadmap();
       offPage();
@@ -215,7 +262,7 @@ export function BoardPage() {
       close();
       sessionRef.current = listenerRef.current = editorRef.current = null;
     };
-  }, [meter, roadmap, recorder, stream, talk, logLive]);
+  }, [meter, roadmap, recorder, stream, talk, logLive, initialDoc, me]);
 
   // The waveform falls silent when the mic stops (no frames come to bring it down).
   useEffect(() => {
@@ -279,7 +326,7 @@ export function BoardPage() {
   return (
     <main id="main" aria-label={en.board.label} className="fixed inset-0">
       <BoardActions.Provider value={actions}>
-        <Tldraw licenseKey={licenseKey} persistenceKey="chalkify-board" shapeUtils={CHALK_SHAPE_UTILS} onMount={onMount} hideUi={clean} components={COMPONENTS}>
+        <Tldraw licenseKey={licenseKey} persistenceKey={boardKey(me?.id)} shapeUtils={CHALK_SHAPE_UTILS} onMount={onMount} hideUi={clean} components={COMPONENTS}>
           <ThinkingMark at={session.thinkingAt} />
           <LightBoard />
         </Tldraw>

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Rect } from "@contracts/types";
 import { CAMERA, CameraFollow, easeInOutCubic, frameAround, type CameraEditor } from "@/board/camera";
-import { fetchAsrToken, fetchInlinePack, fetchPack, postDecide, postResearch } from "@/board/client";
+import { fetchAsrToken, fetchInlinePack, fetchPack, postDecide, postResearch, whenSignedOut } from "@/board/client";
 import { Listener, micErrorState, statusFor, type StartCapture } from "@/board/listener";
 import { arrowRoom } from "@/board/compose";
 import { CLEAN, nextSlot, PLACE } from "@/board/place";
@@ -222,11 +222,27 @@ describe("client", () => {
     expect(await call(res(200, { plan: { steps: "x" } }))).toEqual({ ok: false, error: "failed" }); // not a plan
     expect(await call(res(200, { decision: {} }))).toEqual({ ok: false, error: "failed" }); // an old server's answer
     expect(await call(res(429, { error: "rate_limited" }))).toEqual({ ok: false, error: "limited" });
+    expect(await call(res(429, { error: "daily_limit", what: "decide" }))).toEqual({ ok: false, error: "quota" }); // this person's day is used up
     expect(await call(res(503, { error: "busy" }))).toEqual({ ok: false, error: "busy" });
     expect(await call(res(503, { error: "quota" }))).toEqual({ ok: false, error: "quota" });
     expect(await call(res(503, { error: "ai_not_configured" }))).toEqual({ ok: false, error: "failed" });
     expect(await call(res(500, "<html>"))).toEqual({ ok: false, error: "failed" });
     expect(await call(new Error("offline"))).toEqual({ ok: false, error: "failed" });
+  });
+  it("a 401 (session gone) goes to sign-in and back to this exact page; anything else stays", () => {
+    vi.stubGlobal("window", { location: { pathname: "/board", search: "?s=t1", assign: vi.fn() } });
+    try {
+      const go = vi.fn();
+      whenSignedOut(res(401, {}), go);
+      expect(go).toHaveBeenCalledWith("/sign-in?next=%2Fboard%3Fs%3Dt1");
+      whenSignedOut(res(200, {}), go);
+      whenSignedOut(res(429, {}), go);
+      expect(go).toHaveBeenCalledTimes(1);
+      whenSignedOut(res(401, {}));
+      expect(window.location.assign).toHaveBeenCalledWith("/sign-in?next=%2Fboard%3Fs%3Dt1");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
   it("fetchPack: the checked pack, or every problem the server listed, or why it could not ask", async () => {
     const ok = vi.fn(async () => Response.json({ name: "chalkify", product: "Chalkify", keyterms: ["zoom in"] }));

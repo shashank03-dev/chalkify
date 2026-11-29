@@ -3,7 +3,7 @@
 // change loop (3 rounds and an undo), an unconfirmed inference left out, a brief over 24 KB refused with the reason,
 // a broken pack refused by the server, aliases from the Mic check, the board running on the brief, the drawn-live log
 // offered after the talk, and a piece that doesn't fit the product warned about.
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./fixtures";
 import { aiShapes, draw, fakeDeepgram, mockRoutes, plan, say, type Ctx } from "./harness";
 import { applyEdits, draftToPack, type DemoForm } from "../../src/setup/demo";
 import { pdf } from "./files";
@@ -30,7 +30,7 @@ async function understood(page: Page, answer: () => unknown = () => DEMO()) {
   await page.route("**/api/setup/understand", (r) => r.fulfill({ json: answer() }));
 }
 async function typeScript(page: Page) {
-  await page.goto("/");
+  await page.goto("/start");
   await page.getByTestId("drop-text").fill("Chalkify demo for developers. The browser streams your voice to Deepgram. The app server asks Gemini what to draw. chalkify.app");
   await expect(page.getByTestId("drop-status")).toHaveText("Product demo: Chalkify · 4 parts");
   await expect(page.getByTestId("drop-pieces").getByRole("listitem")).toHaveText(["chalkify.app"]); // the site it will read
@@ -82,7 +82,7 @@ test("the brief in their brand colours; a 3-round change loop with an undo; an i
 
 test("a piece that doesn't fit the product is warned about in demo words", async ({ page }) => {
   await understood(page, () => DEMO({ warnings: [{ name: "holiday.pdf", why: "a beach holiday" }] }));
-  await page.goto("/");
+  await page.goto("/start");
   await page.getByTestId("drop-files").setInputFiles([{ name: "holiday.pdf", mimeType: "application/pdf", buffer: pdf("Beach days") }]);
   await expect(page.getByTestId("drop-warning")).toContainText("“holiday.pdf” seems to be about a beach holiday, not your product");
   await expect(page.getByTestId("drop-warning")).toContainText("can mess up your demo");
@@ -135,7 +135,7 @@ test("drawn live: what the board drew that the brief didn't have is logged durin
   await say(page, "We keep sessions in Redis behind a queue.");
   await expect.poll(() => aiShapes(page)).toHaveLength(1);
   await page.getByTestId("mic-toggle").click();
-  await page.goto("/");
+  await page.goto("/start");
   await expect(page.getByTestId("demo-live")).toContainText("Redis, from “We keep sessions in Redis behind a queue.”"); // the review opens itself
   await page.getByRole("button", { name: "Add to the brief" }).click();
   await expect(page.getByTestId("demo-live")).toContainText("Queue");

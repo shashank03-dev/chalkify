@@ -5,7 +5,7 @@
 // and audio/video sync at the markers (go: within 40 ms). Numbers go to test-results/spike-mp4.json.
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./fixtures";
 import { aiShapes, draw, fakeDeepgram, mockRoutes, plan, say, startListening } from "./harness";
 
 test.skip(!process.env.SPIKE, "the MP4 spike runs with SPIKE=1");

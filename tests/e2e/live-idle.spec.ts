@@ -1,6 +1,6 @@
 // Live: after 30 s of silence the speech socket sleeps (cost); the next sentence must wake it and still draw.
 // Run with LIVE=1 on macOS (real Deepgram + Gemini).
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures";
 import { canSay, idleWav } from "./audio";
 
 test.skip(!process.env.LIVE || !canSay, "live test: set LIVE=1 on macOS");

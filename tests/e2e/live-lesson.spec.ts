@@ -1,5 +1,5 @@
 // Live smoke: a lesson (see livePlayback.ts).
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures";
 import { canSay } from "./audio";
 import { log, playbackAndExport, wav } from "./livePlayback";
 import { pptx } from "./files";
@@ -11,7 +11,7 @@ test.use({ permissions: ["microphone"], launchOptions: { args: ["--use-fake-ui-f
 
 test("set up from dropped notes (a real deck, the real analysis), taught out loud: drawings, roadmap covered, recorded, played back, exported", async ({ page }) => {
   test.setTimeout(420_000);
-  await page.goto("/");
+  await page.goto("/start");
   await page.getByTestId("drop-text").fill("Water cycle lesson for Year 7, 15 minutes.");
   await page.getByTestId("drop-files").setInputFiles([{ name: "water-cycle.pptx", mimeType: "application/octet-stream", buffer: pptx(["Evaporation", "Condensation", "Precipitation"], "Start from a puddle drying in the sun") }]);
   await expect(page.getByTestId("drop-status")).toContainText("Lesson:", { timeout: 60_000 });

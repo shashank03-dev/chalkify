@@ -1,3 +1,5 @@
+import { app } from "@/server/app";
+import { gated } from "@/server/gate";
 import { appendFile, mkdir } from "node:fs/promises";
 import { RateLimiter } from "@/server/guard";
 import { type DecideLogEntry, type Env, GUARD, decideHandler } from "@/server/handlers";
@@ -15,6 +17,5 @@ const log = process.env.NODE_ENV === "production" ? undefined : (e: DecideLogEnt
   void mkdir("logs", { recursive: true }).then(() => appendFile("logs/decide.jsonl", JSON.stringify(e) + "\n")).catch(() => undefined);
 };
 
-export function POST(req: Request) {
-  return decideHandler(req, { env: process.env as Env, fetchFn: fetch, limiter, pool, packs, log });
-}
+// Signed-in only, within today's limit (src/server/gate.ts).
+export const POST = gated(() => app().gate, "decide", (req) => decideHandler(req, { env: process.env as Env, fetchFn: fetch, limiter, pool, packs, log }));

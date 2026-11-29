@@ -21,6 +21,7 @@ import {
 import { isDefaultName, lessonTitle, renamed, TITLE_MAX } from "@/board/lesson";
 import { BRAND } from "@/config/brand";
 import { talkOf } from "@/playback/media";
+import { Library } from "./Library";
 import { en } from "@/i18n/en";
 
 /** What the strip asks of the page: undo goes through the session, so it takes back the AI's last step like Z. */
@@ -145,6 +146,7 @@ export function LessonStrip() {
             </TldrawUiMenuGroup>
             <TldrawUiMenuGroup id="board-playback">
               <TldrawUiMenuItem id="playback" label={t.playback} onSelect={() => router.push(`/playback?s=${encodeURIComponent(talkOf(window.location.search, window.sessionStorage))}`)} />
+              <TldrawUiMenuItem id="account" label={t.account} onSelect={() => router.push("/account")} />
             </TldrawUiMenuGroup>
           </TldrawUiMenuContextProvider>
         </TldrawUiDropdownMenuContent>
@@ -155,6 +157,8 @@ export function LessonStrip() {
       <button type="button" onClick={actions.undo} aria-label={t.undo} title={t.undo} data-testid="strip-undo" className={iconBtn}>
         <Undo2 aria-hidden />
       </button>
+
+      <span className="relative inline-flex"><Library buttonClass={iconBtn} /></span>
 
       <button type="button" onClick={download} disabled={empty} aria-label={t.download} title={t.download} data-testid="strip-download" className={iconBtn + " disabled:pointer-events-none disabled:opacity-40"}>
         <Download aria-hidden />

@@ -1,0 +1,33 @@
+# Local stand-ins for production: Postgres 17 (Neon runs 17) and an S3 API (production is Cloudflare R2).
+# Dev and e2e use these; unit tests use PGlite and need neither.
+# Start: pnpm db:up   Stop: pnpm db:down   Data lives in named volumes; `docker compose ... down -v` wipes it.
+services:
+  postgres:
+    image: postgres:17.12-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: chalkify
+      POSTGRES_PASSWORD: chalkify
+      POSTGRES_DB: chalkify
+    ports:
+      - "127.0.0.1:54329:5432"
+    volumes:
+      - pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U chalkify -d chalkify"]
+      interval: 2s
+      retries: 30
+  s3:
+    image: adobe/s3mock:5.2.3
+    restart: unless-stopped
+    environment:
+      COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS: chalkify
+      COM_ADOBE_TESTING_S3MOCK_STORE_ROOT: /s3mockroot
+      COM_ADOBE_TESTING_S3MOCK_STORE_RETAIN_FILES_ON_EXIT: "true"
+    ports:
+      - "127.0.0.1:9191:9090"
+    volumes:
+      - s3:/s3mockroot
+volumes:
+  pg:
+  s3:

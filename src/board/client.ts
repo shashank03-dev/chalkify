@@ -6,8 +6,18 @@ import type { DemoLook } from "./session";
 import type { Plan } from "./plan";
 import type { DecideContext, DecideResult, TopicNotes } from "./types";
 
+/**
+ * A 401 means the session is gone (expired, signed out elsewhere, account deleted): go to sign-in and come back to
+ * this exact page. `go` is the browser's navigation; tests pass their own.
+ */
+export function whenSignedOut(res: Response, go: (to: string) => void = (to) => window.location.assign(to)): void {
+  if (res.status !== 401) return;
+  go(`/sign-in?next=${encodeURIComponent(window.location.pathname + window.location.search)}`);
+}
+
 export async function fetchAsrToken(f: typeof fetch = fetch): Promise<string> {
   const res = await f("/api/asr/token", { method: "POST" });
+  whenSignedOut(res);
   if (!res.ok) throw new Error(`asr token ${res.status}`);
   const body = (await res.json()) as { token?: string };
   if (!body.token) throw new Error("asr token missing");
@@ -100,7 +110,9 @@ export async function postDecide(ctx: DecideContext, f: typeof fetch = fetch): P
     const res = await f("/api/board/decide", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(ctx) });
     const body = (await res.json().catch(() => ({}))) as { plan?: Plan; ms?: number; error?: string };
     if (res.ok && body.plan && Array.isArray(body.plan.steps)) return { ok: true, plan: body.plan, ms: body.ms ?? 0 };
-    if (res.status === 429) return { ok: false, error: "limited" };
+    whenSignedOut(res);
+    // Today's limit for this person: like the model's own daily quota, it won't come back in seconds.
+    if (res.status === 429) return { ok: false, error: body.error === "daily_limit" ? "quota" : "limited" };
     return { ok: false, error: body.error === "busy" || body.error === "quota" ? body.error : "failed" };
   } catch {
     return { ok: false, error: "failed" };

@@ -1,7 +1,7 @@
 "use client";
 // Playback (spec section 7): a recorded talk plays back here, the voice with the board doing what it did, drawn by the
 // same renderer as the MP4 download (src/playback/frame.ts). The scrubber has the roadmap's topics; clicking a drawing
-// jumps to when it was said. Everything stays in this browser.
+// jumps to when it was said. Read from this browser, else from the account (a talk recorded on another device).
 import { Download, Pause, Play } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Tldraw, type Editor, type TLShapeId } from "tldraw";
@@ -10,6 +10,8 @@ import { CHALK_SHAPE_UTILS } from "@/canvas/shapes/ChalkShapes";
 import { clockOf } from "@/board/roadmap";
 import { timelineAudio } from "@/playback/audio";
 import { IdbChunks, type Header, type Timed } from "@/playback/chunks";
+import { CloudChunks, MirroredChunks } from "@/account/recordings";
+import { useMe } from "@/components/account/Me";
 import { exportSupport, exportVideo, VIDEO } from "@/playback/export";
 import { FrameRenderer, type Fallback } from "@/playback/frame";
 import { saidAt, topicMarkers } from "@/playback/player";
@@ -24,7 +26,8 @@ const reduced = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").ma
 interface Loaded { head: Header; events: Timed[]; audio: AudioBuffer | null; replay: Replay }
 
 export function PlaybackPage() {
-  const store = useMemo(() => new IdbChunks(), []);
+  const me = useMe();
+  const store = useMemo(() => (me ? new MirroredChunks(new IdbChunks(), new CloudChunks(me.id)) : new IdbChunks()), [me]);
   const [talks, setTalks] = useState<Header[] | null>(null);
   const [talk, setTalk] = useState<string | null>(() => new URLSearchParams(window.location.search).get("s"));
   const [rec, setRec] = useState<Loaded | "loading" | "failed" | null>(null);

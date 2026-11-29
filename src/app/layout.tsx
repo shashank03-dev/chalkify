@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Inter, JetBrains_Mono, Space_Grotesk } from "next/font/google";
 import { BRAND } from "@/config/brand";
+import { introScript } from "@/components/site/Intro";
 import { en } from "@/i18n/en";
 import "@/styles/theme.css";
 
@@ -24,7 +25,13 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`${inter.variable} ${space.variable} ${mono.variable}`}>
+    // Before first paint, <html> is marked when the landing's opening has played this visit (or motion is reduced), so
+    // it never flashes. The mark is made before React hydrates, so React must not treat it as a mismatch. The script
+    // lives here, not in the page: the root layout is never re-rendered on client navigation, a page would be.
+    <html lang="en" className={`${inter.variable} ${space.variable} ${mono.variable}`} suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: introScript }} />
+      </head>
       <body className="min-h-dvh overflow-hidden bg-paper text-ink">
         <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-surface focus:px-3 focus:py-2">
           {en.nav.skip}

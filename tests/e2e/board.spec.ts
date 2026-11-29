@@ -1,6 +1,6 @@
 // Deterministic end-to-end: real page, real tldraw, real shapes. Deepgram is a fake socket we script,
 // and the two API routes are answered by the test. No network, no keys.
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures";
 import { aiShapes, apart, block, blockItem, boxes, draw, fakeDeepgram, heading, inside, mockRoutes, pipeline, plan, say, startListening, type Ctx } from "./harness";
 
 // A fake mic device for every test (the blocked-mic test overrides getUserMedia itself).

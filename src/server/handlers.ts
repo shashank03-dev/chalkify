@@ -115,13 +115,16 @@ export async function decideHandler(req: Request, d: Deps): Promise<Response> {
   return json(200, { plan: r.plan, ms: r.ms, via: r.via });
 }
 
-/** Researched topics, kept a day (a topic is looked up once, however many boards announce it). */
+/**
+ * Researched topics, kept a day (a topic is looked up once, however many boards announce it). No notes is kept only
+ * 10 minutes: it can mean nothing was found, or that the model was too slow that once, which must not last a day.
+ */
 export class NotesCache {
   private m = new Map<string, { at: number; notes: TopicNotes | null }>();
-  constructor(private readonly now: () => number = Date.now, private readonly ttlMs = 24 * 3600_000, private readonly max = 100) {}
+  constructor(private readonly now: () => number = Date.now, private readonly ttlMs = 24 * 3600_000, private readonly max = 100, private readonly emptyMs = 10 * 60_000) {}
   get(topic: string): TopicNotes | null | undefined {
     const hit = this.m.get(topic.toLowerCase());
-    return hit && this.now() - hit.at < this.ttlMs ? hit.notes : undefined;
+    return hit && this.now() - hit.at < (hit.notes ? this.ttlMs : this.emptyMs) ? hit.notes : undefined;
   }
   set(topic: string, notes: TopicNotes | null) {
     if (this.m.size >= this.max) this.m.delete(this.m.keys().next().value!);

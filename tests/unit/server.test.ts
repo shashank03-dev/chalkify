@@ -218,7 +218,10 @@ describe("handlers", () => {
     research.mockResolvedValueOnce(null as never);
     expect(await (await post({ topic: "Nothing found" })).json()).toEqual({ notes: null });
     await post({ topic: "Nothing found" });
-    expect(research).toHaveBeenCalledTimes(3); // "nothing found" is remembered too
+    expect(research).toHaveBeenCalledTimes(3); // "nothing found" is remembered too, for a while
+    t += 11 * 60_000;
+    await post({ topic: "Nothing found" });
+    expect(research).toHaveBeenCalledTimes(4); // ...10 minutes only: it may have been a slow model, not nothing
     expect((await post({ topic: "x" })).status).toBe(400);
     expect((await post("{bad")).status).toBe(400);
     expect((await post({ topic: "Water" }, { ...d, env: { GEMINI_API_KEY: "g" } as typeof env })).status).toBe(503);

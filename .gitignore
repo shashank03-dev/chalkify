@@ -11,3 +11,6 @@ playwright-report/
 supabase/.temp/
 logs/
 docker/search/.env
+tests/e2e/.auth/
+.vercel
+.env*

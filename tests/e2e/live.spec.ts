@@ -1,6 +1,6 @@
 // Live end-to-end: a spoken lecture through Chromium's fake mic, real Deepgram and real Gemini.
 // Run with LIVE=1 (needs DEEPGRAM_API_KEY with the Member role and GEMINI_API_KEY in .env.local, macOS `say`).
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures";
 import { canSay, lectureWav } from "./audio";
 
 const log = (s: string) => process.stdout.write(`${s}\n`);

@@ -2,20 +2,23 @@
 // The signed-in home (/start), laid out like Despo's: a quiet sidebar (the mark, the one main action, the sections,
 // who is signed in) and the work on the right. Talks first, each opening its board; recordings beside them. A new
 // talk starts from "New talk" (/start/new), and a setup left half-done in this tab can be picked up again.
-import { Play, Plus, X } from "lucide-react";
+import { NotebookText, Play, Plus, X, Zap } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { RecordingRow, TalkRow } from "@/components/account/AccountPage";
 import { Logo } from "@/components/site/Logo";
 import { siteFonts } from "@/components/site/fonts";
+import { LOG_KEY, readLog, type LogEntry } from "@/board/talkLog";
 import { BOWL_KEY } from "@/setup/bowl";
+import { newSession } from "@/setup/lesson";
 import { en } from "@/i18n/en";
 
 const t = en.home, k = en.account.talkKinds;
 type Section = "talks" | "recordings";
 
-const when = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+/** One fixed format (not the reader's locale or zone): the server renders it, the browser must render the same. */
+const when = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 const noop = () => () => {};
 /** The setup draft in this tab, as stored (a string keeps the snapshot stable); null on the server. */
 const readDraft = () => { try { return window.sessionStorage.getItem(BOWL_KEY); } catch { return null; } };
@@ -49,6 +52,12 @@ export function Dashboard({ user, talks: initialTalks, recordings }: DashboardPr
     try { window.sessionStorage.removeItem(BOWL_KEY); } catch { /* setup starts fresh anyway when storage is blocked */ }
     router.push("/start/new");
   };
+  /** No prep: a fresh talk straight onto the board. */
+  const startBlank = () => {
+    try { window.sessionStorage.removeItem(BOWL_KEY); } catch { /* nothing to clear */ }
+    router.push(`/board?s=${encodeURIComponent(newSession())}`);
+  };
+  const [log, setLog] = useState<TalkRow | null>(null);
   const forget = async (id: string) => {
     const ok = await fetch(`/api/talks/${encodeURIComponent(id)}`, { method: "DELETE" }).then((r) => r.ok, () => false);
     setAsking(null);
@@ -71,6 +80,9 @@ export function Dashboard({ user, talks: initialTalks, recordings }: DashboardPr
         <button type="button" onClick={newTalk} data-testid="new-talk" className="s-key dash-new">
           <Plus aria-hidden className="size-4" strokeWidth={2} />{t.newTalk}
         </button>
+        <button type="button" onClick={startBlank} data-testid="start-blank" title={t.startBlankHint} className="dash-blank">
+          <Zap aria-hidden className="size-4" strokeWidth={1.8} />{t.startBlank}
+        </button>
         <nav aria-label={t.sections} className="dash-nav">
           {nav.map((n) => (
             <button key={n.id} type="button" aria-current={section === n.id ? "page" : undefined} onClick={() => setSection(n.id)} className="dash-tab">
@@ -88,7 +100,7 @@ export function Dashboard({ user, talks: initialTalks, recordings }: DashboardPr
         </Link>
       </aside>
 
-      <main id="main" className="min-w-0 px-4 pb-16 pt-2 sm:px-8 lg:px-10 lg:pt-10">
+      <main id="main" className="min-w-0 px-4 pb-36 pt-2 sm:px-8 lg:px-10 lg:pb-16 lg:pt-10">
         <header className="flex items-baseline gap-3 pb-5">
           <h1 className="text-[24px] font-medium tracking-[-0.02em] text-s-ink">{section === "talks" ? t.talks : t.recordings}</h1>
           <span className="text-[14px] tabular-nums text-s-faint">{section === "talks" ? talks.length : recordings.length}</span>
@@ -108,10 +120,17 @@ export function Dashboard({ user, talks: initialTalks, recordings }: DashboardPr
               <li key={x.id} className="dash-card">
                 <span className="dash-kind">{k[x.kind]}</span>
                 <Link href={`/board?s=${encodeURIComponent(x.id)}`} aria-label={t.open(x.title || k.board)} className="dash-title dash-stretch rounded-[20px]">{x.title || k.board}</Link>
-                <p className="mt-auto flex items-center gap-2 pt-4 text-[13px] text-s-muted">
+                {x.summary && x.summary.topics.length > 0 && (
+                  <p className="mt-2 line-clamp-2 text-[13px] leading-[1.45] text-s-ink-2">{x.summary.topics.join(" · ")}</p>
+                )}
+                <p className="mt-auto flex flex-wrap items-center gap-x-2 pt-4 text-[13px] text-s-muted">
                   {t.edited(when(x.updatedAt))}
+                  {!!x.summary?.drawn && <><span aria-hidden>·</span>{t.drawings(x.summary.drawn)}</>}
                   {recorded.has(x.id) && <><span aria-hidden>·</span>{t.recorded}</>}
                 </p>
+                {(!!x.summary?.drawn || !!x.summary?.topics.length) && (
+                  <button type="button" onClick={() => setLog(x)} className="dash-log"><NotebookText aria-hidden className="size-3.5" strokeWidth={1.8} />{t.seeLog}</button>
+                )}
                 {asking === x.id ? (
                   <div role="alertdialog" aria-label={t.removeAsk} className="dash-ask">
                     <p className="text-[13px] text-s-ink">{t.removeAsk}</p>
@@ -147,7 +166,58 @@ export function Dashboard({ user, talks: initialTalks, recordings }: DashboardPr
         )}
         {section === "recordings" && !recordings.length && <Empty title={t.noRecordings} hint={t.noRecordingsHint} />}
       </main>
+      {log && <TalkLog talk={log} onClose={() => setLog(null)} />}
     </div>
+  );
+}
+
+const clock = (ms: number) => new Date(ms).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+
+/** A talk's log: the topics it covered, then each line said with what was drawn for it. Loaded when opened. */
+function TalkLog({ talk, onClose }: { talk: TalkRow; onClose: () => void }) {
+  const [entries, setEntries] = useState<LogEntry[] | "failed" | null>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    dialog.current?.showModal();
+    let live = true;
+    fetch(`/api/talks/${encodeURIComponent(talk.id)}`)
+      .then((r) => (r.ok && r.status !== 204 ? r.json() : { keys: {} }))
+      .then((b: { keys?: Record<string, string> }) => { if (live) setEntries(readLog(b.keys?.[LOG_KEY(talk.id)])); }, () => { if (live) setEntries("failed"); });
+    return () => { live = false; };
+  }, [talk.id]);
+  const title = talk.title || k.board;
+  return (
+    <dialog ref={dialog} onClose={onClose} aria-labelledby="log-title" data-testid="talk-log" className="dash-dialog">
+      <div className="flex items-start justify-between gap-4 border-b border-s-line px-6 pb-4 pt-5">
+        <h2 id="log-title" className="text-[17px] font-medium text-s-ink">{t.logTitle(title)}</h2>
+        <button type="button" onClick={() => dialog.current?.close()} aria-label={t.closeLog} className="dash-x !static !opacity-100"><X aria-hidden className="size-4" strokeWidth={1.8} /></button>
+      </div>
+      <div className="max-h-[min(70dvh,640px)] overflow-y-auto px-6 pb-6 pt-4">
+        {!!talk.summary?.topics.length && (
+          <section aria-labelledby="log-covered" className="pb-4">
+            <h3 id="log-covered" className="pb-2 text-[12px] font-medium text-s-faint">{t.covered}</h3>
+            <ol className="flex flex-wrap gap-1.5">{talk.summary.topics.map((x, i) => <li key={i} className="rounded-full bg-s-sunk px-3 py-1 text-[13px] text-s-ink-2">{x}</li>)}</ol>
+          </section>
+        )}
+        <h3 className="pb-2 text-[12px] font-medium text-s-faint">{t.drawn}</h3>
+        {entries === null ? <p className="text-[14px] text-s-muted">{t.logLoading}</p>
+          : entries === "failed" ? <p role="alert" className="text-[14px] text-s-red">{t.logFailed}</p>
+          : entries.length === 0 ? <p className="text-[14px] text-s-muted">{t.logEmpty}</p>
+          : (
+            <ol className="flex flex-col">
+              {entries.map((e, i) => (
+                <li key={i} className="grid grid-cols-[64px_1fr] gap-3 border-t border-s-line py-3 first:border-t-0">
+                  <time className="pt-0.5 text-[12px] tabular-nums text-s-faint">{clock(e.at)}</time>
+                  <div className="min-w-0">
+                    <p className="text-[14px] leading-[1.45] text-s-ink">“{e.said}”</p>
+                    <p className="mt-1 text-[13px] text-s-muted">{e.drew.join(" · ")}</p>
+                  </div>
+                </li>
+              ))}
+            </ol>
+          )}
+      </div>
+    </dialog>
   );
 }
 

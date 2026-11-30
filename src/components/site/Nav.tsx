@@ -13,6 +13,7 @@ import { en } from "@/i18n/en";
 import { GLIDE, settled, stepSpring, type SpringState } from "@/site/spring";
 import { SITE_ROUTES } from "@/site/routes";
 import { Logo } from "./Logo";
+import { useSignedIn } from "./useSignedIn";
 
 const t = en.site.nav;
 const SECTIONS = t.links.map((l) => l.href.slice(1));
@@ -73,6 +74,8 @@ function ChipWords({ text, out = false }: { text: string; out?: boolean }) {
 
 export function Nav() {
   const [open, setOpen] = useState(false);
+  // Signed in: their picture and a way back to their talks, not Sign in / Start free. Hidden (space kept) while asking.
+  const me = useSignedIn();
   // True while the menu folds back into the keycap: only then (and while opening) does the shape animate its size.
   // Closed, it follows the chip's own glide exactly, so nothing inside is ever clipped.
   const [folding, setFolding] = useState(false);
@@ -225,16 +228,30 @@ export function Nav() {
               </nav>
               <div className="nav-panel-foot">
                 <span>{t.foot}</span>
-                <Link href={SITE_ROUTES.signIn} onClick={() => setMenu(false)} className="s-key">{t.start}</Link>
+                <Link href={me ? SITE_ROUTES.start : SITE_ROUTES.signIn} onClick={() => setMenu(false)} className="s-key">{me ? t.open : t.start}</Link>
               </div>
             </div>
           </div>
         </div>
 
-        <div className="nav-island hidden justify-self-end gap-1 p-[5px] min-[420px]:flex">
+        <div className="nav-island hidden justify-self-end gap-1 p-[5px] min-[420px]:flex" data-pending={me === undefined ? "" : undefined}>
           <span aria-hidden="true" className="s-glass" />
-          <span className="hidden sm:block"><Link href={SITE_ROUTES.signIn} className="s-nav-link">{t.signIn}</Link></span>
-          <Link href={SITE_ROUTES.signIn} className="s-key">{t.start}</Link>
+          {me ? (
+            <>
+              <Link href={SITE_ROUTES.account} aria-label={t.account(me.name)} title={me.name} className="nav-me">
+                {me.image
+                  // eslint-disable-next-line @next/next/no-img-element -- a Google avatar URL; next/image would need its host allow-listed for no gain
+                  ? <img src={me.image} alt="" referrerPolicy="no-referrer" className="size-8 rounded-full" />
+                  : <span aria-hidden className="grid size-8 place-items-center rounded-full bg-s-indigo-soft text-[14px] font-medium text-s-indigo">{me.name.slice(0, 1).toUpperCase()}</span>}
+              </Link>
+              <Link href={SITE_ROUTES.start} data-testid="nav-open" className="s-key">{t.open}</Link>
+            </>
+          ) : (
+            <>
+              <span className="hidden sm:block"><Link href={SITE_ROUTES.signIn} className="s-nav-link">{t.signIn}</Link></span>
+              <Link href={SITE_ROUTES.signIn} className="s-key">{t.start}</Link>
+            </>
+          )}
         </div>
       </div>
     </header>

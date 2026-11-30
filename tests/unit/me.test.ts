@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import type { SignedIn } from "@/server/auth";
 import * as schema from "@/server/db/schema";
 import { healthHandler } from "@/server/health";
-import { exportHandler, exportTables, kindHandler, kindOf, meHandler } from "@/server/me";
+import { exportHandler, exportTables, kindHandler, kindsOf, meHandler, parseKinds } from "@/server/me";
 import { METERED, Quota } from "@/server/quota";
 import { testDb } from "./testDb";
 
@@ -25,22 +25,30 @@ describe("/api/me", () => {
     const res = await meHandler(ada, { db, quota });
     expect(res.headers.get("cache-control")).toBe("no-store");
     const body = await res.json();
-    expect(body.user).toEqual({ ...ada, kind: null });
+    expect(body.user).toEqual({ ...ada, kinds: [] });
     expect(body.usage.decide).toEqual({ used: 1, limit: METERED.decide });
   });
 
-  it("sets what they use Chalkify for; anything else is refused and changes nothing", async () => {
+  it("sets what they use Chalkify for, any mix; anything else is refused and changes nothing", async () => {
     const { db } = await seeded();
-    expect(await (await kindHandler(post({ kind: "teacher" }), ada, { db })).json()).toEqual({ kind: "teacher" });
-    for (const bad of [{ kind: "admin" }, {}, "not json"]) expect((await kindHandler(post(bad), ada, { db })).status).toBe(400);
+    expect(await (await kindHandler(post({ kinds: ["demo", "teacher", "demo"] }), ada, { db })).json()).toEqual({ kinds: ["teacher", "demo"] });
+    for (const bad of [{ kinds: ["admin"] }, { kind: "teacher" }, {}, { kinds: ["teacher", "demo", "presenter", "teacher"] }, "not json"]) expect((await kindHandler(post(bad), ada, { db })).status).toBe(400);
     const [u1] = await db.select().from(schema.user).where(eq(schema.user.id, "u1"));
     const [u2] = await db.select().from(schema.user).where(eq(schema.user.id, "u2"));
-    expect([u1!.kind, u2!.kind]).toEqual(["teacher", null]);
-    // Read fresh, not from the session's cached copy; an unknown stored value or a missing person reads as none.
-    expect(await kindOf(db, "u1")).toBe("teacher");
-    expect((await (await meHandler(ada, { db, quota: new Quota(db, METERED) })).json()).user.kind).toBe("teacher");
+    expect([u1!.kind, u2!.kind]).toEqual(["teacher,demo", null]);
+    // Read fresh, not from the session's cached copy.
+    expect(await kindsOf(db, "u1")).toEqual(["teacher", "demo"]);
+    expect((await (await meHandler(ada, { db, quota: new Quota(db, METERED) })).json()).user.kinds).toEqual(["teacher", "demo"]);
+    // None at all is allowed (the teaching drawings are the default), stored as nothing.
+    expect(await (await kindHandler(post({ kinds: [] }), ada, { db })).json()).toEqual({ kinds: [] });
+    const [again] = await db.select().from(schema.user).where(eq(schema.user.id, "u1"));
+    expect(again!.kind).toBeNull();
+    // An older single value, an unknown one, or a missing person.
+    await db.update(schema.user).set({ kind: "presenter" }).where(eq(schema.user.id, "u2"));
+    expect(await kindsOf(db, "u2")).toEqual(["presenter"]);
     await db.update(schema.user).set({ kind: "admin" }).where(eq(schema.user.id, "u2"));
-    expect([await kindOf(db, "u2"), await kindOf(db, "nobody")]).toEqual([null, null]);
+    expect([await kindsOf(db, "u2"), await kindsOf(db, "nobody")]).toEqual([[], []]);
+    expect([parseKinds(null), parseKinds(""), parseKinds("demo,x,teacher")]).toEqual([[], [], ["teacher", "demo"]]);
   });
 });
 

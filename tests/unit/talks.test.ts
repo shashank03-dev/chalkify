@@ -43,6 +43,15 @@ describe("talks API", () => {
     const got = await (await getTalk(req("t1"), ada, { db })).json();
     expect(got).toEqual({ id: "t1", title: "Water", kind: "lesson", keys: { "chalkify:roadmap:t1": "{\"title\":\"Water\"}", "chalkify:pack:t1": "{}" }, updatedAt: "2026-11-29T10:00:00.000Z" });
     expect((await (await listTalks(ada, { db })).json()).talks.map((x: { id: string }) => x.id)).toEqual(["t2", "t1"]);
+    // The list says what each talk covered and drew (from its roadmap and log); a row saved with no keys says nothing.
+    await putTalk(put("t3", { title: "", kind: "board", keys: {
+      "chalkify:roadmap:t3": JSON.stringify({ title: "", items: [{ title: "Lava", state: "done" }] }),
+      "chalkify:log:t3": JSON.stringify([{ at: 1, said: "lava flows", drew: ["volcano", "lava"] }]),
+    } }), ada, { db }, now);
+    await db.insert(schema.talk).values({ userId: ada.id, id: "t4", title: "Old", kind: "board", data: {}, updatedAt: new Date("2020-01-01T00:00:00Z") });
+    const listed = (await (await listTalks(ada, { db })).json()).talks as { id: string; summary: unknown }[];
+    expect(listed.find((x) => x.id === "t3")!.summary).toEqual({ topics: ["Lava"], drawn: 2, first: "volcano" });
+    expect(listed.find((x) => x.id === "t4")!.summary).toEqual({ topics: [], drawn: 0, first: null });
     // Saving again replaces it.
     await putTalk(put("t1", { title: "Water 2", kind: "lesson", keys: {} }), ada, { db }, now);
     expect((await (await getTalk(req("t1"), ada, { db })).json()).title).toBe("Water 2");

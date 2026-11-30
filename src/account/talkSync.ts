@@ -3,6 +3,8 @@
 // browser last saw (the talk was carried on on another device). If both changed, this browser's copy wins on its
 // next save: last write wins, said plainly in README.
 
+import { LOG_KEY, summarize } from "@/board/talkLog";
+
 /** The slice of Storage this needs (sessionStorage and localStorage both are). */
 export interface KeyStore { getItem(k: string): string | null; setItem(k: string, v: string): void; removeItem(k: string): void }
 export interface Stores { session: KeyStore; local: KeyStore }
@@ -13,6 +15,7 @@ export const talkKeys = (t: string) => ({
   [`chalkify:notes:${t}`]: "session",
   [`chalkify:pack:${t}`]: "local",
   [`chalkify:live:${t}`]: "local",
+  [`chalkify:log:${t}`]: "local",
 }) as Record<string, keyof Stores>;
 
 /** What this browser last agreed with the account on, per talk: the account's time and the keys' fingerprint. */
@@ -39,12 +42,16 @@ export function fingerprint(keys: Record<string, string>): string {
   return `${text.length}:${(h >>> 0).toString(36)}`;
 }
 
-/** A name and kind for the talk list: the roadmap's title, else the demo's product, else "Untitled talk". */
+/**
+ * A name and kind for the talk list: the roadmap's title, else the demo's product, else (a talk given with no prep)
+ * the first topic it covered or the first thing it drew, else "Untitled talk".
+ */
 export function talkMeta(t: string, keys: Record<string, string>): { title: string; kind: "lesson" | "demo" | "board" } {
   const road = safe(() => JSON.parse(keys[`chalkify:roadmap:${t}`] ?? "null") as { title?: unknown } | null, null);
   const pack = safe(() => JSON.parse(keys[`chalkify:pack:${t}`] ?? "null") as { product?: { name?: unknown } } | null, null);
   const product = typeof pack?.product?.name === "string" ? pack.product.name : "";
-  const title = (typeof road?.title === "string" && road.title.trim()) || product || "Untitled talk";
+  const said = summarize(keys[`chalkify:roadmap:${t}`], keys[LOG_KEY(t)]);
+  const title = (typeof road?.title === "string" && road.title.trim()) || product || said.topics[0] || said.first || "Untitled talk";
   return { title: title.slice(0, 120), kind: pack ? "demo" : road ? "lesson" : "board" };
 }
 

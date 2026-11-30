@@ -5,9 +5,10 @@ import { z } from "zod";
 import type { SignedIn } from "./auth";
 import type { Db } from "./db/client";
 import { talk, user } from "./db/schema";
+import { LOG_KEY, summarize } from "@/board/talkLog";
 
 /** The keys a talk is made of, for talk `t` (see src/setup/bowl.ts, demo.ts, src/board/roadmapStore.ts). */
-export const TALK_KEYS = (t: string) => [`chalkify:roadmap:${t}`, `chalkify:notes:${t}`, `chalkify:pack:${t}`, `chalkify:live:${t}`];
+export const TALK_KEYS = (t: string) => [`chalkify:roadmap:${t}`, `chalkify:notes:${t}`, `chalkify:pack:${t}`, `chalkify:live:${t}`, `chalkify:log:${t}`];
 
 export const TALK_ID = /^[A-Za-z0-9_-]{1,80}$/;
 export const TALKS_MAX = 500;
@@ -24,11 +25,16 @@ const Body = z.object({
 
 const idOf = (req: Request) => decodeURIComponent(new URL(req.url).pathname.split("/").at(-1)!);
 
-/** GET /api/talks: their talks, newest first (id, title, kind, when). */
+/** GET /api/talks: their talks, newest first (id, title, kind, when, and what was covered and drawn). */
 export async function listTalks(who: SignedIn, d: { db: Db }): Promise<Response> {
-  const rows = await d.db.select({ id: talk.id, title: talk.title, kind: talk.kind, updatedAt: talk.updatedAt }).from(talk)
+  const rows = await d.db.select({ id: talk.id, title: talk.title, kind: talk.kind, data: talk.data, updatedAt: talk.updatedAt }).from(talk)
     .where(eq(talk.userId, who.id)).orderBy(desc(talk.updatedAt)).limit(TALKS_MAX);
-  return json(200, { talks: rows.map((r) => ({ ...r, updatedAt: r.updatedAt.toISOString() })) });
+  return json(200, {
+    talks: rows.map(({ data, ...r }) => {
+      const keys = (data as { keys?: Record<string, string> }).keys ?? {};
+      return { ...r, updatedAt: r.updatedAt.toISOString(), summary: summarize(keys[`chalkify:roadmap:${r.id}`], keys[LOG_KEY(r.id)]) };
+    }),
+  });
 }
 
 /** GET /api/talks/:id: one talk's keys, or 204 when the account has none yet (a new talk: not an error). */

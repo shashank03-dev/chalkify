@@ -37,8 +37,18 @@ export const STARTERS: Record<Kind, Starter[]> = {
   ],
 };
 
-/** The starter set for what they use Chalkify for; before they say, the teaching set. */
-export const startersFor = (kind: string | null): Starter[] => STARTERS[(kind as Kind) in STARTERS ? (kind as Kind) : "teacher"];
+/**
+ * The starter sets for what they use Chalkify for (any mix, in that order; before they say, the teaching set). A
+ * drawing in two sets is shown once, in the first.
+ */
+export function starterGroups(kinds: readonly string[] | null | undefined): { kind: Kind; starters: Starter[] }[] {
+  const picked = (Object.keys(STARTERS) as Kind[]).filter((k) => kinds?.includes(k));
+  const seen = new Set<string>();
+  return (picked.length ? picked : (["teacher"] as Kind[])).map((kind) => ({
+    kind,
+    starters: STARTERS[kind].filter((s) => !seen.has(s.key) && seen.add(s.key)),
+  }));
+}
 
 export interface Mine { id: string; name: string; aliases: string[]; version: number; preview: string | null; updatedAt: string }
 /** tldraw's copy of a selection (editor.getContentFromCurrentPage), as it pastes it back. */

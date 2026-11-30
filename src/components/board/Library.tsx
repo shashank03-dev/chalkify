@@ -6,7 +6,7 @@
 import { BookMarked, Undo2, X } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { createShapeId, useEditor, useValue, type TLContent, type TLShapePartial } from "tldraw";
-import { LibraryApi, newComponentId, previewSrc, startersFor, type Content, type Kind, type Mine, type Starter } from "@/account/library";
+import { LibraryApi, newComponentId, previewSrc, starterGroups, type Content, type Kind, type Mine, type Starter } from "@/account/library";
 import { resolveComponent } from "@/board/catalog";
 import { buildShape } from "@/board/tldrawPort";
 import { renderDoodle } from "@/library/doodles";
@@ -61,7 +61,7 @@ export function Library({ buttonClass }: { buttonClass: string }) {
   const api = useMemo(() => (me ? new LibraryApi(me.id) : null), [me]);
   const [open, setOpen] = useState(false);
   const [mine, setMine] = useState<Mine[] | null>(null);
-  const [kind, setKind] = useState<Kind | null>(null);
+  const [kinds, setKinds] = useState<Kind[]>([]);
   const [name, setName] = useState("");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
@@ -72,9 +72,9 @@ export function Library({ buttonClass }: { buttonClass: string }) {
 
   const load = useCallback(async () => {
     if (!api) return;
-    const [list, who] = await Promise.all([api.list().catch(() => [] as Mine[]), fetch("/api/me").then((r) => r.json(), () => null) as Promise<{ user?: { kind?: Kind | null } } | null>]);
+    const [list, who] = await Promise.all([api.list().catch(() => [] as Mine[]), fetch("/api/me").then((r) => r.json(), () => null) as Promise<{ user?: { kinds?: Kind[] } } | null>]);
     setMine(list);
-    setKind(who?.user?.kind ?? null);
+    setKinds(who?.user?.kinds ?? []);
   }, [api]);
 
   useEffect(() => {
@@ -173,7 +173,8 @@ export function Library({ buttonClass }: { buttonClass: string }) {
     }
   };
 
-  const starters = startersFor(kind);
+  const groups = useMemo(() => starterGroups(kinds), [kinds]);
+  const starters = useMemo(() => groups.flatMap((g) => g.starters), [groups]);
   // eslint-disable-next-line react-hooks/refs -- the drop listener reads the latest list and actions when it fires, not during render
   placeRef.current = { placeStarter, placeMine, starters, mine: mine ?? [] };
   const drag = (e: React.DragEvent<HTMLElement>, type: string, value: string) => {
@@ -228,21 +229,24 @@ export function Library({ buttonClass }: { buttonClass: string }) {
               ))}
             </ul>
 
-            <h3 className="pb-2 text-[12px] font-medium text-muted">{t.starter[kind ?? "teacher"]}</h3>
-            <ul data-testid="library-starters" className="grid grid-cols-3 gap-2">
-              {starters.map((s) => {
-                const art = arts.get(s.key);
-                return (
-                  <li key={s.key}>
-                    <button type="button" draggable onDragStart={(e) => drag(e, DRAG_STARTER, s.key)} onClick={() => placeStarter(s)} title={s.title} className={tile}>
-                      {/* Our own renderer's drawing (never user content), shown as the thing itself. */}
-                      <span data-art aria-hidden className="lib-art" dangerouslySetInnerHTML={{ __html: art ?? "" }} />
-                      <span className="lib-name">{s.title}</span>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
+            <div data-testid="library-starters" className="flex flex-col gap-4">
+              {groups.map((g) => (
+                <section key={g.kind} aria-labelledby={`${id}-${g.kind}`}>
+                  <h3 id={`${id}-${g.kind}`} className="pb-2 text-[12px] font-medium text-muted">{t.starter[g.kind]}</h3>
+                  <ul className="grid grid-cols-3 gap-2">
+                    {g.starters.map((s) => (
+                      <li key={s.key}>
+                        <button type="button" draggable onDragStart={(e) => drag(e, DRAG_STARTER, s.key)} onClick={() => placeStarter(s)} title={s.title} className={tile}>
+                          {/* Our own renderer's drawing (never user content), shown as the thing itself. */}
+                          <span data-art aria-hidden className="lib-art" dangerouslySetInnerHTML={{ __html: arts.get(s.key) ?? "" }} />
+                          <span className="lib-name">{s.title}</span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              ))}
+            </div>
           </div>
         </div>
       )}

@@ -1,10 +1,10 @@
 "use client";
 // The account page: who you are, what you use Chalkify for (your starter drawings), today's use against the daily
 // limits, and your data: download it, sign out, delete it. Same look as the site (light, one card per group).
-import { ArrowLeft, Download, LogOut, Trash2, X } from "lucide-react";
+import { ArrowLeft, Check, Download, LogOut, Trash2, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { browserData, release } from "@/account/local";
 import { authClient } from "@/auth/client";
 import { signInWithGoogle } from "@/auth/google";
@@ -16,19 +16,20 @@ const t = en.account;
 type Kind = keyof typeof t.kinds;
 type Usage = Record<keyof typeof t.usage, { used: number; limit: number }>;
 
-export interface TalkRow { id: string; title: string; kind: keyof typeof t.talkKinds; updatedAt: string }
+export interface TalkRow { id: string; title: string; kind: keyof typeof t.talkKinds; updatedAt: string; summary?: { topics: string[]; drawn: number; first: string | null } }
 
 export interface RecordingRow { talk: string; startedAt: number; durationMs: number; bytes: number }
 
 export interface AccountProps {
-  user: { id: string; name: string; email: string; image: string | null; kind: string | null };
+  user: { id: string; name: string; email: string; image: string | null; kinds: string[] };
   usage: Usage;
   talks: TalkRow[];
   recordings: RecordingRow[];
   storage: { used: number; limit: number };
 }
 
-const when = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+/** One fixed format (not the reader's locale or zone): the server renders it, the browser must render the same. */
+const when = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 
 const card = "rounded-[24px] border border-s-line bg-s-card p-6 sm:p-7";
 const h2 = "text-[15px] font-medium text-s-ink";
@@ -49,18 +50,28 @@ export function AccountPage({ user, usage, talks: initialTalks, recordings: init
   };
   const router = useRouter();
   const leave = () => { router.replace("/"); router.refresh(); };
-  const [kind, setKind] = useState<Kind | null>((user.kind as Kind | null) ?? null);
+  const [kinds, setKinds] = useState<Kind[]>(() => user.kinds.filter((k): k is Kind => k in t.kinds));
   const [kindNote, setKindNote] = useState("");
   const [out, setOut] = useState(false);
   const [del, setDel] = useState<"idle" | "ask" | "busy" | "fresh" | "failed">("idle");
 
-  const pick = async (k: Kind) => {
-    const before = kind;
-    setKind(k);
+  // Saves go one after another, each sending the set as it is by then, so quick presses can't land out of order.
+  const saving = useRef(Promise.resolve());
+  const latest = useRef(kinds);
+  const saved = useRef(kinds);
+  /** Any mix: each press adds or takes away one, saved whole (and put back to the last saved set if it fails). */
+  const toggle = (k: Kind) => {
+    const next = latest.current.includes(k) ? latest.current.filter((x) => x !== k) : [...latest.current, k];
+    latest.current = next;
+    setKinds(next);
     setKindNote("");
-    const ok = await fetch("/api/me/kind", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind: k }) }).then((r) => r.ok, () => false);
-    if (ok) setKindNote(t.saved);
-    else { setKind(before); setKindNote(t.failed); }
+    saving.current = saving.current.then(async () => {
+      const want = latest.current;
+      if (want === saved.current) return;
+      const ok = await fetch("/api/me/kind", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kinds: want }) }).then((r) => r.ok, () => false);
+      if (ok) { saved.current = want; if (latest.current === want) setKindNote(t.saved); }
+      else { latest.current = saved.current; setKinds(saved.current); setKindNote(t.failed); }
+    });
   };
 
   const signOut = async () => {
@@ -112,10 +123,11 @@ export function AccountPage({ user, usage, talks: initialTalks, recordings: init
             <p role="status" className="text-[13px] text-s-muted">{kindNote}</p>
           </div>
           <p className="mt-1 text-[14px] text-s-muted">{t.useHint}</p>
-          <div role="radiogroup" aria-labelledby="use" className="mt-4 grid gap-2 sm:grid-cols-3">
+          <div role="group" aria-labelledby="use" className="mt-4 grid gap-2 sm:grid-cols-3">
             {(Object.keys(t.kinds) as Kind[]).map((k) => (
-              <button key={k} type="button" role="radio" aria-checked={kind === k} onClick={() => kind !== k && pick(k)}
-                className="h-12 rounded-2xl border border-s-line text-[14.5px] font-medium text-s-ink transition-colors duration-150 hover:bg-[#f7f6f3] aria-checked:border-s-indigo aria-checked:bg-s-indigo-soft aria-checked:text-s-indigo">
+              <button key={k} type="button" aria-pressed={kinds.includes(k)} onClick={() => toggle(k)}
+                className="flex h-12 items-center justify-center gap-2 rounded-2xl border border-s-line text-[14.5px] font-medium text-s-ink transition-colors duration-150 hover:bg-[#f7f6f3] aria-pressed:border-s-indigo aria-pressed:bg-s-indigo-soft aria-pressed:text-s-indigo">
+                <Check aria-hidden className="size-4 opacity-0 transition-opacity duration-150 [[aria-pressed=true]>&]:opacity-100" strokeWidth={2.2} />
                 {t.kinds[k]}
               </button>
             ))}
@@ -131,7 +143,7 @@ export function AccountPage({ user, usage, talks: initialTalks, recordings: init
                 {talks.map((x) => (
                   <li key={x.id} className="flex items-center gap-3 py-2.5">
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-[14.5px] text-s-ink">{x.title}</p>
+                      <p className="truncate text-[14.5px] text-s-ink">{x.title || t.talkKinds.board}</p>
                       <p className="text-[13px] text-s-muted">{t.talkKinds[x.kind]} · {when(x.updatedAt)}</p>
                     </div>
                     <Link href={`/board?s=${encodeURIComponent(x.id)}`} className="h-9 rounded-3xl border border-s-line px-4 text-[14px] font-medium leading-9 text-s-ink transition-colors duration-150 hover:bg-[#f4f3f0]">{t.open}</Link>

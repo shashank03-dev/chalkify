@@ -17,7 +17,8 @@ interface Open { shape: TLShape; boxes: Box[]; first: string }
 /** Where each word is drawn on screen: its handwritten label (`g[data-label]` with the word as its text). */
 function boxesFor(shape: TLShape, words: Word[], under: DOMRect): Box[] {
   const el = domShapeElement(shape.id);
-  const labels = el ? [...el.querySelectorAll<SVGGElement>("g[data-label][font-size]")] : [];
+  // Only the boil frame on screen now: the others are the same words, hidden, with no size.
+  const labels = el ? [...el.querySelectorAll<SVGGElement>("g[data-label][font-size]")].filter((g) => g.getBoundingClientRect().width > 0) : [];
   const used = new Set<SVGGElement>();
   let stack = 0;
   const found = words.map((word) => {

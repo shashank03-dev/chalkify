@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { LibraryApi, newComponentId, previewSrc, STARTERS, startersFor } from "@/account/library";
+import { LibraryApi, newComponentId, previewSrc, starterGroups, STARTERS } from "@/account/library";
 import { resolveComponent } from "@/board/catalog";
 import { DOODLES } from "@/library/doodles";
 import { ICON_IDS } from "@/library/icons";
@@ -33,11 +33,17 @@ describe("starter library", () => {
       }
     }
   });
-  it("is picked by what they use Chalkify for; before they say, the teaching set", () => {
-    expect(startersFor("demo")).toBe(STARTERS.demo);
-    expect(startersFor("presenter")).toBe(STARTERS.presenter);
-    expect(startersFor(null)).toBe(STARTERS.teacher);
-    expect(startersFor("admin")).toBe(STARTERS.teacher);
+  it("is picked by what they use Chalkify for, any mix, each drawing once; before they say, the teaching set", () => {
+    expect(starterGroups(["demo"])).toEqual([{ kind: "demo", starters: STARTERS.demo }]);
+    expect(starterGroups(null)).toEqual([{ kind: "teacher", starters: STARTERS.teacher }]);
+    expect(starterGroups(["admin"])).toEqual([{ kind: "teacher", starters: STARTERS.teacher }]);
+    const both = starterGroups(["demo", "presenter"]);
+    expect(both.map((g) => g.kind)).toEqual(["presenter", "demo"]);
+    const keys = both.flatMap((g) => g.starters.map((s) => s.key));
+    expect(new Set(keys).size).toBe(keys.length);
+    // "Note with arrow" is in both sets: shown once, under the first.
+    expect(both[0]!.starters.some((s) => s.key === "d:arrow-callout")).toBe(true);
+    expect(both[1]!.starters.some((s) => s.key === "d:arrow-callout")).toBe(false);
   });
   it("previews are image sources (data: URIs), never markup; new ids fit the API", () => {
     expect(previewSrc("<svg onload='x'>")).toBe("data:image/svg+xml;charset=utf-8,%3Csvg%20onload%3D'x'%3E");

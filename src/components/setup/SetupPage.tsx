@@ -179,7 +179,7 @@ export function SetupPage() {
         <button type="button" onClick={go} data-testid="setup-open" className="s-key setup-go">
           {t.go}<ArrowRight aria-hidden className="size-4" strokeWidth={2} />
         </button>
-        <p className="text-[14px] text-s-muted">{t.goHint}</p>
+        <p className="text-[14px] text-s-muted">{b.pieces.length || typed.trim() ? t.goHint : t.goHintEmpty}</p>
       </div>
 
       {u && <Review bowl={b} setBowl={setB} />}

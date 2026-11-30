@@ -85,15 +85,21 @@ test.describe("signed in", () => {
     await expect(page).toHaveURL("/start");
   });
 
-  test("the account shows who they are and today's use; what they use it for is saved and stays after a reload", async ({ page, context }) => {
+  test("the account shows who they are and today's use; what they use it for (any mix) is saved and stays after a reload", async ({ page, context }) => {
     await own(context, "kind");
     await page.goto("/account");
     await expect(page.getByText(/^Temp kind$/)).toBeVisible();
-    await expect(page.getByRole("radio", { checked: true })).toHaveCount(0);
-    await page.getByRole("radio", { name: "Product demos" }).click();
+    await expect(page.getByRole("button", { pressed: true })).toHaveCount(0);
+    // Any mix: two picked, both kept after a reload.
+    await page.getByRole("button", { name: "Product demos" }).click();
     await expect(page.getByRole("status")).toHaveText("Saved");
+    const second = page.waitForResponse((r) => r.url().endsWith("/api/me/kind") && r.request().postData()!.includes("teacher"));
+    await page.getByRole("button", { name: "Teaching" }).click();
+    await second;
     await page.reload();
-    await expect(page.getByRole("radio", { name: "Product demos" })).toHaveAttribute("aria-checked", "true");
+    await expect(page.getByRole("button", { name: "Product demos" })).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByRole("button", { name: "Teaching" })).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByRole("button", { name: "Talks", exact: true })).toHaveAttribute("aria-pressed", "false");
     await expect(page.getByText("Drawings asked")).toBeVisible();
     await expect(page.getByText(/^0 of 3000$/)).toBeVisible();
     expect(await axe(page)).toEqual([]);

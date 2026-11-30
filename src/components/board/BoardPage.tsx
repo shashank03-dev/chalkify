@@ -33,6 +33,7 @@ import { BoardActions, LessonStrip, LightBoard } from "./LessonStrip";
 import { ThinkingMark } from "./ThinkingMark";
 import { RoadmapSection } from "./RoadmapSection";
 import { SidePanel } from "./SidePanel";
+import { logActivity } from "@/board/talkLog";
 
 const licenseKey = process.env.NEXT_PUBLIC_TLDRAW_LICENSE_KEY;
 /**
@@ -290,6 +291,11 @@ export function BoardPage({ initialDoc }: { initialDoc?: { document: unknown; ve
     const t = setTimeout(() => setNotice((n) => (n === text ? null : n)), NOTICE_MS);
     return () => clearTimeout(t);
   }, [session.notice, session.noticeId]);
+
+  // What was taught: every line the board drew or built on for, kept with the talk (prepared or not).
+  useEffect(() => {
+    if (session.activity) logActivity(window.localStorage, talk, session.activity, Date.now());
+  }, [session.activity, talk]);
 
   // Z. Capture phase, so Z undoes the last AI drawing instead of picking tldraw's zoom tool.
   useEffect(() => {

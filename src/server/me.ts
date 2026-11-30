@@ -9,7 +9,7 @@ import type { Db } from "./db/client";
 import * as schema from "./db/schema";
 import type { Quota } from "./quota";
 
-/** What a person uses Chalkify for; picks their starter library. */
+/** What a person uses Chalkify for (any mix); picks their starter library. */
 export const KINDS = ["teacher", "presenter", "demo"] as const;
 export type Kind = (typeof KINDS)[number];
 
@@ -20,23 +20,30 @@ const json = (status: number, body: unknown, headers: Record<string, string> = {
 
 /** GET /api/me */
 export async function meHandler(who: SignedIn, d: MeDeps): Promise<Response> {
-  return json(200, { user: { ...who, kind: await kindOf(d.db, who.id) }, usage: await d.quota.today(who.id) });
+  return json(200, { user: { ...who, kinds: await kindsOf(d.db, who.id) }, usage: await d.quota.today(who.id) });
 }
 
-/** What they use Chalkify for, read fresh (the session's copy is cached up to 5 minutes). */
-export async function kindOf(db: Db, userId: string): Promise<Kind | null> {
+/**
+ * What they use Chalkify for, any mix (stored as "teacher,demo" in the one column; an older single value reads the
+ * same way). Known kinds only, each once, in KINDS order.
+ */
+export const parseKinds = (v: string | null | undefined): Kind[] => KINDS.filter((k) => (v ?? "").split(",").includes(k));
+
+/** Read fresh (the session's copy is cached up to 5 minutes). */
+export async function kindsOf(db: Db, userId: string): Promise<Kind[]> {
   const [row] = await db.select({ kind: schema.user.kind }).from(schema.user).where(eq(schema.user.id, userId));
-  return (KINDS as readonly string[]).includes(row?.kind ?? "") ? (row!.kind as Kind) : null;
+  return parseKinds(row?.kind);
 }
 
-const KindBody = z.object({ kind: z.enum(KINDS) });
+const KindsBody = z.object({ kinds: z.array(z.enum(KINDS)).max(KINDS.length) });
 
-/** POST /api/me/kind {kind} */
+/** POST /api/me/kind {kinds}: the whole set (none is allowed: the teaching drawings are the default). */
 export async function kindHandler(req: Request, who: SignedIn, d: Pick<MeDeps, "db">): Promise<Response> {
-  const body = KindBody.safeParse(await req.json().catch(() => null));
+  const body = KindsBody.safeParse(await req.json().catch(() => null));
   if (!body.success) return json(400, { error: "bad_request" });
-  await d.db.update(schema.user).set({ kind: body.data.kind, updatedAt: new Date() }).where(eq(schema.user.id, who.id));
-  return json(200, { kind: body.data.kind });
+  const kinds = parseKinds(body.data.kinds.join(","));
+  await d.db.update(schema.user).set({ kind: kinds.length ? kinds.join(",") : null, updatedAt: new Date() }).where(eq(schema.user.id, who.id));
+  return json(200, { kinds });
 }
 
 /**

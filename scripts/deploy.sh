@@ -27,12 +27,13 @@ pnpm -s test:coverage >/dev/null || fail "unit tests or coverage (run: pnpm test
 echo "lint, types, tests and coverage pass"
 
 step "Live build now (to roll back to)"
-before=$($VERCEL inspect "${LIVE#https://}" 2>&1 | awk '$1=="url"{print $2; exit}')
+# awk reads to the end (an early exit would break the pipe and stop the script with no message).
+before=$($VERCEL inspect "${LIVE#https://}" 2>&1 | awk '$1=="url" && !u {u=$2} END {print u}' || true)
 [[ -n "$before" ]] && echo "$before" || echo "none (first deploy)"
 
 step "Build on Vercel, not live yet"
 out=$($VERCEL deploy --prod --skip-domain --yes 2>&1) || { echo "$out" | tail -20; fail "the Vercel build failed. Nothing changed for users."; }
-url=$(echo "$out" | grep -oE 'https://chalkify-[a-z0-9]+-[a-z0-9-]+\.vercel\.app' | head -n 1)
+url=$(grep -oE 'https://chalkify-[a-z0-9]+-[a-z0-9-]+\.vercel\.app' <<<"$out" | sed -n 1p || true)
 [[ -n "$url" ]] || { echo "$out" | tail -20; fail "could not read the new build's URL. Nothing changed for users."; }
 echo "$url"
 

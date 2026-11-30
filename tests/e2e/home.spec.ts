@@ -1,0 +1,69 @@
+// The signed-in home (/start): talks first, a new talk from "New talk"; and on the board, the library's drawings
+// dragged onto the board and their words fixed right on the drawing.
+import { expect, test } from "./fixtures";
+
+test("home: no talks says how to start; New talk opens setup fresh; a talk opens its board; remove asks first", async ({ page }) => {
+  await page.goto("/start");
+  await expect(page.getByRole("heading", { name: "Talks" })).toBeVisible();
+  await expect(page.getByText("No talks yet")).toBeVisible();
+  await page.getByTestId("new-talk").click();
+  await expect(page).toHaveURL("/start/new");
+  await expect(page.getByTestId("drop-zone")).toBeVisible();
+
+  // Something typed is a draft: home offers it back.
+  await page.getByTestId("drop-text").fill("The water cycle for year 7");
+  await expect.poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem("chalkify:setup") ?? "{}").pieces?.length ?? 0)).toBeGreaterThan(0);
+  await page.getByRole("link", { name: "Your talks" }).click();
+  await expect(page.getByText("Unfinished setup")).toBeVisible();
+  await page.getByRole("link", { name: /Carry on/ }).click();
+  await expect(page.getByTestId("drop-text")).toHaveValue("The water cycle for year 7");
+
+  // A saved talk shows on home, opens its board, and is removed only after asking.
+  const r = await page.request.put("/api/talks/t-home", { data: { title: "Volcanoes", kind: "lesson", keys: {} } });
+  expect(r.ok()).toBe(true);
+  await page.goto("/start");
+  const talks = page.getByTestId("talks");
+  await expect(talks.getByRole("link", { name: "Open Volcanoes" })).toHaveAttribute("href", "/board?s=t-home");
+  await talks.getByRole("button", { name: "Remove Volcanoes" }).click();
+  await talks.getByRole("button", { name: "Keep it" }).click();
+  await expect(talks.getByRole("link", { name: "Open Volcanoes" })).toBeVisible();
+  await talks.getByRole("button", { name: "Remove Volcanoes" }).click();
+  await talks.getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(talks.getByRole("link", { name: "Open Volcanoes" })).toHaveCount(0);
+
+  await page.getByRole("button", { name: /Recordings/ }).click();
+  await expect(page.getByText("No recordings yet")).toBeVisible();
+});
+
+test("old board links on /start still go to the board", async ({ page }) => {
+  await page.goto("/start?clean");
+  await expect(page).toHaveURL(/\/board\?clean$/);
+});
+
+test("library: a drawing dragged onto the board lands where it is dropped; double-click its word to change it", async ({ page, browserName }) => {
+  test.skip(browserName !== "chromium", "HTML5 drag from the page is only driven reliably in Chromium");
+  await page.goto("/board?s=lib-drag");
+  await page.getByTestId("library-open").click();
+  const tile = page.getByTestId("library-starters").getByRole("button", { name: "Plant cell" });
+  await expect(tile.locator("svg")).toBeVisible();
+  const view = page.viewportSize()!;
+  await tile.dragTo(page.locator(".tl-canvas"), { targetPosition: { x: view.width - 360, y: view.height / 2 } });
+  await expect(page.getByTestId("library").getByRole("status")).toHaveText("Placed Plant cell");
+  await page.getByRole("button", { name: "Close the library" }).click();
+
+  // The drawing's labels don't take pointer events themselves (the board under them does): click where they are.
+  await page.locator('.tl-shape g[data-label="chloroplast"][font-size]').first().dblclick({ force: true });
+  await expect(page.locator(".canvas-words input").first()).toBeVisible();
+  await expect(page.locator(".canvas-words input:focus")).toHaveValue("chloroplast");
+  await page.keyboard.type("chloroplasts");
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("canvas-words")).toHaveCount(0);
+  await expect(page.locator('.tl-shape g[data-label="chloroplasts"]').first()).toBeAttached();
+
+  // Escape leaves it as it was.
+  await page.locator('.tl-shape g[data-label="nucleus"][font-size]').first().dblclick({ force: true });
+  await page.keyboard.type("zzz");
+  await page.keyboard.press("Escape");
+  await expect(page.locator('.tl-shape g[data-label="nucleus"]').first()).toBeAttached();
+  await expect(page.locator('.tl-shape g[data-label="zzz"]')).toHaveCount(0);
+});

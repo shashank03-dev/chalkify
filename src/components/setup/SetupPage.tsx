@@ -4,10 +4,12 @@
 // understood by the model in the background (lesson or product demo, its points, what to draw, their brand), and a
 // piece that doesn't belong gets a warning first. Go always works: an analysis still running finishes on the board.
 // What they want to check or change is one tap away, folded under the summary. A refresh keeps everything.
-import { FileUp, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, FileText, Paperclip, X } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { BRAND } from "@/config/brand";
+import { Logo } from "@/components/site/Logo";
+import { siteFonts } from "@/components/site/fonts";
 import { addPieces, keep, loadBowl, openBoard, removePiece, saveBowl, setResult, toSend, warnings, type Bowl } from "@/setup/bowl";
 import { newBudget } from "@/setup/unzip";
 import { readFile, typedPieces, type Piece, type Refused } from "@/setup/drop";
@@ -108,14 +110,19 @@ export function SetupPage() {
     : u?.kind === "demo" && u.demo ? t.demoLine(u.title, u.demo.pack.system?.parts.length ?? 0) : t.dropHint;
 
   return (
-    <main id="main" className="mx-auto flex min-h-screen w-full max-w-2xl flex-col gap-5 px-4 py-10 text-ink sm:py-16">
-      <header className="flex flex-col gap-3">
-        <p className="flex items-center gap-2 text-sm text-muted">
-          <span aria-hidden className="grid size-7 place-items-center rounded-full bg-primary-solid font-display text-[13px] font-semibold text-on-primary">{BRAND.name[0]}</span>
-          {BRAND.name}
-        </p>
-        <h1 className="font-display text-2xl font-semibold sm:text-3xl">{t.title}</h1>
-      </header>
+    <div data-site className={`${siteFonts} min-h-dvh`}>
+    <header className="mx-auto flex w-full max-w-[720px] items-center justify-between px-4 pt-5 sm:px-6">
+      <Link href="/" aria-label={en.site.home} className="inline-flex rounded-[10px] pl-1"><Logo /></Link>
+      <Link href="/start" className="flex items-center gap-1.5 rounded-lg text-[14px] text-s-muted motion-safe:transition-colors motion-safe:duration-150 hover:text-s-ink">
+        <ArrowLeft aria-hidden className="size-4" strokeWidth={1.8} />{t.back}
+      </Link>
+    </header>
+    <main id="main" className="mx-auto flex w-full max-w-[720px] flex-col gap-5 px-4 pb-20 pt-10 sm:px-6 sm:pt-16">
+      <div className="flex flex-col gap-3">
+        <p className="s-eyebrow">{t.eyebrow}</p>
+        <h1 className="setup-title">{t.title}</h1>
+        <p className="max-w-[52ch] text-[16px] leading-[1.5] text-s-muted">{t.lede}</p>
+      </div>
 
       <div
         data-testid="drop-zone"
@@ -123,7 +130,7 @@ export function SetupPage() {
         onDragOver={(e) => { e.preventDefault(); setOver(true); }}
         onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(false); }}
         onDrop={(e) => { e.preventDefault(); setOver(false); const fs = [...e.dataTransfer.files]; if (fs.length) void addFiles(fs); else { const text = e.dataTransfer.getData("text"); if (text) setTyped((x) => `${x}\n${text}`.trim()); } }}
-        className="relative flex flex-col gap-3 rounded-3xl border-2 border-dashed border-border bg-surface p-4 motion-safe:transition-colors motion-safe:duration-150 focus-within:border-primary data-[over]:border-primary data-[over]:bg-surface-2 sm:p-5"
+        className="composer"
       >
         <textarea
           aria-label={t.yourTalk}
@@ -131,23 +138,23 @@ export function SetupPage() {
           value={typed}
           onChange={(e) => setTyped(e.target.value.slice(0, 12_000))}
           placeholder={t.drop}
-          rows={5}
-          className="min-h-32 w-full resize-y bg-transparent text-base text-ink outline-none placeholder:text-muted"
+          rows={4}
+          className="composer-text"
         />
-        {over && <p aria-hidden className="pointer-events-none absolute inset-0 grid place-items-center rounded-3xl text-sm font-medium text-primary">{t.dropHere}</p>}
-        <div className="flex flex-wrap items-center gap-2">
-          <button type="button" onClick={() => fileInput.current?.click()} data-testid="drop-add"
-            className="inline-flex h-9 items-center gap-2 rounded-full border border-border bg-surface px-4 text-sm font-medium text-ink motion-safe:transition-colors motion-safe:duration-150 hover:bg-surface-2 [&_svg]:size-4">
-            <FileUp aria-hidden />{t.addFiles}
+        {over && <p aria-hidden className="composer-over">{t.dropHere}</p>}
+        <div className="composer-bar">
+          <button type="button" onClick={() => fileInput.current?.click()} data-testid="drop-add" className="composer-add">
+            <Paperclip aria-hidden className="size-4" strokeWidth={1.8} />{t.addFiles}
           </button>
           <input ref={fileInput} type="file" multiple hidden data-testid="drop-files" accept=".pptx,.docx,.pdf,.txt,.md,.markdown,.csv,.json,.html,.htm,.svg,.zip,.ppt,.doc,.key"
             onChange={(e) => { void addFiles([...(e.target.files ?? [])]); e.target.value = ""; }} />
           {files.length > 0 && (
             <ul aria-label={t.yourTalk} data-testid="drop-pieces" className="contents">
               {files.map((p) => (
-                <li key={p.id} className="inline-flex h-9 max-w-full items-center gap-1 rounded-full bg-surface-2 pl-3 pr-1 text-sm text-ink">
+                <li key={p.id} className="composer-chip">
+                  <FileText aria-hidden className="size-3.5 shrink-0 text-s-faint" strokeWidth={1.8} />
                   <span className="min-w-0 truncate">{kindLabel(p)}</span>
-                  <button type="button" onClick={() => remove(p)} aria-label={t.remove(kindLabel(p))} className="grid size-7 shrink-0 place-items-center rounded-full text-muted hover:bg-surface hover:text-ink [&_svg]:size-3.5"><X aria-hidden /></button>
+                  <button type="button" onClick={() => remove(p)} aria-label={t.remove(kindLabel(p))} className="grid size-6 shrink-0 place-items-center rounded-full text-s-muted hover:bg-s-sunk hover:text-s-ink"><X aria-hidden className="size-3.5" /></button>
                 </li>
               ))}
             </ul>
@@ -156,23 +163,23 @@ export function SetupPage() {
       </div>
 
       <div className="flex flex-col gap-1">
-        <p role="status" aria-live="polite" data-testid="drop-status" className={`text-sm ${failed === "failed" ? "text-danger" : u && !thinking && !reading ? "font-medium text-ink" : "text-muted"}`}>
+        <p role="status" aria-live="polite" data-testid="drop-status" className={`flex flex-wrap items-center gap-x-2 text-[14px] ${failed === "failed" ? "text-s-red" : u && !thinking && !reading ? "font-medium text-s-ink" : "text-s-muted"}`}>
+          {(reading || thinking) && <span aria-hidden className="setup-dot" />}
           {line}
-          {failed === "failed" && <button type="button" onClick={() => void understand(b)} data-testid="drop-retry" className="ml-2 font-medium text-ink underline underline-offset-2">{t.retry}</button>}
+          {failed === "failed" && <button type="button" onClick={() => void understand(b)} data-testid="drop-retry" className="font-medium text-s-ink underline underline-offset-2">{t.retry}</button>}
         </p>
         {b.refused.length > 0 && (
-          <ul data-testid="drop-refused" className="text-sm text-muted">
+          <ul data-testid="drop-refused" className="text-[14px] text-s-muted">
             {b.refused.map((r) => <li key={r.name}>{t.refused(r.name.split("/").at(-1)!, t.refusedWhy[r.why] ?? r.why)}</li>)}
           </ul>
         )}
       </div>
 
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-4">
-        <button type="button" onClick={go} data-testid="setup-open"
-          className="inline-flex h-12 w-full items-center justify-center rounded-full bg-primary-solid px-10 text-base font-semibold text-on-primary motion-safe:transition-colors motion-safe:duration-150 hover:bg-primary-solid-hover sm:w-auto">
-          {t.go}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:gap-5">
+        <button type="button" onClick={go} data-testid="setup-open" className="s-key setup-go">
+          {t.go}<ArrowRight aria-hidden className="size-4" strokeWidth={2} />
         </button>
-        <p className="text-sm text-muted">{t.goHint}</p>
+        <p className="text-[14px] text-s-muted">{t.goHint}</p>
       </div>
 
       {u && <Review bowl={b} setBowl={setB} />}
@@ -182,7 +189,7 @@ export function SetupPage() {
           onKeyDown={(e) => { if (e.key === "Escape") setB((x) => keep(x, warn.name)); }}
           className="fixed inset-0 z-50 grid place-items-center bg-ink/30 p-4 backdrop-blur-[2px]">
           <div className="flex w-full max-w-md flex-col gap-3 rounded-2xl border border-border bg-surface p-5 shadow-lg">
-            <h2 id="warn-title" className="text-base font-semibold">{t.warnTitle}</h2>
+            <h2 id="warn-title" className="text-[16px] font-medium">{t.warnTitle}</h2>
             <p id="warn-text" className="text-sm text-ink">{u?.kind === "demo" ? t.warnDemo(warn.name.split("/").at(-1)!, warn.why) : t.warn(warn.name.split("/").at(-1)!, warn.why)}</p>
             <div className="flex flex-wrap justify-end gap-2">
               <button type="button" autoFocus onClick={() => { setB((x) => removePiece(x, warn.id)); setStamp((s) => s + 1); }} data-testid="warn-leave"
@@ -194,5 +201,6 @@ export function SetupPage() {
         </div>
       )}
     </main>
+    </div>
   );
 }

@@ -10,7 +10,7 @@ test.use({ permissions: ["microphone"], launchOptions: { args: ["--use-fake-ui-f
 
 test("set up from a dropped script and their website (the real analysis, the real site), presented out loud: its parts drawn, recorded, played back, exported", async ({ page }) => {
   test.setTimeout(420_000);
-  await page.goto("/start");
+  await page.goto("/start/new");
   await page.getByTestId("drop-text").fill(`Product demo of Chalkify, a whiteboard that draws what you say. 3 minutes. Brand: supabase.com\n\n${SCRIPT}`);
   await expect(page.getByTestId("drop-status")).toContainText("Product demo:", { timeout: 90_000 });
   log(`demo setup: ${await page.getByTestId("drop-status").textContent()}`);

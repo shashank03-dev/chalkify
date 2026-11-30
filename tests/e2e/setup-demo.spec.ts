@@ -30,9 +30,9 @@ async function understood(page: Page, answer: () => unknown = () => DEMO()) {
   await page.route("**/api/setup/understand", (r) => r.fulfill({ json: answer() }));
 }
 async function typeScript(page: Page) {
-  await page.goto("/start");
+  await page.goto("/start/new");
   await page.getByTestId("drop-text").fill("Chalkify demo for developers. The browser streams your voice to Deepgram. The app server asks Gemini what to draw. chalkify.app");
-  await expect(page.getByTestId("drop-status")).toHaveText("Product demo: Chalkify · 4 parts");
+  await expect(page.getByTestId("drop-status")).toHaveText("Product demo · Chalkify · 4 parts ready");
   await expect(page.getByTestId("drop-pieces").getByRole("listitem")).toHaveText(["chalkify.app"]); // the site it will read
 }
 const openReview = (page: Page) => page.getByTestId("review").locator("summary").click();
@@ -82,7 +82,7 @@ test("the brief in their brand colours; a 3-round change loop with an undo; an i
 
 test("a piece that doesn't fit the product is warned about in demo words", async ({ page }) => {
   await understood(page, () => DEMO({ warnings: [{ name: "holiday.pdf", why: "a beach holiday" }] }));
-  await page.goto("/start");
+  await page.goto("/start/new");
   await page.getByTestId("drop-files").setInputFiles([{ name: "holiday.pdf", mimeType: "application/pdf", buffer: pdf("Beach days") }]);
   await expect(page.getByTestId("drop-warning")).toContainText("“holiday.pdf” seems to be about a beach holiday, not your product");
   await expect(page.getByTestId("drop-warning")).toContainText("can mess up your demo");
@@ -135,7 +135,7 @@ test("drawn live: what the board drew that the brief didn't have is logged durin
   await say(page, "We keep sessions in Redis behind a queue.");
   await expect.poll(() => aiShapes(page)).toHaveLength(1);
   await page.getByTestId("mic-toggle").click();
-  await page.goto("/start");
+  await page.goto("/start/new");
   await expect(page.getByTestId("demo-live")).toContainText("Redis, from “We keep sessions in Redis behind a queue.”"); // the review opens itself
   await page.getByRole("button", { name: "Add to the brief" }).click();
   await expect(page.getByTestId("demo-live")).toContainText("Queue");

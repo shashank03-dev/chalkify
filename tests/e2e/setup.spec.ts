@@ -35,10 +35,10 @@ test("type one line and Go: the lesson is understood, the plan can be reworded, 
   const decided: Ctx[] = [];
   await fakeDeepgram(page);
   await mockRoutes(page, [(ctx) => { decided.push(ctx); return plan(0); }]);
-  await page.goto("/start");
-  await expect(status(page)).toContainText("Or just go");
+  await page.goto("/start/new");
+  await expect(status(page)).toContainText("the board still draws as you talk");
   await page.getByTestId("drop-text").fill("I'll teach the water cycle to Year 7 next class, 20 minutes.");
-  await expect(status(page)).toHaveText("Lesson: The water cycle · 3 points · 3 things to draw");
+  await expect(status(page)).toHaveText("Lesson · The water cycle · 3 points · 3 drawings ready");
   expect(sent[0]).toEqual([{ name: "typed", kind: "typed", text: "I'll teach the water cycle to Year 7 next class, 20 minutes." }]);
   await page.getByTestId("review").locator("summary").click();
   await expect(page.getByTestId("lesson-things").getByRole("img", { name: "Sun, Sea, Clouds" })).toBeVisible();
@@ -60,13 +60,13 @@ test("type one line and Go: the lesson is understood, the plan can be reworded, 
   // Back returns to setup with everything there.
   await page.goBack();
   await expect(page.getByTestId("drop-text")).toHaveValue(/water cycle/);
-  await expect(status(page)).toHaveText("Lesson: The water cycle · 2 points · 3 things to draw"); // with their edits
+  await expect(status(page)).toHaveText("Lesson · The water cycle · 2 points · 3 drawings ready"); // with their edits
 });
 
 test("drop a deck and a PDF: both read in the browser and sent as text; a piece that doesn't belong is warned about, and left out or kept", async ({ page }) => {
   let n = 0;
   const sent = await understand(page, () => ({ json: LESSON(n++ === 0 ? [{ name: "recipe.pdf", why: "a pasta recipe" }] : []) }));
-  await page.goto("/start");
+  await page.goto("/start/new");
   await page.getByTestId("drop-files").setInputFiles([
     { name: "water.pptx", mimeType: "application/vnd.openxmlformats-officedocument.presentationml.presentation", buffer: pptx(["Evaporation", "Condensation"], "Start with a puddle") },
     { name: "recipe.pdf", mimeType: "application/pdf", buffer: pdf("Boil the pasta for nine minutes") },
@@ -97,7 +97,7 @@ test("drop a deck and a PDF: both read in the browser and sent as text; a piece 
 
 test("a zip bomb, an old .ppt and an image are refused with the reason, and nothing is sent", async ({ page }) => {
   const sent = await understand(page);
-  await page.goto("/start");
+  await page.goto("/start/new");
   await page.getByTestId("drop-files").setInputFiles([
     { name: "notes.zip", mimeType: "application/zip", buffer: bomb() },
     { name: "old.ppt", mimeType: "application/vnd.ms-powerpoint", buffer: Buffer.from("x") },
@@ -118,7 +118,7 @@ test("a change in words becomes small edits to the plan, and can be undone", asy
     expect(body.kind).toBe("lesson");
     return r.fulfill({ json: { lesson: { ...body.lesson, roadmap: { ...body.lesson.roadmap, items: [...body.lesson.roadmap.items, { id: "r4", title: "Collection", from: "plan", state: "todo" }] } }, applied: ["added Collection"] } });
   });
-  await page.goto("/start");
+  await page.goto("/start/new");
   await page.getByTestId("drop-text").fill("Water cycle for Year 7");
   await expect(status(page)).toContainText("3 points");
   await page.getByTestId("review").locator("summary").click();
@@ -134,9 +134,9 @@ test("a change in words becomes small edits to the plan, and can be undone", asy
 test("Go while it is still thinking: the board opens at once and finishes it there; the roadmap arrives in the panel", async ({ page }) => {
   const sent = await understand(page, () => ({ json: LESSON() }), 2500);
   await mockRoutes(page, []);
-  await page.goto("/start");
+  await page.goto("/start/new");
   await page.getByTestId("drop-text").fill("Water cycle for Year 7");
-  await expect(status(page)).toHaveText("Understanding your talk…");
+  await expect(status(page)).toHaveText("Reading your talk…");
   await page.getByTestId("setup-open").click();
   await toBoard(page);
   await expect(page.getByTestId("roadmap-empty")).toBeVisible();
@@ -147,12 +147,12 @@ test("Go while it is still thinking: the board opens at once and finishes it the
 test("the analysis failing says so with a retry; no AI says so; the board opens either way", async ({ page }) => {
   let fail = true;
   await understand(page, () => (fail ? { status: 502, json: { error: "analysis_failed" } } : { json: LESSON() }));
-  await page.goto("/start");
+  await page.goto("/start/new");
   await page.getByTestId("drop-text").fill("Water cycle");
-  await expect(status(page)).toContainText("That didn't work this time");
+  await expect(status(page)).toContainText("Couldn't read it this time");
   fail = false;
   await page.getByTestId("drop-retry").click();
-  await expect(status(page)).toContainText("Lesson: The water cycle");
+  await expect(status(page)).toContainText("Lesson · The water cycle");
   await page.unroute("**/api/setup/understand");
   await understand(page, () => ({ status: 503, json: { error: "ai_not_configured" } }));
   await page.getByTestId("drop-text").fill("Forces");
@@ -163,19 +163,19 @@ test("the analysis failing says so with a retry; no AI says so; the board opens 
 
 test("a refresh keeps what was dropped and what it understood", async ({ page }) => {
   await understand(page);
-  await page.goto("/start");
+  await page.goto("/start/new");
   await page.getByTestId("drop-files").setInputFiles([{ name: "water.pptx", mimeType: "application/octet-stream", buffer: pptx(["Evaporation"]) }]);
-  await expect(status(page)).toContainText("Lesson: The water cycle");
+  await expect(status(page)).toContainText("Lesson · The water cycle");
   await page.reload();
   await expect(page.getByTestId("drop-pieces").getByRole("listitem")).toHaveText(["water.pptx"]);
-  await expect(status(page)).toContainText("Lesson: The water cycle");
+  await expect(status(page)).toContainText("Lesson · The water cycle");
 });
 
 test("Mic check (inside the review): what it heard and which point the line would cover; nothing is drawn", async ({ page }) => {
   await fakeDeepgram(page);
   await understand(page);
   await page.route("**/api/asr/token", (r) => r.fulfill({ json: { token: "t", expiresIn: 30 } }));
-  await page.goto("/start");
+  await page.goto("/start/new");
   await page.getByTestId("drop-text").fill("Water cycle");
   await expect(status(page)).toContainText("Lesson");
   await page.getByTestId("review").locator("summary").click();
@@ -199,7 +199,7 @@ test("old links: /?pack= and /?clean go to the board with the same query; /board
 
 test("keyboard only: type, review, Go; axe finds nothing (page, review, warning); phone width never scrolls sideways", async ({ page, browserName }) => {
   await understand(page, () => ({ json: LESSON([{ name: "recipe.pdf", why: "a pasta recipe" }]) }));
-  await page.goto("/start");
+  await page.goto("/start/new");
   await page.getByTestId("drop-text").focus();
   await page.keyboard.type("Water cycle for Year 7");
   await expect(status(page)).toContainText("Lesson");

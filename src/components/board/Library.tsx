@@ -1,16 +1,20 @@
 "use client";
 // The board's library (opened from the lesson strip): drawings you saved from the board ("Yours", kept in your
-// account, each with its earlier versions), and a starter set for what you use Chalkify for. Click one to place it in
-// the middle of the view. With drawings selected, save them (or update one of yours with them).
+// account, each with its earlier versions), and a starter set for what you use Chalkify for, each shown as the drawing
+// itself. Drag one onto the board to place it where you drop it (Enter places it in the middle, for the keyboard). A
+// placed starter's words are fixed on the board itself: double-click it (CanvasWords). With drawings selected, save them.
 import { BookMarked, Undo2, X } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { createShapeId, useEditor, useValue, type TLContent, type TLShapePartial } from "tldraw";
 import { LibraryApi, newComponentId, previewSrc, startersFor, type Content, type Kind, type Mine, type Starter } from "@/account/library";
 import { resolveComponent } from "@/board/catalog";
 import { buildShape } from "@/board/tldrawPort";
+import { renderDoodle } from "@/library/doodles";
+import { registry } from "@/library/registry";
 import type { Item } from "@/board/types";
 import { useMe } from "@/components/account/Me";
 import { en } from "@/i18n/en";
+import { CanvasWords } from "./CanvasWords";
 
 const t = en.board.library;
 const PREVIEW_MAX = 200_000;
@@ -23,6 +27,32 @@ export function starterItem(s: Starter): Item | null {
   }
   if (s.kind === "doodle") return { kind: "doodle", doodle: s.doodle, title: s.title };
   return { kind: "diagram", title: s.title, nodes: [{ id: "a", label: s.title, icon: s.icon }], edges: [] };
+}
+
+/** Drag payloads: a starter's key, or the id of one of yours. */
+const DRAG_STARTER = "application/x-chalkify-starter", DRAG_MINE = "application/x-chalkify-mine";
+
+/**
+ * A starter as a still picture for its tile: the drawing itself, first boil frame, without part labels (they would be
+ * too small to read at tile size). Our own renderers' output, never user content. Null: nothing to show.
+ */
+export function starterArt(s: Starter): string | null {
+  try {
+    if (s.kind === "doodle") {
+      const d = renderDoodle(s.doodle, { seed: "tile", variant: 0, labels: false });
+      return d ? `<svg viewBox="0 0 ${d.w} ${d.h}">${d.svg}</svg>` : null;
+    }
+    if (s.kind === "component") {
+      const ref = resolveComponent(s.component, {}), c = ref && registry.get(ref.component, ref.version);
+      if (!c || !ref) return null;
+      const { w, h } = c.definition.bbox;
+      return `<svg viewBox="0 0 ${w} ${h}">${c.render(ref.params).map((x) => x.svg).join("")}</svg>`;
+    }
+    const svg = buildShape(starterItem(s)!, "tile")?.props.svg;
+    return typeof svg === "string" ? svg : null;
+  } catch {
+    return null;
+  }
 }
 
 export function Library({ buttonClass }: { buttonClass: string }) {
@@ -58,29 +88,51 @@ export function Library({ buttonClass }: { buttonClass: string }) {
 
   const centre = () => editor.getViewportPageBounds().center;
 
-  const placeStarter = (s: Starter) => {
+  /** Places a starter with its middle at `at` (page coordinates), selected, ready for its words to be fixed. */
+  const placeStarter = (s: Starter, at = centre()) => {
     const item = starterItem(s);
     const sid = createShapeId();
     const b = item && buildShape(item, sid);
     if (!b) return setNote(t.errors.failed);
-    const c = centre();
+    const meta = { origin: "teacher", starter: s.key, title: s.title, seed: sid, base_w: b.w, base_h: b.h, ...(s.kind === "doodle" ? { doodle: s.doodle } : {}), ...(b.source ? { source: b.source } : {}) };
     editor.run(() => {
-      editor.createShape({ id: sid, type: b.type, x: c.x - b.w / 2, y: c.y - b.h / 2, props: b.props, meta: { origin: "teacher", starter: s.key } } as unknown as TLShapePartial);
+      editor.createShape({ id: sid, type: b.type, x: at.x - b.w / 2, y: at.y - b.h / 2, props: b.props, meta } as unknown as TLShapePartial);
       editor.select(sid);
     });
     setNote(t.placed(s.title));
   };
 
-  const placeMine = async (m: Mine) => {
+  const placeMine = async (m: Mine, at = centre()) => {
     if (!api) return;
     try {
       const got = await api.get(m.id);
-      editor.putContentOntoCurrentPage(got.content as unknown as TLContent, { point: centre(), select: true });
+      editor.putContentOntoCurrentPage(got.content as unknown as TLContent, { point: at, select: true });
       setNote(t.placed(m.name));
     } catch {
       setNote(t.errors.failed);
     }
   };
+
+  // Dropped on the board: placed where it was let go. Caught before tldraw, which would read the drop as pasted text.
+  const placeRef = useRef({ placeStarter, placeMine, starters: [] as Starter[], mine: [] as Mine[] });
+  useEffect(() => {
+    const box = editor.getContainer();
+    const ours = (e: DragEvent) => !!e.dataTransfer && [DRAG_STARTER, DRAG_MINE].some((x) => e.dataTransfer!.types.includes(x));
+    const over = (e: DragEvent) => { if (!ours(e)) return; e.preventDefault(); e.stopPropagation(); e.dataTransfer!.dropEffect = "copy"; };
+    const drop = (e: DragEvent) => {
+      if (!ours(e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const at = editor.screenToPage({ x: e.clientX, y: e.clientY }), r = placeRef.current;
+      const key = e.dataTransfer!.getData(DRAG_STARTER), id = e.dataTransfer!.getData(DRAG_MINE);
+      const s = key && r.starters.find((x) => x.key === key), m = id && r.mine.find((x) => x.id === id);
+      if (s) r.placeStarter(s, at);
+      else if (m) void r.placeMine(m, at);
+    };
+    box.addEventListener("dragover", over, true);
+    box.addEventListener("drop", drop, true);
+    return () => { box.removeEventListener("dragover", over, true); box.removeEventListener("drop", drop, true); };
+  }, [editor]);
 
   /** Saves the selection: as a new component, or as the next version of `into`. */
   const save = async (into?: Mine) => {
@@ -122,40 +174,50 @@ export function Library({ buttonClass }: { buttonClass: string }) {
   };
 
   const starters = startersFor(kind);
-  const tile = "rounded-xl border border-border bg-surface text-left motion-safe:transition-colors motion-safe:duration-150 hover:border-ink-3 hover:bg-surface-2";
+  // eslint-disable-next-line react-hooks/refs -- the drop listener reads the latest list and actions when it fires, not during render
+  placeRef.current = { placeStarter, placeMine, starters, mine: mine ?? [] };
+  const drag = (e: React.DragEvent<HTMLElement>, type: string, value: string) => {
+    e.dataTransfer.setData(type, value);
+    e.dataTransfer.effectAllowed = "copy";
+    const art = e.currentTarget.querySelector<HTMLElement>("[data-art]");
+    if (art) e.dataTransfer.setDragImage(art, art.offsetWidth / 2, art.offsetHeight / 2);
+  };
+  const arts = useMemo(() => new Map(starters.map((s) => [s.key, starterArt(s)])), [starters]);
+  const tile = "lib-tile";
 
   return (
     <>
+      <CanvasWords onNote={setNote} />
       <button ref={button} type="button" onClick={() => { if (!open) void load(); setOpen(!open); }} aria-label={t.open} title={t.open} aria-expanded={open} aria-controls={id} data-testid="library-open" className={buttonClass}>
         <BookMarked aria-hidden />
       </button>
       {open && (
-        <div ref={panel} id={id} role="dialog" aria-label={t.title} data-testid="library" className="pointer-events-auto absolute left-0 top-11 z-[500] flex max-h-[calc(100vh-120px)] w-[320px] max-w-[calc(100vw-16px)] flex-col overflow-hidden rounded-2xl border border-border bg-surface/95 text-ink shadow-md backdrop-blur">
-          <div className="flex items-center justify-between px-4 pb-2 pt-3">
+        <div ref={panel} id={id} role="dialog" aria-label={t.title} data-testid="library" className="pointer-events-auto absolute left-0 top-11 z-[500] flex max-h-[calc(100vh-120px)] w-[372px] max-w-[calc(100vw-16px)] flex-col overflow-hidden rounded-2xl border border-border bg-surface/95 text-ink shadow-md backdrop-blur">
+          <div className="flex items-center justify-between px-4 pb-1 pt-3">
             <h2 className="text-[13px] font-medium">{t.title}</h2>
             <button type="button" onClick={() => setOpen(false)} aria-label={t.close} className="grid size-7 place-items-center rounded-full text-muted hover:bg-surface-2 hover:text-ink [&_svg]:size-3.5"><X aria-hidden /></button>
           </div>
           <div className="overflow-y-auto px-4 pb-4">
             {selected.length > 0 && (
-              <form className="mb-3 flex gap-2" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+              <form className="mb-2 flex gap-2" onSubmit={(e) => { e.preventDefault(); void save(); }}>
                 <label className="sr-only" htmlFor={`${id}-name`}>{t.saveAs}</label>
-                <input id={`${id}-name`} value={name} onChange={(e) => setName(e.target.value)} placeholder={t.saveAs} maxLength={60} className="h-8 min-w-0 flex-1 rounded-full border border-border bg-surface px-3 text-[13px] outline-none focus-visible:border-accent" />
-                <button type="submit" disabled={busy} aria-busy={busy} className="h-8 shrink-0 rounded-full bg-accent px-3 text-[13px] font-medium text-white disabled:opacity-60">{t.save}</button>
+                <input id={`${id}-name`} value={name} onChange={(e) => setName(e.target.value)} placeholder={t.saveAs} maxLength={60} className="h-8 min-w-0 flex-1 rounded-full border border-border bg-surface px-3 text-[13px] outline-none focus-visible:border-primary" />
+                <button type="submit" disabled={busy} aria-busy={busy} className="h-8 shrink-0 rounded-full bg-ink px-3 text-[13px] font-medium text-paper disabled:opacity-60">{t.save}</button>
               </form>
             )}
-            <p role="status" className="min-h-[1.25em] pb-2 text-[12px] text-muted">{note}</p>
+            <p role="status" className="min-h-[1.25em] pb-2 text-[12px] text-muted">{note || t.drag}</p>
 
             <h3 className="pb-2 text-[12px] font-medium text-muted">{t.yours}</h3>
             {mine !== null && mine.length === 0 && <p className="pb-3 text-[13px] text-ink-2">{t.none}</p>}
-            <ul className="grid grid-cols-2 gap-2 pb-4">
+            <ul className="grid grid-cols-3 gap-2 pb-4">
               {(mine ?? []).map((m) => (
                 <li key={m.id} className="group relative">
-                  <button type="button" onClick={() => void placeMine(m)} className={`${tile} flex w-full flex-col items-center gap-1 p-2`}>
+                  <button type="button" draggable onDragStart={(e) => drag(e, DRAG_MINE, m.id)} onClick={() => void placeMine(m)} className={tile}>
                     {m.preview
                       // eslint-disable-next-line @next/next/no-img-element -- an SVG preview as data: (never as markup); next/image adds nothing here
-                      ? <img src={previewSrc(m.preview)} alt="" className="h-16 w-full object-contain" />
-                      : <span aria-hidden className="h-16" />}
-                    <span className="w-full truncate text-center text-[12px]">{m.name}</span>
+                      ? <img data-art src={previewSrc(m.preview)} alt="" draggable={false} className="lib-art object-contain" />
+                      : <span data-art aria-hidden className="lib-art" />}
+                    <span className="lib-name">{m.name}</span>
                   </button>
                   <div className="absolute right-1 top-1 flex gap-0.5 opacity-0 focus-within:opacity-100 group-hover:opacity-100">
                     {selected.length > 0 && <button type="button" onClick={() => void save(m)} aria-label={t.update(m.name)} title={t.update(m.name)} className="grid size-6 place-items-center rounded-full bg-surface text-[11px] text-muted shadow-sm hover:text-ink">↑</button>}
@@ -167,10 +229,19 @@ export function Library({ buttonClass }: { buttonClass: string }) {
             </ul>
 
             <h3 className="pb-2 text-[12px] font-medium text-muted">{t.starter[kind ?? "teacher"]}</h3>
-            <ul className="flex flex-wrap gap-1.5">
-              {starters.map((s) => (
-                <li key={s.key}><button type="button" onClick={() => placeStarter(s)} className={`${tile} h-8 px-3 text-[12.5px]`}>{s.title}</button></li>
-              ))}
+            <ul data-testid="library-starters" className="grid grid-cols-3 gap-2">
+              {starters.map((s) => {
+                const art = arts.get(s.key);
+                return (
+                  <li key={s.key}>
+                    <button type="button" draggable onDragStart={(e) => drag(e, DRAG_STARTER, s.key)} onClick={() => placeStarter(s)} title={s.title} className={tile}>
+                      {/* Our own renderer's drawing (never user content), shown as the thing itself. */}
+                      <span data-art aria-hidden className="lib-art" dangerouslySetInnerHTML={{ __html: art ?? "" }} />
+                      <span className="lib-name">{s.title}</span>
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
           </div>
         </div>

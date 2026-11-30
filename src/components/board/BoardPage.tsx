@@ -10,9 +10,10 @@ import { DefaultToolbar, loadSnapshot, Tldraw, type Editor, type TLComponents, t
 import "tldraw/tldraw.css";
 import { startCapture } from "@/ai/audio/capture";
 import { LevelMeter } from "@/ai/audio/level";
-import { BrowserAsr, type AsrStatus, type WsLike } from "@/board/asr";
+import { BrowserAsr, KEYTERMS, type AsrStatus, type WsLike } from "@/board/asr";
+import { withWords } from "@/demo/pack";
 import { CameraFollow } from "@/board/camera";
-import { fetchAsrToken, fetchInlinePack, fetchPack, postDecide, postResearch } from "@/board/client";
+import { fetchAsrToken, fetchInlinePack, fetchPack, postDecide, postResearch, warmUp } from "@/board/client";
 import { Listener, statusFor, type MicState } from "@/board/listener";
 import { BoardSession, type Clock, type DemoLook, type DrawnLive, type SessionState } from "@/board/session";
 import { TldrawBoardPort } from "@/board/tldrawPort";
@@ -81,6 +82,9 @@ export function BoardPage({ initialDoc }: { initialDoc?: { document: unknown; ve
   const listenerRef = useRef<Listener | null>(null);
   /** Resolves once a ?pack= has loaded (or failed): listening starts after it, so the socket carries its keyterms. */
   const packReady = useRef<Promise<void>>(Promise.resolve());
+  const speechRef = useRef<BrowserAsr | null>(null);
+  /** The speech service's word list before any corrections: the board's orders, or a Demo Pack's names. */
+  const baseTerms = useRef<readonly string[]>(KEYTERMS);
   const [session, setSession] = useState<SessionState>({ thinking: false, thinkingAt: null, notice: null, noticeId: 0, activity: null });
   const [mic, setMic] = useState<MicState>("off");
   const [asr, setAsr] = useState<AsrStatus>("off");
@@ -197,6 +201,7 @@ export function BoardPage({ initialDoc }: { initialDoc?: { document: unknown; ve
 
     const speech = new BrowserAsr({ getToken: () => fetchAsrToken(), // WsLike is the slice of WebSocket BrowserAsr uses; DOM handler types are wider than it needs.
       openSocket: (url, protocols) => new WebSocket(url, protocols) as unknown as WsLike });
+    speechRef.current = speech;
     const offAsr = speech.onEvent((e) => {
       const s = sessionRef.current;
       if (e.type === "status") setAsr(e.status);
@@ -219,7 +224,8 @@ export function BoardPage({ initialDoc }: { initialDoc?: { document: unknown; ve
         if (p.ok) {
           pack = { name: p.name, look: p.look, ...(inline && !packName ? { inline } : {}) };
           sessionRef.current?.setPack(p.name, p.look, pack.inline);
-          speech.setKeyterms(p.keyterms);
+          baseTerms.current = p.keyterms;
+          speech.setKeyterms(withWords(p.keyterms, sessionRef.current?.state.words ?? []));
           text = en.board.pack.loaded(p.product);
         } else {
           console.error(`Demo pack "${packName ?? "from setup"}" did not load:\n- ${p.problems.join("\n- ")}`);
@@ -292,6 +298,12 @@ export function BoardPage({ initialDoc }: { initialDoc?: { document: unknown; ve
     return () => clearTimeout(t);
   }, [session.notice, session.noticeId]);
 
+  // A word the speaker corrected ("it's puliyogare, not polyogre") joins the speech service's word list: it applies from
+  // its next connection (the list is fixed while a connection is open). The model already gets it with every call.
+  useEffect(() => {
+    if (session.words?.length) speechRef.current?.setKeyterms(withWords(baseTerms.current, session.words));
+  }, [session.words]);
+
   // What was taught: every line the board drew or built on for, kept with the talk (prepared or not).
   useEffect(() => {
     if (session.activity) logActivity(window.localStorage, talk, session.activity, Date.now());
@@ -326,6 +338,7 @@ export function BoardPage({ initialDoc }: { initialDoc?: { document: unknown; ve
     const l = listenerRef.current;
     if (!l) return;
     if (l.state !== "off") l.stop(); // retry after an error starts clean
+    void warmUp(); // the model is ready by the first line (counts as one call of today's limit)
     void packReady.current.then(() => l.start());
   };
 

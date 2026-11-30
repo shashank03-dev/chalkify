@@ -3,7 +3,7 @@ import type { Tone } from "@/library/design";
 import type { ShapeKind } from "@/library/shapes";
 import type { OpeningLook } from "@/demo/opening";
 import type { TeamDrawing } from "@/demo/team";
-import type { Plan } from "./plan";
+import type { Plan, WordFix } from "./plan";
 import type { Doodle } from "@/library/doodles/engine";
 
 export type Item =
@@ -125,6 +125,10 @@ export interface DecideContext {
   older?: BoardItem[];
   /** The talk's roadmap (src/board/roadmap.ts), sent per call so the system prompt stays the same. */
   roadmap?: RoadmapLine[];
+  /** Words the speech service heard wrong this talk, as the speaker meant them (analyze fixes), newest last. */
+  spellings?: WordFix[];
+  /** A warm-up when the mic starts: answered like any call (so the model is ready), never logged, never drawn. */
+  warm?: true;
 }
 
 /** One roadmap item as the model reads it. */

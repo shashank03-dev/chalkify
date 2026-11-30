@@ -105,6 +105,15 @@ export async function postResearch(topic: string, f: typeof fetch = fetch): Prom
   }
 }
 
+/**
+ * One small call when the mic starts, so the model (and the connection to it) is warm before the first real line:
+ * the first call of a talk took 3 s cold in the 2026-11-30 logs. Its answer is thrown away; a failure changes nothing.
+ */
+export const WARM_UP: DecideContext = { warm: true, recent: "Hello everyone.", fresh: "Hello everyone.", board: [] };
+export function warmUp(f: typeof fetch = fetch): Promise<void> {
+  return postDecide(WARM_UP, f).then(() => undefined); // postDecide never throws: a failure is just an answer
+}
+
 export async function postDecide(ctx: DecideContext, f: typeof fetch = fetch): Promise<DecideResult> {
   try {
     const res = await f("/api/board/decide", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(ctx) });

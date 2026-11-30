@@ -119,6 +119,13 @@ const CASES: Case[] = [
   { say: "Make it bigger.", board: COMPOSED, want: "change:bigger:s2" },
   { say: "Make the server blue.", board: FLOW, want: "change:color:s1\\.s" },
   { say: "Remove the server from the diagram.", board: FLOW, want: "erase:it:s1\\.s" },
+  // Asked by name (added 2026-11-30): a direct request to the board is answered from knowledge, as pictures
+  { say: "Can you please list the ingredients we need for lemon rice?", board: [["note", "How to make lemon rice"]], want: "(picture|sketch|doodle)(@\\w+)?(\\+(picture|sketch|doodle)(@\\w+)?)*" },
+  { say: "Who here knows the ingredients for lemon rice?", board: [["note", "How to make lemon rice"]], want: "nothing" },
+  // Misheard words (added 2026-11-30): the fix is learned, the board's own label is changed
+  { say: "No, that's not polyogre, it's puliyogare, the tamarind rice from temples. Fix the word.", board: [["note", "How to make polyogre"]], want: "nothing|change:label:s1", check: (p) => (p.fixes?.some((f) => /polyogre/i.test(f.wrong) && /puliyogare/i.test(f.right)) ? null : `no fix learned (got ${JSON.stringify(p.fixes ?? [])})`) },
+  // Real things as pictures, not boxes with words
+  { say: "On your desk you need a pencil, a ruler, an eraser and a compass.", want: "(picture|sketch|doodle)(@\\w+)?(\\+(picture|sketch|doodle)(@\\w+)?)*" },
 ];
 
 const kindOf = (i: Item) => (i.kind === "diagram" && i.nodes.filter((n) => n.icon).length * 2 >= i.nodes.length ? "picture" : i.kind === "note" && i.style === "heading" ? "heading" : i.kind);

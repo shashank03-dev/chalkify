@@ -9,7 +9,7 @@ import { CLOSING, closingSaid, pickRecap, topicSaid, type ClosingCues } from "@/
 import { INTERIM_SAFE, matchCommand, type FastCommand } from "./commands";
 import { CLEAN, fitsCallback, linkCheck } from "./place";
 import { addItem, cover, coveredBy, coverTitle, linesOf, type Roadmap } from "./roadmap";
-import { capGrowth, checkTake, grounded, isDestructive, type DiagramEdge, type DiagramNode, type Motion, type Plan, type PlanTarget, type Relation } from "./plan";
+import { capGrowth, checkTake, fixSteps, grounded, isDestructive, SPELLINGS_MAX, type WordFix, type DiagramEdge, type DiagramNode, type Motion, type Plan, type PlanTarget, type Relation } from "./plan";
 import type { BoardItem, DecideContext, DecideResult, Item, Target } from "./types";
 import { connectKey, itemKey, itemTitle, normText, notesText, SENT, type TopicNotes } from "./types";
  
@@ -162,6 +162,8 @@ export interface SessionState {
   /** Bumps on every notice, so the UI can show the same notice twice in a row. */
   noticeId: number;
   activity: Activity | null;
+  /** Words the speaker corrected this talk, as meant: the page adds them to the speech service's word list. */
+  words?: string[];
 }
  
 /** The talk's roadmap, shared by every board of the talk (the page keeps it; roadmap.ts changes it). */
@@ -552,14 +554,30 @@ export class BoardSession {
     // Parts only for the newest drawings: older ones are listed by name (still a ref the model can use).
     const board = items.map((b, i) => (i < items.length - SESSION.partsFor ? (({ parts: _p, ...rest }) => rest)(b) : b));
     const roadmap = this.d.roadmap?.get();
-    return { recent, fresh: fresh.slice(-2000), board, ...(roadmap?.items.length ? { roadmap: linesOf(roadmap).slice(0, SENT.roadmap) } : {}), ...(earlier ? { earlier } : {}), ...(this.inline !== undefined ? { inlinePack: this.inline } : this.pack ? { pack: this.pack } : {}), ...(this.notes ? { notes: this.notes } : {}), ...(unfinished ? { unfinished: true } : {}), ...(older.length ? { older } : {}) };
+    return { recent, fresh: fresh.slice(-2000), board, ...(roadmap?.items.length ? { roadmap: linesOf(roadmap).slice(0, SENT.roadmap) } : {}), ...(earlier ? { earlier } : {}), ...(this.inline !== undefined ? { inlinePack: this.inline } : this.pack ? { pack: this.pack } : {}), ...(this.notes ? { notes: this.notes } : {}), ...(unfinished ? { unfinished: true } : {}), ...(older.length ? { older } : {}), ...(this.spellings.length ? { spellings: this.spellings } : {}) };
   }
  
   /**
    * Carries out a plan, step by step, in order. Every step is checked again here against the live board (a target
    * may be gone); a failed step never stops the others. One undo step for the whole plan. True if anything ran.
    */
+  /** Words the speech service heard wrong this talk, as meant (analyze fixes), newest last: sent with every call. */
+  private spellings: WordFix[] = [];
+
+  /** Keeps a talk's word fixes (a newer fix of the same wrong word wins) and tells the page, for the speech service. */
+  private learn(fixes: WordFix[]) {
+    const key = (f: WordFix) => f.wrong.toLowerCase();
+    const next = [...this.spellings.filter((f) => !fixes.some((g) => key(g) === key(f))), ...fixes].slice(-SPELLINGS_MAX);
+    this.spellings = next;
+    this.set({ words: next.map((f) => f.right) });
+  }
+
   private execute(plan: Plan, said: string): boolean {
+    // A word they corrected: kept for the talk, and fixed wherever it is already written (the model may miss some).
+    if (plan.fixes?.length) {
+      this.learn(plan.fixes);
+      plan = { ...plan, steps: [...plan.steps, ...fixSteps(plan.fixes, this.d.board.items(), plan.steps)] };
+    }
     // The board draws the opening and the team itself: the model's own copy of their words (a heading, a name note,
     // a picture titled with the tagline) is dropped, so they are never drawn twice. Only words and pictures: a diagram
     // is content even when its title is the topic's (seen live: the "How it listens" system diagram).

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { KEYTERMS } from "@/board/asr";
-import { briefOf, checkPack, contrast, fitPlan, heardWith, KEYTERM_BUDGET, keytermsOf, keytermTokens, openingCuesOf, PAPER, teamCuesOf, closingCuesOf, pictureExists, type DemoPack } from "@/demo/pack";
+import { briefOf, checkPack, contrast, fitPlan, heardWith, KEYTERM_BUDGET, keytermsOf, keytermTokens, withWords, openingCuesOf, PAPER, teamCuesOf, closingCuesOf, pictureExists, type DemoPack } from "@/demo/pack";
 import type { Plan } from "@/board/plan";
 import { packFile, PackStore } from "@/server/packs";
 
@@ -450,4 +450,19 @@ it("a sketch part with no aliases is found by its label", () => {
   (p as DemoPack).sketches = { pen: { title: "Smart pen", parts: [{ id: "b", label: "pen", draw: "rect 100 50 60 300" }] } };
   const out = fitPlan({ heard: "", plan: "", sure: 0.9, steps: [{ do: "draw", item: { kind: "sketch", title: "Smart pen", sketch: { w: 1, h: 1, parts: [] } } as never }] }, p, "smart pen");
   expect((out.steps[0] as { item: { sketch: { parts: unknown[] } } }).item.sketch.parts).toHaveLength(1);
+});
+
+describe("withWords: corrected words join the speech service's list", () => {
+  it("adds the newest corrections first, once each, after the base list, within the budget", () => {
+    expect(withWords(["Chalkify", "zoom in"], ["Puliyogare", "tamarind", "chalkify"])).toEqual(["Chalkify", "zoom in", "tamarind", "Puliyogare"]);
+    expect(withWords(["a"], [])).toEqual(["a"]);
+    const full = Array.from({ length: 200 }, (_, i) => `word${i}`);
+    const out = withWords([], full);
+    expect(out.reduce((n, t) => n + keytermTokens(t), 0)).toBeLessThanOrEqual(KEYTERM_BUDGET);
+    expect(out[0]).toBe("word199"); // the newest kept when the list is full
+    // A long word that doesn't fit is skipped; a later short one still gets in.
+    const base = Array.from({ length: 87 }, () => "abc"); // 2 tokens each: 174 tokens... then fill near the cap
+    const near = withWords([...base, ...Array.from({ length: 87 }, (_, i) => `x${i}`)], ["a-very-long-word-that-will-not-fit-in-what-is-left", "ok"]);
+    expect(near.at(-1)).toBe("ok");
+  });
 });

@@ -192,7 +192,9 @@ export function lanesFromEnv(env: LaneEnv): Lane[] {
     // Ollama needs no key: one keyless "key" when its models are named.
     { name: "ollama", provider: "openai", keys: list(env.OLLAMA_MODELS).length ? [""] : [], models: list(env.OLLAMA_MODELS), baseUrl: `${(env.OLLAMA_URL?.trim() || "http://127.0.0.1:11434").replace(/\/+$/, "").replace(/\/v1$/, "")}/v1` },
   ];
-  const order = [...list(env.LLM_ORDER).map((x) => x.toLowerCase()), "gemini", "anthropic", "groq", "openai", "openrouter", "ollama"];
+  // Default: the OpenAI-compatible endpoint first (DeepSeek Flash on Baseten: 0.9 s typical in the 2026-11 logs, against
+  // 1.9 s for Gemini 3.5 Flash Lite), Gemini as the fallback. LLM_ORDER overrides it.
+  const order = [...list(env.LLM_ORDER).map((x) => x.toLowerCase()), "openai", "gemini", "anthropic", "groq", "openrouter", "ollama"];
   sources.sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name));
   const rpm = num(env.LLM_RPM, 120), rpd = num(env.LLM_RPD, 20_000);
   const lanes: Lane[] = [];

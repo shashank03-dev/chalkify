@@ -16,7 +16,9 @@ export const GEMINI = { timeoutMs: 5000, maxAttempts: 4, deadlineMs: 7000 } as c
 /** The earlier JSON-mode settings, kept only for the JSON decision eval (tests/eval/decide.eval.ts). */
 export const GENERATION = { responseMimeType: "application/json", temperature: 0, maxOutputTokens: 600, thinkingConfig: { thinkingLevel: "minimal" } } as const;
 /** `raw`: the model's tool calls before checking (for the dev decision log). */
-export type PoolResult = (Extract<DecideResult, { ok: true }> & { via: string; raw: string }) | Extract<DecideResult, { ok: false }>;
+/** One lane's try at a decision: which lane, how it ended, how long it took (for the dev log). */
+export interface Try { lane: string; kind: Outcome | "cancelled"; ms: number }
+export type PoolResult = (Extract<DecideResult, { ok: true }> & { via: string; raw: string; tries?: Try[] }) | (Extract<DecideResult, { ok: false }> & { tries?: Try[] });
 
 type Attempt = { kind: "ok"; calls: Parameters<typeof parsePlan>[0] } | { kind: Exclude<Outcome, "ok"> };
 
@@ -46,8 +48,12 @@ export async function decideWithPool(ctx: DecideContext, pool: Pool, o: { fetchF
     const ctrls: AbortController[] = [];
     const timers: ReturnType<typeof setTimeout>[] = [];
     let pending = 0, settled = false, sawRetryable = false;
+    const tries: Try[] = [];
     const finish = (r: PoolResult) => {
       settled = true;
+      // Lanes still running when it ended (another lane won, or the deadline came) are cancelled.
+      for (const l of tried) if (!tries.some((x) => x.lane === l.id)) tries.push({ lane: l.id, kind: "cancelled", ms: now() - t0 });
+      r.tries = tries;
       for (const t of timers) clearTimeout(t);
       for (const c of ctrls) c.abort();
       resolve(r);
@@ -69,6 +75,7 @@ export async function decideWithPool(ctx: DecideContext, pool: Pool, o: { fetchF
         pending--;
         if (settled) return; // cancelled because another lane won: says nothing about this lane
         pool.report(lane, a.kind, now() - started);
+        tries.push({ lane: lane.id, kind: a.kind, ms: now() - started });
         if (a.kind === "ok") return finish({ ok: true, plan: toPlan(a.calls, ctx, o.demo?.pack), ms: now() - t0, via: lane.id, raw: JSON.stringify(a.calls) });
         if (a.kind !== "dead") sawRetryable = true;
         if (!launch() && pending === 0) fail(); // failed fast: hedge right away

@@ -219,6 +219,24 @@ export function keytermsOf(p: DemoPack, fixed: readonly string[]): string[] {
   return out;
 }
 
+/**
+ * The speech service's word list plus the words the speaker corrected this talk (newest first, so the latest fix
+ * is kept when the list is full). Same budget as keytermsOf; the base list keeps its place.
+ */
+export function withWords(base: readonly string[], words: readonly string[]): string[] {
+  const out = [...base];
+  const seen = new Set(base.map((t) => t.toLowerCase()));
+  let used = base.reduce((n, t) => n + keytermTokens(t), 0);
+  for (const w of [...words].reverse()) {
+    const cost = keytermTokens(w);
+    if (seen.has(w.toLowerCase()) || used + cost > KEYTERM_BUDGET) continue;
+    seen.add(w.toLowerCase());
+    used += cost;
+    out.push(w);
+  }
+  return out;
+}
+
 const norm = (s: string) => s.trim().toLowerCase().replace(/\s+/g, " ");
 const said = (text: string, phrase: string) => new RegExp(`(^|[^a-z0-9])${norm(phrase).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[^a-z0-9])`).test(norm(text));
 

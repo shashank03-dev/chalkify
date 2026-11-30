@@ -25,6 +25,13 @@ function stoppedAfterHeading(calls: ToolCall[]): boolean {
   return acts.length === 1 && acts[0]!.name === "write" && (acts[0]!.args as { style?: unknown }).style === "heading" && /\b(draw|picture|diagram|doodle|component|icon|sketch)/i.test(plan);
 }
 
+/** The answer drew one thing with a ref and stopped, although its plan puts something inside or around it (measured 2026-11-30: "a square inside a circle" drew only the circle, 1 in 2). */
+function stoppedAfterFirst(calls: ToolCall[]): boolean {
+  const acts = calls.filter((c) => c.name !== "analyze");
+  const plan = String((calls.find((c) => c.name === "analyze")?.args as { plan?: unknown } | undefined)?.plan ?? "");
+  return acts.length === 1 && acts[0]!.name.startsWith("draw_") && !!(acts[0]!.args as { ref?: unknown }).ref && /\b(inside|around)\b/i.test(plan);
+}
+
 /**
  * `onSecondCall`: the answer needs a second request (the pool counts it against the lane's limits).
  * `brief`: a Demo Pack's DEMO BRIEF (src/demo/pack.ts), sent after the shared prompt on every turn.
@@ -35,12 +42,12 @@ export async function askAgent(ctx: DecideContext, lane: ProviderLane, fetchFn: 
   if (!first.ok) return first;
   const calls = first.calls;
   const acts = calls.filter((c) => c.name !== "analyze");
-  const stopped = stoppedAfterHeading(calls);
+  const stopped = stoppedAfterHeading(calls) ? "The heading is written." : stoppedAfterFirst(calls) ? "The first drawing is made." : null;
   if (acts.length && !stopped) return { ok: true, calls, turns: 1 };
   if (!calls.length) return { ok: false, kind: "busy" }; // no tool call at all: let another lane try
-  // Only analyzed, or wrote the heading and stopped before the picture its plan names (measured 2026-11-25 on a
-  // topic announced): hand its calls back and ask for the rest.
-  const next = stopped ? "The heading is written. Now make the rest of the calls your plan names (or call nothing)." : "Now make the tool calls that carry out this plan (or call nothing).";
+  // Only analyzed, or stopped before the rest its plan names (a heading before its picture, measured 2026-11-25 on
+  // a topic announced; a shape before what goes inside it): hand its calls back and ask for the rest.
+  const next = stopped ? `${stopped} Now make the rest of the calls your plan names (or call nothing).` : "Now make the tool calls that carry out this plan (or call nothing).";
   onSecondCall();
   const second = await first.followUp(next, ACTIONS());
   if (!second.ok) return second;

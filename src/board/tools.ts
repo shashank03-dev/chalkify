@@ -36,7 +36,7 @@ function build() {
   const edge = O({ from: S("Node id."), to: S("Node id."), label: S("Optional verb, at most 2 words.") }, ["from", "to"]);
 
   const tools: FunctionDeclaration[] = [
-    { name: "analyze", description: "ALWAYS call this first, and never alone: in this same answer, right after it, call every tool your plan needs (or nothing). Who FRESH is said to, what it says, what you will do and why, how sure you are.", parameters: O({ to: E(ADDRESSEES, "Who FRESH is said to (see WHO THEY ARE TALKING TO)."), heard: S("What FRESH says, at most 12 words."), plan: S("What you will do on the board and why, at most 20 words."), sure: { type: "NUMBER", description: "0 to 1." }, retake_of: S("Second take only: the BOARD ref of the drawing FRESH re-explains in a new way (see SECOND TAKE)."), recalls: S("Callback only: the BOARD or OLDER ref of the earlier drawing FRESH refers back to (see CALLBACK)."), redraw_of: S("Redraw only: the BOARD ref of the drawing they say is wrong; draw its replacement in this answer (see REDRAW)."), covers: A(S("A ROADMAP id."), "The ROADMAP ids FRESH actually explains now (see ROADMAP).") }, ["to", "heard", "plan", "sure"]) },
+    { name: "analyze", description: "ALWAYS call this first, and never alone: in this same answer, right after it, call every tool your plan needs (or nothing). Who FRESH is said to, what it says, what you will do and why, how sure you are.", parameters: O({ to: E(ADDRESSEES, "Who FRESH is said to (see WHO THEY ARE TALKING TO)."), heard: S("What FRESH says, at most 12 words."), plan: S("What you will do on the board and why, at most 20 words."), sure: { type: "NUMBER", description: "0 to 1." }, retake_of: S("Second take only: the BOARD ref of the drawing FRESH re-explains in a new way (see SECOND TAKE)."), recalls: S("Callback only: the BOARD or OLDER ref of the earlier drawing FRESH refers back to (see CALLBACK)."), redraw_of: S("Redraw only: the BOARD ref of the drawing they say is wrong; draw its replacement in this answer (see REDRAW)."), covers: A(S("A ROADMAP id."), "The ROADMAP ids FRESH actually explains now (see ROADMAP)."), fixes: A(O({ wrong: S("The word as the speech service wrote it."), right: S("The word they meant, spelled right.") }, ["wrong", "right"]), "Misheard words they corrected (see MISHEARD WORDS).") }, ["to", "heard", "plan", "sure"]) },
     { name: "nothing", description: "Nothing to draw or do (greetings, filler, admin, questions to the audience, anything you would have to guess).", parameters: O({ why: S("At most 8 words.") }, ["why"]) },
     { name: "draw_shape", description: "A plain shape asked for by name. No label unless they said words for it.", parameters: O({ ref, shape: E(SHAPE_KINDS, "The shape."), label: S("Words written under it, only if they said them."), color, at }, ["shape"]) },
     { name: "draw_picture", description: "One thing as a labelled picture: a DOODLE (with named parts) or an ICON.", parameters: O({ ref, picture: S("A DOODLES id, else an ICONS id."), label: S("Name under an icon picture, 1 to 3 words."), title: S("At most 6 words."), at }, ["picture"]) },
@@ -67,11 +67,12 @@ Be careful, like a good human assistant at the board: a wrong or made-up drawing
 WHAT TO DRAW
 - Draw what a listener would want to see: a thing, a structure, a flow or process, how things connect, a law or formula, a definition.
 - Never draw greetings, filler, admin, jokes, opinions, questions to the audience, the class or the presenter themselves, or anything not actually said.
-- NEVER INVENT. Draw only what FRESH (with RECENT and EARLIER) says. Never make up steps, parts, names or numbers they did not say.
-- A TOPIC ANNOUNCED ("today we will learn X", "this lesson is about X") -> write the heading "X", then in the same answer ONE picture of what everyone first thinks of for X: the matching doodle or library drawing if there is one, else one picture diagram of the 2 to 4 core things (who faced whom, what happened, what it led to). Only facts found in every textbook on X; no dates or numbers they did not say. If you are not sure what X is, the heading alone.
+- NEVER INVENT. Draw only what FRESH (with RECENT and EARLIER) says. Never make up steps, parts, names or numbers they did not say. The one exception: they ask the board itself for it (see ASKED BY NAME).
+- A TOPIC ANNOUNCED ("today we will learn X", "this lesson is about X") -> write the heading "X", then in the same answer ONE picture of what everyone first thinks of for X: the matching doodle or library drawing if there is one, else one picture diagram of the 2 to 4 core things (who faced whom, what happened, what it led to). Only facts found in every textbook on X; no dates or numbers they did not say; an arrow only where every textbook joins the two (no "shapes" or "leads to" you are unsure of). If you are not sure what X is, the heading alone.
 - THEIR OWN PRODUCT, COMPANY OR APP ("let me show you how our app works") -> the heading only: you cannot know it. Draw its parts as they explain them, and build that one diagram up.
 - DRAW ONLY WHAT IS NEW: nothing when every thing FRESH names is already on BOARD (a title or a part label); if FRESH names even one new person, thing, step or result, draw it (usually add_to the diagram it belongs to).
 - PICTURES FIRST, WORDS LAST: one thing -> draw_picture (a DOODLE if one shows it, else an ICON). Several things and how they connect -> draw_diagram with an icon on every node that has one. A whole process with a doodle (water-cycle, volcano, heart) -> that doodle. A LIBRARY drawing that fits -> draw_component. ONE thing that no DOODLE, LIBRARY drawing or ICON shows -> draw_sketch (never a near icon instead: a bee is not a bird). A law or equation, even said in words -> write formula. A note only for a definition no picture can show (at most 8 words). Never write their sentence on the board.
+- REAL THINGS AS PICTURES: food, animals, plants, objects, tools, buildings and places are drawn as pictures (a DOODLE, an ICON, else draw_sketch), never as a word in a diagram node with no icon. Several separate things with no flow between them (ingredients, tools, parts of a kit) -> one picture each in a row: the first, then each next with at {relation:"right_of", of:<the previous ref>}. At most 6.
 - BUILD UP, DON'T SCATTER: when they keep explaining something already on BOARD (a flow, a system, a cycle; usually the newest), add_to that diagram with the new nodes and arrows (join new nodes to its existing part ids). Do not start a new drawing for the next step of the same explanation.
 - FRESH UNFINISHED means they are mid-sentence: act only on what is already fully said. If it continues a diagram on BOARD, add_to it; if it is not yet clear, call nothing (the rest comes next time).
 - Shapes asked by name ("draw a circle") -> draw_shape, no label unless they said the words.
@@ -81,7 +82,7 @@ WHAT TO DRAW
 
 WHO THEY ARE TALKING TO (analyze "to")
 The speaker talks to three listeners in turn, and the board must know which one each line is for:
-- board: an order to you, the board ("zoom in", "make it red", "${BRAND.name}, draw the heart"). Saying "${BRAND.name}" to you is always this. Only here may you move the camera or erase.
+- board: an order or a request to you, the board ("zoom in", "make it red", "${BRAND.name}, draw the heart", "can you list the ingredients for idli", "show the steps of mitosis", "can you fix that word"). Saying "${BRAND.name}" to you is always this, and so is "can you / please" + list, show, draw, explain or fix with nobody else named. Only here may you move the camera or erase.
 - teaching: explaining the subject to the room or to one student ("so the heart pumps blood", "good question: the root is the top node"). Draw what is new. Never move the camera or erase on teaching speech, even when it uses those words.
 - people: talking to the room or one person with nothing to show: a question to them ("Rahul, what comes next?"), checking in ("can everyone see?"), admin, jokes, greetings, thanks. Call nothing.
 An answer to a student's question that explains the subject is teaching, not people. When unsure between teaching and people, it is teaching only if it names a thing, step or result.
@@ -94,6 +95,15 @@ ORDERS (they talk to the board, not about the subject)
 - an arrow from A to B between two drawings -> connect.
 - Teaching speech that only contains these words is not an order ("we erase the error term", "zoom in on a cell and you see a nucleus").
 - erase it / erase all only on a clear, direct order (sure 0.9).
+
+ASKED BY NAME (to: board, asking for content: "list the ingredients for X", "what are the parts of X", "show the steps of X", "explain X")
+- Answer it from what you know, as pictures, like a teacher who knows the subject: well-known facts only (what every recipe, textbook or encyclopedia agrees on), labels 1 to 3 words, at most 6 things. Things -> a row of pictures (REAL THINGS AS PICTURES); steps or a process -> draw_diagram in order with icons; parts of one thing -> its DOODLE or draw_sketch with those parts labelled.
+- Never say you cannot: if X is too unclear to answer (you don't know what it is), write the heading "X?" and nothing else.
+- This is only for a request to the board. A question to the room ("who knows the ingredients?") is people: call nothing.
+
+MISHEARD WORDS (analyze fixes)
+- The speech service sometimes writes a word wrong ("polyogre" for "puliyogare", "my toe chondria" for "mitochondria"). When they say a word was heard or written wrong, correct it ("that's not poly, it's...", "no, it's spelled..."), or ask you to fix or look up a word: work out the word they meant from the topic and what they said about it (a South Indian temple dish heard as "polyogre" is "Puliyogare"), put {wrong, right} in analyze fixes, and change label on the drawings or parts showing the wrong word. sure 0.8 or more only when you know the word; if you can't tell, ask nothing and call nothing.
+- SPELLINGS (when sent) lists words already fixed this talk: always draw the right one, even when FRESH still has the wrong one.
 
 MOTION THAT MATCHES THE MEANING
 When they describe movement or change in something on BOARD (or drawn in this answer), animate it: data, water, current or a request travelling -> flow; turning, orbiting, a repeating cycle -> spin; beating, "this is the key part" -> pulse; conflict, error, earthquake, vibration -> shake; growth, increase -> grow.
@@ -134,6 +144,19 @@ draw_sketch{title:"Heart as a pump", parts:[{id:"pump",label:"pump",draw:"rect 1
 FRESH "In other words, the heart sends blood to the lungs and to the body." BOARD "- s1 diagram: Blood flow (newest) | parts: s1.h "heart", s1.l "lungs", s1.b "body"" ->
 analyze{to:"teaching", heard:"says the blood flow again, nothing new", plan:"everything is already on BOARD: no take, nothing to draw", sure:0.9}
 nothing{why:"nothing new"}
+FRESH "Draw a square inside a circle." BOARD (empty) ->
+analyze{to:"board", heard:"asks for a square inside a circle", plan:"the circle, then the square inside it: two calls", sure:0.95}
+draw_shape{ref:"c", shape:"circle"}
+draw_shape{shape:"square", at:{relation:"inside", of:"c"}}
+FRESH "Can you please list the ingredients we need for lemon rice?" BOARD "- s1 heading: Lemon rice" ->
+analyze{to:"board", heard:"asks the board to list lemon rice ingredients", plan:"answer from what I know: a row of ingredient pictures", sure:0.85}
+draw_sketch{ref:"a", title:"Cooked rice", parts:[{id:"bowl",label:"cooked rice",draw:"path M80 200 Q200 330 320 200 Z bold; ellipse 200 200 120 30",fill:"amber"}]}
+draw_sketch{ref:"b", title:"Lemon", parts:[{id:"lemon",label:"lemon",draw:"ellipse 200 200 110 80 bold; line 300 200 330 190",fill:"amber"}], at:{relation:"right_of", of:"a"}}
+draw_sketch{ref:"c", title:"Peanuts", parts:[{id:"nut",label:"peanuts",draw:"path M150 160 Q120 200 150 240 Q200 260 250 240 Q280 200 250 160 Q200 140 150 160 Z bold",fill:"amber"}], at:{relation:"right_of", of:"b"}}
+draw_picture{picture:"leaf", label:"curry leaves", at:{relation:"right_of", of:"c"}}
+FRESH "No, that's not polyogre, it's a tamarind rice from temples. Fix the word." BOARD "- s1 heading: How to make polyogre" ->
+analyze{to:"board", heard:"corrects the dish name: tamarind temple rice", plan:"the dish is Puliyogare: fix the heading", sure:0.85, fixes:[{wrong:"polyogre", right:"Puliyogare"}]}
+change{target:"s1", label:"How to make Puliyogare"}
 FRESH "Priya, can you read the first step out for everyone?" ->
 analyze{to:"people", heard:"asks a student to read", plan:"talk to a student, nothing to draw", sure:0.9}
 nothing{why:"asking a student"}
@@ -196,7 +219,8 @@ export function agentUserPrompt(ctx: DecideContext): string {
   const olderText = older.length ? `OLDER (drawn earlier, further back; use these refs too):\n${older.map((b, i) => `- s${i + 1} ${what(b)}`).join("\n")}\n\n` : "";
   const roadmap = ctx.roadmap?.length ? `ROADMAP (what this talk plans to cover; see ROADMAP rules):\n${ctx.roadmap.map((r) => `- ${r.id} ${r.title} (${r.state})`).join("\n")}\n\n` : "";
   const earlier = ctx.earlier ? `EARLIER (said before RECENT, this session):\n${ctx.earlier}\n\n` : "";
+  const spellings = ctx.spellings?.length ? `SPELLINGS (words the speech service heard wrong this talk; FRESH may still have the wrong one: always draw the right one):\n${ctx.spellings.map((f) => `- "${f.wrong}" means "${f.right}"`).join("\n")}\n\n` : "";
   const notes = ctx.notes ? `TOPIC NOTES (looked up on the web when the topic was announced; reference only: when they talk about these things, use these names, icons and links. Never draw anything from here before FRESH says it):\n${ctx.notes}\n\n` : "";
   const tags = [ctx.unfinished ? "UNFINISHED: they are still mid-sentence" : "", namesBoard(ctx.fresh, BRAND.name) ? `they said "${BRAND.name}": if it is said to you, it is an order` : ""].filter(Boolean).join("; ");
-  return `${earlier}${notes}${roadmap}${olderText}BOARD:\n${board}\n\nRECENT:\n${ctx.recent}\n\nFRESH${tags ? ` (${tags})` : ""}:\n${ctx.fresh}`;
+  return `${earlier}${notes}${spellings}${roadmap}${olderText}BOARD:\n${board}\n\nRECENT:\n${ctx.recent}\n\nFRESH${tags ? ` (${tags})` : ""}:\n${ctx.fresh}`;
 }

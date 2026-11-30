@@ -2283,3 +2283,35 @@ describe("BoardSession: a pack made in setup, and the drawn-live log", () => {
     expect(r.board.titles()).toEqual(["Heart"]);
   });
 });
+
+describe("BoardSession: misheard words", () => {
+  it("a word fix is kept for the talk: relabels what is already written, goes with every call, and reaches the page", async () => {
+    const fix = (wrong: string, right: string, ...steps: Step[]): Plan => ({ ...plan(0.85, ...steps), fixes: [{ wrong, right }] });
+    const r = rig([
+      ok(draw(0.9, note("How to make polyogre", "heading"))),
+      // The model fixes the word but forgets the heading: the session relabels it anyway.
+      ok(fix("polyogre", "Puliyogare")),
+      ok(NOTHING),
+      // A later fix of the same wrong word wins; another word is added after it.
+      ok({ ...plan(0.85), fixes: [{ wrong: "polyogre", right: "Puliyogare rice" }, { wrong: "tamrind", right: "tamarind" }] }),
+      ok(NOTHING),
+    ]);
+    r.s.onFinal("We will learn how to make polyogre.", true);
+    await settle();
+    r.s.onFinal("No, it's not polyogre, fix that word.", true);
+    await settle();
+    expect(r.board.titles()).toEqual(["How to make Puliyogare"]);
+    expect(r.s.state.words).toEqual(["Puliyogare"]);
+    r.s.onFinal("Polyogre is made with rice.", true);
+    await settle();
+    expect(r.calls[2]!.spellings).toEqual([{ wrong: "polyogre", right: "Puliyogare" }]);
+    r.s.onFinal("Correct those words.", true);
+    await settle();
+    r.s.onFinal("Next.", true);
+    await settle();
+    expect(r.calls[4]!.spellings).toEqual([{ wrong: "polyogre", right: "Puliyogare rice" }, { wrong: "tamrind", right: "tamarind" }]);
+    expect(r.s.state.words).toEqual(["Puliyogare rice", "tamarind"]);
+    // The first call of a talk has no spellings at all.
+    expect(r.calls[0]!.spellings).toBeUndefined();
+  });
+});

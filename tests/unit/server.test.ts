@@ -107,6 +107,32 @@ describe("handlers", () => {
     expect(Number.isNaN(Date.parse(entries[0]!.at))).toBe(false);
   });
 
+  it("decide: SPELLINGS reach the model; the log keeps the board as sent and each lane's try; a warm-up answers but is never logged", async () => {
+    const entries: DecideLogEntry[] = [];
+    const seen: string[] = [];
+    const f = vi.fn(async (_u: string, init?: RequestInit) => { seen.push(String(init?.body)); return gemini(DRAW); });
+    const d = { ...deps({ GEMINI_API_KEY: "k" }, f), log: (e: DecideLogEntry) => entries.push(e) };
+    const board = [{ id: "shape:1", kind: "note", title: "How to make Puliyogare", heading: true }];
+    const spellings = [{ wrong: "polyogre", right: "Puliyogare" }];
+    expect((await decideHandler(req({ recent: "polyogre is rice", fresh: "polyogre is rice", board, spellings }), d)).status).toBe(200);
+    expect(seen[0]).toContain("SPELLINGS (words the speech service heard wrong");
+    expect(seen[0]).toContain('\\"polyogre\\" means \\"Puliyogare\\"');
+    expect(entries[0]).toMatchObject({ items: { board, older: [], roadmap: [], spellings }, tries: [{ lane: "k1/gemini-3.5-flash-lite", kind: "ok" }] });
+    // No spellings sent: no SPELLINGS block.
+    await decideHandler(req({ recent: "x", fresh: "x", board: [] }), d);
+    expect(seen[1]).not.toContain("SPELLINGS (words the speech service heard wrong");
+    // A warm-up is a real call (so the model is ready) but leaves no log line, answered or not.
+    expect((await decideHandler(req({ warm: true, recent: "Hello everyone.", fresh: "Hello everyone.", board: [] }), d)).status).toBe(200);
+    expect((await decideHandler(req({ warm: true, recent: "Hello.", fresh: "Hello.", board: [] }), { ...d, ...deps({ GEMINI_API_KEY: "k" }, vi.fn(async () => new Response("{}", { status: 400 }))), log: d.log })).status).toBe(502);
+    expect(entries).toHaveLength(2);
+    // Failures are logged with each lane's try; a bad spelling list is refused.
+    await decideHandler(req({ recent: "x", fresh: "x", board: [] }), { ...deps({ GEMINI_API_KEY: "k" }, vi.fn(async () => new Response("{}", { status: 400 }))), log: d.log });
+    expect(entries[2]).toMatchObject({ status: 502 });
+    expect((entries[2]!.tries as { kind: string }[]).map((t) => t.kind)).toEqual(["dead", "dead", "dead"]); // every model on the key refused
+    expect((await decideHandler(req({ recent: "x", fresh: "x", board: [], spellings: [{ wrong: "", right: "y" }] }), d)).status).toBe(400);
+    expect((await decideHandler(req({ recent: "x", fresh: "x", board: [], warm: false }), d)).status).toBe(400);
+  });
+
   it("decide: OLDER and ROADMAP reach the model; refs resolve across both lists; covers keeps sent ids; bad lists are refused", async () => {
     const older = [{ id: "shape:old", kind: "diagram", title: "Cell" }];
     const board = [{ id: "shape:new", kind: "note", title: "Atoms" }];

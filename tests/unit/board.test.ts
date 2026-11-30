@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Rect } from "@contracts/types";
 import { CAMERA, CameraFollow, easeInOutCubic, frameAround, type CameraEditor } from "@/board/camera";
-import { fetchAsrToken, fetchInlinePack, fetchPack, postDecide, postResearch, whenSignedOut } from "@/board/client";
+import { fetchAsrToken, fetchInlinePack, fetchPack, postDecide, postResearch, WARM_UP, warmUp, whenSignedOut } from "@/board/client";
 import { Listener, micErrorState, statusFor, type StartCapture } from "@/board/listener";
 import { arrowRoom } from "@/board/compose";
 import { CLEAN, nextSlot, PLACE } from "@/board/place";
@@ -213,6 +213,14 @@ describe("client", () => {
     await expect(fetchAsrToken(vi.fn(async () => res(502, {})) as unknown as typeof fetch)).rejects.toThrow("502");
     await expect(fetchAsrToken(vi.fn(async () => res(200, {})) as unknown as typeof fetch)).rejects.toThrow("missing");
   });
+  it("warmUp sends one small marked call and never throws", async () => {
+    const f = vi.fn(async () => Response.json({ plan: { heard: "", plan: "", sure: 0, steps: [] }, ms: 1 }));
+    await warmUp(f as unknown as typeof fetch);
+    expect(JSON.parse(String((f.mock.calls[0] as unknown as [string, RequestInit])[1].body))).toEqual(WARM_UP);
+    expect(WARM_UP).toMatchObject({ warm: true, board: [] });
+    await expect(warmUp(vi.fn(async () => { throw new Error("offline"); }) as unknown as typeof fetch)).resolves.toBeUndefined();
+  });
+
   it("postDecide maps every outcome", async () => {
     const ctx = { recent: "r", fresh: "f", board: [] };
     const d = { heard: "", plan: "", sure: 0, steps: [] };

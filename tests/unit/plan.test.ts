@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { byAddressee, grounded, isDestructive, namesBoard, NOTHING, parsePlan, PLAN, type ToolCall } from "@/board/plan";
+import { byAddressee, FIXES, fixSteps, grounded, isDestructive, namesBoard, NOTHING, parsePlan, PLAN, respell, type Step, type ToolCall } from "@/board/plan";
 import type { BoardItem } from "@/board/types";
 import { SESSION } from "@/board/session";
 
@@ -41,8 +41,10 @@ describe("parsePlan: drawing", () => {
     expect(steps([call("draw_shape", { shape: "circle", ref: "s1" }), call("draw_shape", { shape: "circle", ref: "n1" }), call("draw_shape", { shape: "circle", ref: "n1" }), call("draw_shape", { shape: "circle", ref: "bad ref!" })]).map((s) => ("ref" in s ? s.ref : undefined))).toEqual([undefined, "n1", undefined, undefined]);
   });
 
-  it("a placement next to nothing drops the step; board refs and parts resolve", () => {
+  it("inside or around nothing drops the step, beside nothing drops only the placement; board refs and parts resolve", () => {
     expect(steps([call("draw_shape", { shape: "circle", at: { relation: "inside", of: "s9" } })])).toEqual([]);
+    expect(steps([call("draw_shape", { shape: "circle", at: { relation: "around", of: "n1" } })])).toEqual([]);
+    expect(steps([call("write", { style: "heading", text: "The water cycle" }), call("draw_picture", { picture: "water-cycle", at: { relation: "below", of: "n1" } })])[1]).toEqual({ do: "draw", item: { kind: "doodle", doodle: "water-cycle", title: "Water cycle" } });
     expect(steps([call("draw_shape", { shape: "circle", at: { relation: "around", of: "s1.s" } })])[0]).toMatchObject({ at: { relation: "around", of: { id: "shape:a", part: "s" } } });
     expect(steps([call("draw_shape", { shape: "circle", at: { relation: "around", of: "s1.nope" } })])[0]).toMatchObject({ at: { of: { id: "shape:a" } } }); // unknown part: the whole drawing
     expect(steps([call("draw_shape", { shape: "circle", at: { relation: "sideways", of: "s1" } })])[0]).not.toHaveProperty("at"); // unreadable placement: ignored
@@ -274,5 +276,58 @@ describe("toPlan applies who it was said to", () => {
     const calls = [{ name: "analyze", args: { to: "teaching", heard: "x", plan: "y", sure: 0.9 } }, { name: "camera", args: { op: "zoom_in" } }];
     expect(toPlan(calls, { recent: "zoom in on a cell", fresh: "zoom in on a cell", board: [] }).steps).toEqual([]);
     expect(toPlan(calls, { recent: "Chalkify zoom in", fresh: "Chalkify zoom in", board: [] }).steps).toEqual([{ do: "camera", op: "zoom_in" }]);
+  });
+});
+
+describe("parsePlan: asked by name, word fixes", () => {
+  const analyze = (to: string, more: Record<string, unknown> = {}) => ({ name: "analyze", args: { to, heard: "h", plan: "p", sure: 0.9, ...more } });
+  const board: BoardItem[] = [{ id: "shape:d", kind: "diagram", title: "Lemon rice", parts: [{ id: "r", label: "rice" }] }];
+  const grow = { name: "add_to", args: { target: "s1", nodes: [{ id: "l", label: "lemon" }, { id: "p", label: "peanuts" }], edges: [] } };
+
+  it("things nobody said are dropped while teaching, kept when they asked the board for them", () => {
+    const said = { text: "Can you list the ingredients for this dish?" };
+    expect(parsePlan([analyze("teaching"), grow], board, said).steps).toEqual([]);
+    const asked = parsePlan([analyze("board"), grow], board, said).steps;
+    expect(asked).toEqual([{ do: "add_to", target: { id: "shape:d" }, nodes: [{ id: "l", label: "lemon" }, { id: "p", label: "peanuts" }], edges: [] }]);
+  });
+
+  it("keeps real word fixes once each, at most FIXES.perAnswer, and drops broken or same-word ones", () => {
+    const fixes = [
+      { wrong: "polyogre", right: "Puliyogare" }, { wrong: "POLYOGRE", right: "Puliyogare rice" }, { wrong: "same", right: "Same" },
+      { wrong: "", right: "x" }, "junk", { wrong: "a", right: "b" }, { wrong: "c", right: "d" }, { wrong: "e", right: "f" },
+    ];
+    const p = parsePlan([analyze("board", { fixes })], []);
+    expect(p.fixes).toEqual([{ wrong: "polyogre", right: "Puliyogare" }, { wrong: "a", right: "b" }, { wrong: "c", right: "d" }]);
+    expect(FIXES.perAnswer).toBe(3);
+    expect(parsePlan([analyze("board", { fixes: [] })], []).fixes).toBeUndefined();
+    expect(parsePlan([analyze("board", { fixes: "nope" })], []).fixes).toBeUndefined();
+  });
+
+  it("respell swaps whole words in any case and leaves the rest", () => {
+    const f = { wrong: "polyogre", right: "Puliyogare" };
+    expect(respell("How to make Polyogre today", f)).toBe("How to make Puliyogare today");
+    expect(respell("polyogre", f)).toBe("Puliyogare");
+    expect(respell("polyogres and polyogre.", f)).toBe("polyogres and Puliyogare.");
+    expect(respell("nothing here", f)).toBeNull();
+    expect(respell("a (b) c", { wrong: "(b)", right: "B" })).toBe("a B c");
+  });
+
+  it("fixSteps relabels headings, notes, shapes, diagram names and nodes with the wrong word, not what the plan already changes", () => {
+    const items: BoardItem[] = [
+      { id: "h", kind: "note", title: "How to make polyogre", heading: true },
+      { id: "d", kind: "diagram", title: "Polyogre steps", parts: [{ id: "a", label: "boil rice" }, { id: "b", label: "add polyogre mix" }, { id: "c", label: "polyogre" }] },
+      { id: "s", kind: "sketch", title: "Polyogre plate", parts: [{ id: "x", label: "polyogre" }] },
+      { id: "o", kind: "shape", title: "polyogre box" }, // already relabelled by the plan: left alone
+    ];
+    const already: Step[] = [{ do: "change", target: { id: "d", part: "c" }, label: "Puliyogare" }, { do: "change", target: { ref: "n1" }, label: "x" }, { do: "change", target: { id: "h" }, size: "bigger" }, { do: "change", target: { id: "o" }, label: "polyogre box" }, { do: "erase", what: "last" }];
+    expect(fixSteps([{ wrong: "polyogre", right: "Puliyogare" }], items, already)).toEqual([
+      { do: "change", target: { id: "h" }, label: "How to make Puliyogare" },
+      { do: "change", target: { id: "d" }, label: "Puliyogare steps" },
+      { do: "change", target: { id: "d", part: "b" }, label: "add Puliyogare mix" },
+    ]);
+    expect(fixSteps([{ wrong: "zzz", right: "y" }], items, [])).toEqual([]);
+    expect(fixSteps([{ wrong: "polyogre", right: "P" }], [{ id: "e", kind: "diagram", title: "x" }], [])).toEqual([]); // a diagram with no parts sent
+    // Two fixes in one label, applied in turn.
+    expect(fixSteps([{ wrong: "boil", right: "cook" }, { wrong: "rice", right: "ponni rice" }], [items[1]!], [])).toEqual([{ do: "change", target: { id: "d", part: "a" }, label: "cook ponni rice" }]);
   });
 });

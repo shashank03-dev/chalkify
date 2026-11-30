@@ -166,7 +166,7 @@ describe("decideWithPool", () => {
       return answer(DRAW);
     });
     const r = await decideWithPool(CTX, two(), { fetchFn: ff(f), now: () => t });
-    expect(r).toEqual({ ok: true, plan: PLAN, ms: 1200, via: "k1/gemini-3.5-flash-lite", raw: JSON.stringify(DRAW) });
+    expect(r).toEqual({ ok: true, plan: PLAN, ms: 1200, via: "k1/gemini-3.5-flash-lite", raw: JSON.stringify(DRAW), tries: [{ lane: "k1/gemini-3.5-flash-lite", kind: "ok", ms: 1200 }] });
   });
 
   it("a 503 hedges at once to another model, and the busy lane is cooled for the next decision", async () => {
@@ -186,7 +186,7 @@ describe("decideWithPool", () => {
     const f = vi.fn(async () => (n++ % 2 === 0 ? answer([DRAW[0]!]) : answer([DRAW[1]!])));
     for (let i = 0; i < POOL.rpm / 2; i++) expect((await decideWithPool(CTX, p, { fetchFn: ff(f) })).ok).toBe(true);
     expect(f).toHaveBeenCalledTimes(POOL.rpm);
-    expect(await decideWithPool(CTX, p, { fetchFn: ff(f) })).toEqual({ ok: false, error: "busy" }); // the minute is spent
+    expect(await decideWithPool(CTX, p, { fetchFn: ff(f) })).toMatchObject({ ok: false, error: "busy" }); // the minute is spent
     expect(f).toHaveBeenCalledTimes(POOL.rpm);
   });
 
@@ -203,6 +203,8 @@ describe("decideWithPool", () => {
     await vi.advanceTimersByTimeAsync(1);
     expect((await run).ok).toBe(true);
     expect(signals[0]!.aborted).toBe(true);
+    // The log says which lane answered and which was cancelled when it lost.
+    expect((await run).tries!.map((t) => [t.lane.split("/")[0], t.kind])).toEqual([["k2", "ok"], ["k1", "cancelled"]]);
     const first = "k1/gemini-3.5-flash-lite";
     expect(p.pick(p.lanes.filter((l) => l.id !== first))!.id).toBe(first); // the cancelled lane was not blamed (not cooling)
   });
@@ -223,21 +225,24 @@ describe("decideWithPool", () => {
     const f = vi.fn(hang);
     const run = decideWithPool(CTX, two(), { fetchFn: ff(f) });
     await vi.advanceTimersByTimeAsync(GEMINI.deadlineMs);
-    expect(await run).toEqual({ ok: false, error: "busy" });
+    expect(await run).toMatchObject({ ok: false, error: "busy" });
     expect(f.mock.calls.length).toBeLessThanOrEqual(GEMINI.maxAttempts);
   });
 
   it("stops after maxAttempts lanes and says busy", async () => {
     const f = vi.fn(async () => new Response("{}", { status: 503 }));
-    expect(await decideWithPool(CTX, two(), { fetchFn: ff(f) })).toEqual({ ok: false, error: "busy" });
+    const r = await decideWithPool(CTX, two(), { fetchFn: ff(f) });
+    expect(r).toMatchObject({ ok: false, error: "busy" });
     expect(f).toHaveBeenCalledTimes(GEMINI.maxAttempts);
+    // Each lane's try is in the result, for the log: why the decision failed.
+    expect(r.tries!.map((t) => t.kind)).toEqual(Array(GEMINI.maxAttempts).fill("busy"));
   });
 
   it("daily quota on every lane is 'quota'; a minute 429 or unreadable 429 is busy", async () => {
     const p = new Pool(lanesFromEnv({ GEMINI_API_KEY: "k" }));
     const day = vi.fn(async () => new Response('{"error":{"message":"requests per day limit exceeded"}}', { status: 429 }));
-    expect(await decideWithPool(CTX, p, { fetchFn: ff(day) })).toEqual({ ok: false, error: "quota" });
-    expect(await decideWithPool(CTX, p, { fetchFn: ff(day) })).toEqual({ ok: false, error: "quota" }); // nothing left: no call
+    expect(await decideWithPool(CTX, p, { fetchFn: ff(day) })).toMatchObject({ ok: false, error: "quota" });
+    expect(await decideWithPool(CTX, p, { fetchFn: ff(day) })).toMatchObject({ ok: false, error: "quota" }); // nothing left: no call
     expect(day).toHaveBeenCalledTimes(MODELS.length);
     const unreadable = () => {
       const r = new Response("x", { status: 429 });
@@ -245,20 +250,20 @@ describe("decideWithPool", () => {
       return r;
     };
     const minute = vi.fn(async () => unreadable());
-    expect(await decideWithPool(CTX, new Pool(lanesFromEnv({ GEMINI_API_KEY: "k" })), { fetchFn: ff(minute) })).toEqual({ ok: false, error: "busy" });
+    expect(await decideWithPool(CTX, new Pool(lanesFromEnv({ GEMINI_API_KEY: "k" })), { fetchFn: ff(minute) })).toMatchObject({ ok: false, error: "busy" });
   });
 
   it("400s on every lane are a failure", async () => {
     const f = vi.fn(async () => new Response("{}", { status: 403 }));
-    expect(await decideWithPool(CTX, new Pool(lanesFromEnv({ GEMINI_API_KEY: "k" })), { fetchFn: ff(f) })).toEqual({ ok: false, error: "failed" });
+    expect(await decideWithPool(CTX, new Pool(lanesFromEnv({ GEMINI_API_KEY: "k" })), { fetchFn: ff(f) })).toMatchObject({ ok: false, error: "failed" });
   });
 
   it("no usable lane at all is busy without a call", async () => {
     const f = vi.fn();
-    expect(await decideWithPool(CTX, new Pool([]), { fetchFn: ff(f) })).toEqual({ ok: false, error: "quota" }); // no lanes: every() is true
+    expect(await decideWithPool(CTX, new Pool([]), { fetchFn: ff(f) })).toMatchObject({ ok: false, error: "quota" }); // no lanes: every() is true
     const p = new Pool(lanesFromEnv({ GEMINI_API_KEY: "k" }));
     for (const l of p.lanes) p.report(l, "busy");
-    expect(await decideWithPool(CTX, p, { fetchFn: ff(f) })).toEqual({ ok: false, error: "busy" });
+    expect(await decideWithPool(CTX, p, { fetchFn: ff(f) })).toMatchObject({ ok: false, error: "busy" });
     expect(f).not.toHaveBeenCalled();
   });
 

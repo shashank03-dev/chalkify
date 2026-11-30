@@ -146,6 +146,26 @@ describe("askAgent", () => {
     expect(await askAgent(CTX, LANE, h as unknown as typeof fetch, signal())).toMatchObject({ turns: 1 });
   });
 
+  it("one drawing with a ref when the plan puts something inside it: a second turn asks for the rest", async () => {
+    const circle = fc("draw_shape", { ref: "c", shape: "circle" });
+    const square = fc("draw_shape", { shape: "square", at: { relation: "inside", of: "c" } });
+    const f = vi.fn()
+      .mockResolvedValueOnce(answer([fc("analyze", { plan: "the circle, then the square inside it" }), circle]))
+      .mockImplementationOnce(async (_u: string, init?: RequestInit) => {
+        const body = JSON.parse(String(init!.body));
+        expect(body.contents[2].parts[1].functionResponse.response.next).toContain("first drawing is made");
+        return answer([square]);
+      });
+    expect(await askAgent(CTX, LANE, f as unknown as typeof fetch, signal())).toEqual({ ok: true, turns: 2, calls: [{ name: "analyze", args: { plan: "the circle, then the square inside it" } }, { name: "draw_shape", args: { ref: "c", shape: "circle" } }, { name: "draw_shape", args: { shape: "square", at: { relation: "inside", of: "c" } } }] });
+    // No ref, a plan with nothing inside, or not a drawing: one turn.
+    const g = vi.fn()
+      .mockResolvedValueOnce(answer([fc("analyze", { plan: "a circle with a dot inside" }), fc("draw_shape", { shape: "circle" })]))
+      .mockResolvedValueOnce(answer([fc("analyze", { plan: "a circle" }), circle]))
+      .mockResolvedValueOnce(answer([fc("analyze", { plan: "move it inside" }), fc("change", { target: "s1", ref: "c" })]))
+      .mockResolvedValueOnce(answer([circle]));
+    for (let i = 0; i < 4; i++) expect(await askAgent(CTX, LANE, g as unknown as typeof fetch, signal())).toMatchObject({ ok: true, turns: 1 });
+  });
+
   it("an analyze with no call id is answered without one; a failing second turn fails the attempt", async () => {
     const f = vi.fn()
       .mockResolvedValueOnce(answer([fc("analyze", {})]))

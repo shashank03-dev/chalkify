@@ -182,11 +182,14 @@ describe("lanesFromEnv with several providers", () => {
   it("adds Claude (default Haiku), Groq, OpenAI, OpenRouter and Ollama lanes with their base URLs and paid-tier limits", () => {
     const lanes = lanesFromEnv({ GEMINI_API_KEY: "g", ANTHROPIC_API_KEY: "a", GROQ_API_KEY: "q", GROQ_MODELS: "m1, m2", OPENAI_API_KEY: "o", OPENAI_MODELS: "gpt-x", OPENROUTER_API_KEY: "r", OPENROUTER_MODELS: "x/y", OLLAMA_MODELS: "llama", OLLAMA_URL: "http://box:11434/v1/" });
     const other = lanes.filter((l) => l.provider);
+    // The OpenAI-compatible endpoint first by default (DeepSeek Flash on Baseten), then Gemini, then the rest.
+    expect(lanes[0]!.id).toBe("openai/gpt-x");
+    expect(lanes[1]!.provider).toBeUndefined(); // Gemini
     expect(other.map((l) => [l.id, l.provider, l.baseUrl])).toEqual([
+      ["openai/gpt-x", "openai", "https://api.openai.com/v1"],
       [`anthropic/${DEFAULT_CLAUDE}`, "anthropic", undefined],
       ["groq/m1", "openai", "https://api.groq.com/openai/v1"],
       ["groq/m2", "openai", "https://api.groq.com/openai/v1"],
-      ["openai/gpt-x", "openai", "https://api.openai.com/v1"],
       ["openrouter/x/y", "openai", "https://openrouter.ai/api/v1"],
       ["ollama/llama", "openai", "http://box:11434/v1"],
     ]);

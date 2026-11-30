@@ -461,6 +461,14 @@ describe("chalk dust", () => {
       if (kind === "idle") expect(g.vy).toBeGreaterThanOrEqual(0);
     }
   });
+  it("a big clump is fainter than a fine crumb (every size, whatever the shared seed has reached)", () => {
+    const fixed = (v: number) => () => v;
+    const clump = spawnGrain(fixed(0.99), 0, 0, "write", white), crumb = spawnGrain(fixed(0.2), 0, 0, "write", white);
+    expect(clump.size).toBeGreaterThan(2.5);
+    expect(clump.alpha).toBeLessThanOrEqual(0.65);
+    expect(crumb.size).toBeLessThanOrEqual(2.5);
+    expect(crumb.alpha).toBeGreaterThanOrEqual(0.55);
+  });
   it("falls, slows in the air, and is gone at the end of its life", () => {
     let g: Grain | null = { x: 0, y: 0, vx: 0, vy: 0, age: 0, life: 1, size: 1, alpha: 1, seed: 0, rgb: white };
     const ys: number[] = [];

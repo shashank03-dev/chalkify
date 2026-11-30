@@ -67,8 +67,17 @@ export interface Plan {
   redrawOf?: Target;
   /** analyze covers: the roadmap items FRESH explains, by id (only ids on the ROADMAP sent). */
   covers?: string[];
+  /** analyze fixes: words the speech service heard wrong, as the speaker meant them (kept for the rest of the talk). */
+  fixes?: WordFix[];
   steps: Step[];
 }
+
+/** A word the speech service got wrong ("polyogre") and the word the speaker meant ("Puliyogare"). */
+export interface WordFix { wrong: string; right: string }
+/** Word fixes kept per answer, and the longest word or phrase. */
+export const FIXES = { perAnswer: 3, chars: 40 } as const;
+/** Word fixes a talk keeps (and sends with every call), newest kept. */
+export const SPELLINGS_MAX = 20;
 
 export interface ToolCall { name: string; args: unknown }
 
@@ -92,7 +101,9 @@ const cleanEdge = (e: z.infer<typeof edge>): DiagramEdge => (e.label ? { from: e
 const Analyze = z.object({
   heard: z.string().catch(""), plan: z.string().catch(""), sure: z.number().catch(0), to: z.enum(ADDRESSEES).optional().catch(undefined),
   retake_of: z.string().optional().catch(undefined), recalls: z.string().optional().catch(undefined), redraw_of: z.string().optional().catch(undefined), covers: z.array(z.unknown()).optional().catch(undefined),
+  fixes: z.array(z.unknown()).optional().catch(undefined),
 });
+const Fix = z.object({ wrong: z.string().trim().min(1).max(FIXES.chars), right: z.string().trim().min(1).max(FIXES.chars) });
 const DrawShape = z.object({ ref, shape: z.enum(SHAPE_KINDS), label: opt(LIMITS.label), color, at });
 const DrawPicture = z.object({ ref, picture: z.string(), label: opt(LIMITS.label), title: opt(LIMITS.title), at });
 const DrawDiagram = z.object({ ref, title: str(LIMITS.title), nodes: z.array(node).min(1).max(PLAN.maxNodes), edges: z.array(edge).max(LIMITS.edges).catch([]).optional(), color, at });
@@ -174,8 +185,11 @@ function componentItem(c: { component: string; params_json?: string; title?: str
 export function parsePlan(calls: ToolCall[], board: BoardItem[], said?: { text: string; unfinished?: boolean }, roadmap: readonly string[] = []): Plan {
   const plan: Plan = { heard: "", plan: "", sure: PLAN.unanalyzed, steps: [] };
   let marks: z.infer<typeof Analyze> | null = null;
-  /** Nodes kept only when said: always for add_to, for every diagram when FRESH is half a sentence. */
-  const keepSaid = <T extends { label: string }>(nodes: T[], strict: boolean) => (said && strict ? nodes.filter((n) => grounded(n.label, said.text)) : nodes);
+  /**
+   * Nodes kept only when said: always for add_to, for every diagram when FRESH is half a sentence. Not when they asked
+   * the board itself for it ("list the ingredients"): then the answer is the board's own, by request.
+   */
+  const keepSaid = <T extends { label: string }>(nodes: T[], strict: boolean) => (said && strict && marks?.to !== "board" ? nodes.filter((n) => grounded(n.label, said.text)) : nodes);
   const half = !!said?.unfinished;
   const refs = new Set<string>();
   /** `exact`: a part that is not on the board fails, instead of meaning the whole drawing (erase and change). */
@@ -198,7 +212,10 @@ export function parsePlan(calls: ToolCall[], board: BoardItem[], said?: { text: 
   const place = (a: { relation: Relation; of: string } | undefined): Placement | undefined | null => {
     if (!a) return undefined;
     const of = target(a.of);
-    return of ? { relation: a.relation, of } : null; // a placement next to nothing: drop the step
+    if (of) return { relation: a.relation, of };
+    // Inside or around nothing: the composition is wrong, drop the step. Beside nothing (a ref it never gave, like
+    // "below n1" for an unnamed heading): draw it anyway, where the board places a new drawing.
+    return a.relation === "inside" || a.relation === "around" ? null : undefined;
   };
   const draw = (item: Item | null, r: string | undefined, a: { relation: Relation; of: string } | undefined): Step | null => {
     const where = place(a);
@@ -363,6 +380,38 @@ function markPlan(plan: Plan, a: z.infer<typeof Analyze>, board: BoardItem[], ro
   const known = new Set(roadmap);
   const covers = [...new Set((a.covers ?? []).flatMap((c) => (typeof c === "string" && known.has(c.trim()) ? [c.trim()] : [])))];
   if (covers.length) plan.covers = covers;
+  // Word fixes: each a real change (not the same word), once, at most FIXES.perAnswer.
+  const fixes = (a.fixes ?? []).flatMap((f) => { const p = Fix.safeParse(f); return p.success && p.data.wrong.toLowerCase() !== p.data.right.toLowerCase() ? [p.data] : []; });
+  const once = fixes.filter((f, i) => fixes.findIndex((g) => g.wrong.toLowerCase() === f.wrong.toLowerCase()) === i).slice(0, FIXES.perAnswer);
+  if (once.length) plan.fixes = once;
+}
+
+/** `text` with every whole-word `wrong` (any case) replaced by `right`; null when it has none. */
+export function respell(text: string, f: WordFix): string | null {
+  const re = new RegExp(`(^|[^\\p{L}\\p{N}])${f.wrong.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?=$|[^\\p{L}\\p{N}])`, "giu");
+  return re.test(text) ? text.replace(re, (_, pre: string) => pre + f.right) : null;
+}
+
+/**
+ * The relabels a word fix needs on the board that the plan doesn't already make: headings, notes, shape labels and
+ * diagram names, and diagram nodes, wherever the wrong word is written. Other drawings' words can't be changed.
+ */
+export function fixSteps(fixes: readonly WordFix[], board: readonly BoardItem[], steps: readonly Step[]): Step[] {
+  const done = new Set(steps.flatMap((x) => (x.do === "change" && x.label !== undefined && "id" in x.target ? [`${x.target.id}.${x.target.part ?? ""}`] : [])));
+  const fixed = (text: string) => fixes.reduce<string | null>((t, f) => respell(t ?? text, f) ?? t, null);
+  const out: Step[] = [];
+  for (const b of board) {
+    if (["note", "shape", "diagram"].includes(b.kind) && !done.has(`${b.id}.`)) {
+      const label = fixed(b.title);
+      if (label) out.push({ do: "change", target: { id: b.id }, label });
+    }
+    if (b.kind !== "diagram") continue;
+    for (const p of b.parts ?? []) {
+      const label = done.has(`${b.id}.${p.id}`) ? null : fixed(p.label);
+      if (label) out.push({ do: "change", target: { id: b.id, part: p.id }, label });
+    }
+  }
+  return out;
 }
 
 /** Steps that can lose work: only on a confident, direct order. */

@@ -1,4 +1,4 @@
-// Demo setup (spec section 6, session-setup skill): the draft from the analysis, pending inferences, feedback edits,
+// Demo setup: the draft from the analysis, pending inferences, feedback edits,
 // the 24 KB cap, aliases from the Mic check, the preview, and the drawn-live log.
 import { describe, expect, it } from "vitest";
 import { addAlias, addLive, aliasSuggestions, applyEdits, LIVE_KEY, PACK_KEY, checkInline, cleanDemo, confirmPending, cutLabel, DEMO, draftPrompt, draftToPack, DRAFT_TOOL, namesOf, packBytes, previewItems, REVISE_TOOL, revisePrompt, shellOf, slugId, talkTopics, urlOf, type DemoForm } from "@/setup/demo";

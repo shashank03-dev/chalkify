@@ -1,4 +1,4 @@
-// Playback's scrubber and clicks (spec section 7): topic markers from the roadmap as it was recorded, and the moment a
+// Playback's scrubber and clicks: topic markers from the roadmap as it was recorded, and the moment a
 // drawing on screen was said.
 import type { Timed } from "./chunks";
 import type { Roadmap } from "@/board/roadmap";

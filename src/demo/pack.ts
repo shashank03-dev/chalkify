@@ -1,4 +1,4 @@
-// The Demo Pack: what we know about a product before its demo (written in prep by the product-demo skill, as
+// The Demo Pack: what we know about a product before its demo (written in prep, as
 // demo-packs/<name>.json). Knowledge, never drawings: nothing in it is on the board until the presenter says it.
 // checkPack runs every load-time check from the spec and lists every problem, so a bad pack fails in prep, never
 // live. briefOf turns a good pack into the DEMO BRIEF the live model reads; keytermsOf gives Deepgram its names.

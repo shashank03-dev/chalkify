@@ -1,5 +1,5 @@
 "use client";
-// Playback (spec section 7): a recorded talk plays back here, the voice with the board doing what it did, drawn by the
+// Playback: a recorded talk plays back here, the voice with the board doing what it did, drawn by the
 // same renderer as the MP4 download (src/playback/frame.ts). The scrubber has the roadmap's topics; clicking a drawing
 // jumps to when it was said. Read from this browser, else from the account (a talk recorded on another device).
 import { Download, Pause, Play } from "lucide-react";

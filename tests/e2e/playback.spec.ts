@@ -1,4 +1,4 @@
-// Playback end to end (spec section 7, build step 11): record a talk with the fake mic, play it back in the app, seek,
+// Playback end to end: record a talk with the fake mic, play it back in the app, seek,
 // click a drawing, download the MP4 and check it with ffprobe; cancel an export; no VideoEncoder; no AAC (Opus).
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";

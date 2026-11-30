@@ -1,4 +1,4 @@
-// Lesson setup (session-setup skill): roadmap edits (reword or remove) and the Mic check's reading of a line.
+// Lesson setup: roadmap edits (reword or remove) and the Mic check's reading of a line.
 import { describe, expect, it } from "vitest";
 import { micCheck, newSession, removeItem, reword } from "@/setup/lesson";
 import { fromOutline } from "@/board/roadmap";

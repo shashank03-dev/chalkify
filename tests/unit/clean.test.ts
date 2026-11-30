@@ -1,4 +1,4 @@
-// Clean-board limits (spec section 2, board-composition rules 2, 4, 5, 6): each test breaks one limit and checks
+// Clean-board limits: each test breaks one limit and checks
 // what the code does instead.
 import { describe, expect, it } from "vitest";
 import { CLEAN, crossings, fitsCallback, linkCheck, takeScale } from "@/board/place";

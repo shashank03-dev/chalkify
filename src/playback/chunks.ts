@@ -1,4 +1,4 @@
-// Where a recording is kept (playback skill rule 4): IndexedDB in the browser, in 5 s chunks, so a crash loses at most
+// Where a recording is kept: IndexedDB in the browser, in 5 s chunks, so a crash loses at most
 // 5 s. Nothing leaves the browser. A recording is one talk: a header (when it started, its segments, when it ended)
 // and its chunks (time-stamped events, plus the audio recorded in that time).
 

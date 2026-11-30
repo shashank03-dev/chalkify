@@ -1,5 +1,5 @@
 "use client";
-// The roadmap, as a printed agenda (roadmap skill UI rules): a plain list read at a glance. States by weight and one
+// The roadmap, as a printed agenda: a plain list read at a glance. States by weight and one
 // mark, never by colour alone: todo is muted; now is ink, medium, with a short bar in the brand accent; done is ink
 // with a small check. Over 8 rows the done ones fold into "3 covered". No pills, no green, no progress bar, nothing
 // that loops; a state change cross-fades in 150 ms, nothing moves under reduced motion. Changes are announced

@@ -1,4 +1,4 @@
-// The team intro, "Ink portrait" (demo-visuals skill): as each teammate is named, their name writes on, its
+// The team intro, "Ink portrait": as each teammate is named, their name writes on, its
 // underline keeps going and curls into a circle, a quick person sketch draws inside, then their photo fades in over
 // it (or the sketch stays with their initial), and their role goes under it. The product name and logo sit small on
 // top, up to 6 a row. One drawing for the whole team, growing a member at a time. Pure: who a line names, and the drawing.

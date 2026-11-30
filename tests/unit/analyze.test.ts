@@ -1,4 +1,4 @@
-// analyze's co-presenter fields (spec sections 1, 2, 4): retake_of, recalls and covers, and the OLDER and ROADMAP
+// analyze's co-presenter fields: retake_of, recalls and covers, and the OLDER and ROADMAP
 // lists the model reads them from.
 import { describe, expect, it } from "vitest";
 import { parsePlan, type ToolCall } from "@/board/plan";

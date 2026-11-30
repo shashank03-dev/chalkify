@@ -1,4 +1,4 @@
-// The setup before a product demo (session-setup skill, spec section 6), pure: the analysis that drafts a Demo Pack from
+// The setup before a product demo, pure: the analysis that drafts a Demo Pack from
 // what the presenter gave (their text, and search snippets about their URL) with nothing invented and every inference
 // held back for them to confirm; the picture for each part; small named edits from their feedback; aliases from the
 // Mic check; what the preview draws; and the drawn-live log offered back after the talk. The server and the page both
@@ -13,7 +13,7 @@ import type { FunctionDeclaration } from "@/board/tools";
 
 /** What the drop zone's analysis fills in for a demo (src/setup/understand.ts); a pack made here is capped at 24 KB. */
 export const DEMO = { productMax: 40, oneLinerMax: 160, audienceMax: 80, scriptMax: 12_000, urlMax: 300, packMax: 24 * 1024 } as const;
-/** The house palette until brand colours are set (brand-palette skill): it passes the paper checks. */
+/** The house palette until brand colours are set: it passes the paper checks. */
 export const HOUSE_PALETTE = { brand: "#3B3FD8", accent: "#2A2DA8", fill: "#EBEAF4" } as const;
 
 export interface DemoForm { product: string; oneLiner: string; audience: string; minutes: string; script: string; url: string }

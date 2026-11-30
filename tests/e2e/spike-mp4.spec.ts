@@ -1,4 +1,4 @@
-// MP4 export go/no-go spike (spec section 7, build step 10). Runs only with SPIKE=1, headed (Chrome for Testing: the
+// MP4 export go/no-go spike. Runs only with SPIKE=1, headed (Chrome for Testing: the
 // hardware H.264 encoder is not in headless). It records a real talk of 40 drawings on the board, stretches it to 10
 // minutes with three sync markers (a black square and a beep at the same moment), exports it, and measures:
 // export time (go: at most 10 min), 10 sampled frames against the board showing the same moment (go: close match),

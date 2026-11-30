@@ -125,7 +125,7 @@ const grey = (hex: string) => {
   return Math.max(r, g, b) - Math.min(r, g, b) < 24;
 };
 
-/** The colours a site is branded in, in the skill's order of trust: its logo, CSS brand variables, theme-color, then the most used. */
+/** The colours a site is branded in, in order of trust: its logo, CSS brand variables, theme-color, then the most used. */
 export function coloursOf(html: string, css: string, logo: string | null): Found[] {
   const out: Found[] = [];
   const add = (hex: string | undefined, from: Found["from"]) => { if (hex && !grey(hex) && !out.some((f) => f.hex === hex)) out.push({ hex, from }); };

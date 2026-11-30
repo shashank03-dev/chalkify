@@ -1,7 +1,5 @@
-// Brand colours for a demo (brand-palette skill): the same checks as .claude/skills/brand-palette/scripts/
-// check-palette.mjs (a test keeps the two in step), used in setup on the colours found on the presenter's site or
-// logo. Each colour passes, is adjusted (same hue) or replaced, and the first ones that pass become the pack's
-// palette. Why the thresholds: see the skill.
+// Brand colours for a demo, checked in setup on the colours found on the presenter's site or logo. Each colour
+// passes, is adjusted (same hue) or replaced, and the first ones that pass become the pack's palette.
 import { HOUSE_PALETTE } from "./demo";
 
 export const PAPER = "#FCFBF7", INK = "#1C1D22", RING = "#E5484D", HOUSE = "#3B3FD8";
@@ -89,7 +87,7 @@ export function palette(inputs: string[]): Checked[] {
   return out;
 }
 
-/** A colour found for the brand, and where it came from (the skill's order of trust). */
+/** A colour found for the brand, and where it came from (order of trust). */
 export interface Found { hex: string; from: "logo" | "theme-color" | "css-variable" | "css" }
 export type Palette = { brand: string; accent?: string; fill: string; ring?: string };
 

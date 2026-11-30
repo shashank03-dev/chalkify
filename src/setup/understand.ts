@@ -1,4 +1,4 @@
-// One drop zone for every talk (session-setup skill, Shashank's call 2026-11-28): whatever they drop or type is read
+// One drop zone for every talk: whatever they drop or type is read
 // once by the model, which says what this talk is (a lesson or a product demo), what it is called, who it is for,
 // its main points and the things to draw, and whether each dropped piece belongs to it. Pure: the prompts, the tool,
 // the checks on what comes back, and the small edits a teacher asks for. The server runs it (src/server/setup.ts).

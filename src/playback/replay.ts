@@ -1,4 +1,4 @@
-// Rebuilds the board at any moment of a recording (spec section 7): the snapshot, then every store change, camera
+// Rebuilds the board at any moment of a recording: the snapshot, then every store change, camera
 // sample, board switch and motion, applied at their times. Pure: in-app playback and the MP4 export both read the
 // board from here, so they show the same thing. Fast going forward (the export walks frame by frame); seeking back
 // starts again from the snapshot.

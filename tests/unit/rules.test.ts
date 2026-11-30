@@ -1,6 +1,6 @@
-// Each skill's LIVE RULES block is copied word for word into the live prompt (spec section 9). These tests fail
-// when a skill and its rules module, or the prompt, differ.
-import { readFileSync } from "node:fs";
+// The LIVE RULES blocks sent word for word in the live prompt. Where the local rule files are present (they are not
+// in the repo), each block must also match its file exactly.
+import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { agentPrompt } from "@/board/tools";
 import { COMPOSITION_RULES } from "@/board/rules/composition";
@@ -8,14 +8,16 @@ import { CORRECTION_RULES } from "@/board/rules/corrections";
 import { ROADMAP_RULES } from "@/board/rules/roadmap";
 import { liveRules, RULE_BLOCKS } from "@/board/rules";
 
-const skill = (name: string) => readFileSync(new URL(`../../.claude/skills/${name}/SKILL.md`, import.meta.url), "utf8");
+const file = (name: string) => new URL(`../../.claude/skills/${name}/SKILL.md`, import.meta.url);
+const skill = (name: string) => readFileSync(file(name), "utf8");
+const local = existsSync(file("board-corrections"));
 
 describe("live rules", () => {
-  it.each([
+  it.skipIf(!local).each([
     ["board-composition", COMPOSITION_RULES],
     ["board-corrections", CORRECTION_RULES],
     ["roadmap", ROADMAP_RULES],
-  ])("%s: the module is the skill's LIVE RULES block, word for word", (name, block) => {
+  ])("%s: the module is the local file's LIVE RULES block, word for word", (name, block) => {
     expect(liveRules(skill(name))).toBe(block);
   });
 
@@ -28,12 +30,12 @@ describe("live rules", () => {
     }
   });
 
-  it("an edited skill line no longer matches its block", () => {
+  it.skipIf(!local)("an edited rule line no longer matches its block", () => {
     const edited = skill("board-corrections").replace("at least 0.9 sure", "at least 0.8 sure");
     expect(liveRules(edited)).not.toBe(CORRECTION_RULES);
   });
 
-  it("a skill with no markers, or an end before its start, has no block", () => {
+  it("a file with no markers, or an end before its start, has no block", () => {
     expect(() => liveRules("no markers here")).toThrow(/LIVE RULES/);
     expect(() => liveRules("<!-- LIVE RULES END -->\n<!-- LIVE RULES START -->")).toThrow(/LIVE RULES/);
   });

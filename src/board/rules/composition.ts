@@ -1,4 +1,4 @@
-// The LIVE RULES block of .claude/skills/board-composition/SKILL.md (second takes, callbacks, links and space), copied word for word.
+// The board-composition LIVE RULES (second takes, callbacks, links and space), sent word for word in the prompt.
 // tests/unit/rules.test.ts fails when the two differ: change both together.
 export const COMPOSITION_RULES = `KEEP THE BOARD CLEAN
 - One idea per drawing. A new kind of thing gets a new drawing; never grow an old diagram into a different topic. When unsure whether to grow or separate, separate.

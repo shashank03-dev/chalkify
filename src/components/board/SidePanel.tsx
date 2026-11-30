@@ -1,5 +1,5 @@
 "use client";
-// The right-hand panel of a lesson board (spec section 5): a container for sections, so the component library and
+// The right-hand panel of a lesson board: a container for sections, so the component library and
 // more can join it later; this build ships one, the roadmap. Collapses to a thin tab on the right edge, remembered
 // per browser. The page leaves it out in demos and in ?clean.
 import { ChevronLeft, ChevronRight } from "lucide-react";

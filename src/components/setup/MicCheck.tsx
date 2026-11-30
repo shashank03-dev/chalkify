@@ -1,5 +1,5 @@
 "use client";
-// The Mic check (session-setup skill rule 3): they say a line or two; it shows what it heard, the names it knew, and
+// The Mic check: they say a line or two; it shows what it heard, the names it knew, and
 // which roadmap items each line would cover. Nothing is drawn. Skippable, and a blocked mic only says so.
 import { Mic, Square } from "lucide-react";
 import { useEffect, useRef, useState } from "react";

@@ -4,7 +4,7 @@ import { BRAND } from "@/config/brand";
 export const en = {
   meta: { title: BRAND.name, description: BRAND.tagline },
   nav: { skip: "Skip to content" },
-  /** Setup, before the board (session-setup skill): what the talk covers, and a Mic check. */
+  /** Setup, before the board: what the talk covers, and a Mic check. */
   setup: {
     eyebrow: "New talk",
     title: "What will you talk about?",
@@ -371,7 +371,7 @@ export const en = {
       hide: "Hide the roadmap",
       show: "Show the roadmap",
     },
-    /** The roadmap section (roadmap skill): a printed agenda, read at a glance. */
+    /** The roadmap section: a printed agenda, read at a glance. */
     roadmap: {
       title: "Roadmap",
       list: "What this lesson covers",

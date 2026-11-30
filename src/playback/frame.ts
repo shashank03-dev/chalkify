@@ -1,5 +1,5 @@
 "use client";
-// One frame of the board at a moment of a recording (playback skill rule 6), drawn on a 2D canvas: in-app Playback
+// One frame of the board at a moment of a recording, drawn on a 2D canvas: in-app Playback
 // and the MP4 export both draw with this, so the video is what Playback shows. Each drawing's look at that moment
 // (draw-in step, grow-in, morph frame, boil variant, flow dots, wiggle) is rasterised once and cached; a frame places
 // the cached bitmaps with the camera at that time and applies the moves.

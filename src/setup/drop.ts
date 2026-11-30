@@ -1,4 +1,4 @@
-// What was dropped into setup, as text the analysis can read (session-setup skill): typed or pasted words, links and
+// What was dropped into setup, as text the analysis can read: typed or pasted words, links and
 // bare domains, text and markdown files, slides (.pptx), documents (.docx), PDFs, an SVG logo, and ZIPs of any of
 // those. All of it is read here, in the browser, so a hostile file can only cost this tab, never the server; and
 // everything is capped (files, bytes, pages, characters) before a byte is sent anywhere.

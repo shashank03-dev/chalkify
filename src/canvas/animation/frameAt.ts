@@ -1,4 +1,4 @@
-// Every animation on the board as a pure function of time (playback skill rule 1), so Playback and the MP4 export
+// Every animation on the board as a pure function of time, so Playback and the MP4 export
 // show exactly what the room saw. Same inputs, same frame: no Date.now, no Math.random. Each one is built from the
 // plan or constants the live board plays (draw-in: planReveal; moves: MOVES; flow: flowOrder; morphs: their frame
 // count; boil: MOTION), so the live board's Web Animations, SMIL and CSS follow the same frames.

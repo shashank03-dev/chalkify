@@ -1,4 +1,4 @@
-// The drop zone for a product demo (session-setup skill, Shashank's design 2026-11-28), with the model mocked at
+// The drop zone for a product demo, with the model mocked at
 // /api/setup/* (the inline pack check is the real server): the brief in their brand colours, its pictures, the
 // change loop (3 rounds and an undo), an unconfirmed inference left out, a brief over 24 KB refused with the reason,
 // a broken pack refused by the server, aliases from the Mic check, the board running on the brief, the drawn-live log

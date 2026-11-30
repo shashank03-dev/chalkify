@@ -1,4 +1,4 @@
-// Shared by the live co-presenter smoke (live-lesson.spec.ts, live-demo.spec.ts). Live smoke of the co-presenter build (spec section 11): one lesson and one demo, spoken by macOS `say` through
+// Shared by the live co-presenter smoke (live-lesson.spec.ts, live-demo.spec.ts). Live smoke of the co-presenter build: one lesson and one demo, spoken by macOS `say` through
 // Chromium's fake mic, with real Deepgram and the real model; each recorded, played back in the app and exported.
 // The MP4 is checked with ffprobe (H.264, 1280x720, 30 fps, the length of the recording within 0.1 s, sound) and 10
 // frames are compared with in-app playback. Run: LIVE=1 E2E_PORT=3001 pnpm exec playwright test tests/e2e/live-lesson.spec.ts tests/e2e/live-demo.spec.ts --workers=1

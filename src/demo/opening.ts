@@ -1,4 +1,4 @@
-// The demo opening, "Problem to product" (demo-visuals skill): the pain word in grey, scratched once, its strokes
+// The demo opening, "Problem to product": the pain word in grey, scratched once, its strokes
 // sliding into the product name in the brand colour with an underline; then the tagline; then "Up next: <topic>".
 // Each step is reached by the presenter's own words, forward only, and a step they skip is skipped. This module is
 // pure: which step a line reaches, what each step looks like, and the stop-motion frames between two steps.

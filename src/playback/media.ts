@@ -1,4 +1,4 @@
-// The browser side of recording: the mic audio through MediaRecorder (playback skill rule 3), and which talk this tab
+// The browser side of recording: the mic audio through MediaRecorder, and which talk this tab
 // is recording. Takes its browser APIs as arguments so it is testable without a browser.
 import { pickAudioType, RECORD, type AudioStart } from "./recorder";
 

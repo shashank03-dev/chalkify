@@ -1,4 +1,4 @@
-// frameAt: every animation sampled at several times (playback skill: "a test that samples it at several times").
+// frameAt: every animation sampled at several times.
 import { describe, expect, it } from "vitest";
 import { boilAt, cameraAt, flowDotAt, morphAt, moveAt, revealAt, revealDone, wiggleAt } from "@/canvas/animation/frameAt";
 import { planReveal } from "@/canvas/animation/drawIn";

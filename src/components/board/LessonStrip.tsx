@@ -168,7 +168,7 @@ export function LessonStrip() {
 }
 
 /**
- * The board is always a light whiteboard: the drawings' ink is made for light paper (see the diagram-design skill),
+ * The board is always a light whiteboard: the drawings' ink is made for light paper,
  * and tldraw's own shapes flip colour in dark mode. So tldraw stays light (an older saved "dark" choice is reset) and
  * Chalkify's own controls are pinned to light too, so the mic pill never turns dark over a light board.
  */

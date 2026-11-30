@@ -1,4 +1,4 @@
-// The demo setup's server side (spec section 6): the analysis that drafts a Demo Pack from the presenter's text (and
+// The demo setup's server side: the analysis that drafts a Demo Pack from the presenter's text (and
 // search snippets about their URL), the small edits from their feedback, and the check of a pack made in setup before
 // the board uses it. Keys stay on the server; every pack is checked with the same schema and checkPack as a file pack.
 import { z } from "zod";
@@ -105,7 +105,7 @@ export async function understandHandler(req: Request, d: SetupDeps): Promise<Res
   const raw = await askOne(d.pool, d.fetchFn, draftPrompt(form, snippets), DRAFT_TOOL, SETUP.draftTokens);
   if (!raw) return json(502, { error: "analysis_failed" });
   const r = draftToPack(raw, form);
-  // Their brand: a logo they dropped beats the site's; its colours come first (brand-palette skill, order of trust).
+  // Their brand: a logo they dropped beats the site's; its colours come first (order of trust).
   const dropped = pieces.find((x) => x.kind === "logo"), logo = (dropped && cleanSvg(dropped.text)) ?? sites.find((x) => x.logo)?.logo ?? null;
   const found: Found[] = [...(logo ? coloursOfLogo(logo) : []), ...sites.flatMap((x) => x.colours)].filter((f, i, all) => all.findIndex((g) => g.hex === f.hex) === i);
   const brand = brandPalette(found);

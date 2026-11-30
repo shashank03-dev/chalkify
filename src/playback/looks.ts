@@ -1,5 +1,5 @@
 "use client";
-// How each drawing looks at a moment (playback skill rule 6): its markup with one boil variant showing, part way
+// How each drawing looks at a moment: its markup with one boil variant showing, part way
 // through its draw-in or grow-in, a frame of an opening morph, its flow dots, or a part wiggling; rasterised once to an
 // ImageBitmap and cached. SVG can only be decoded where there is a document, so this runs on the page.
 import { collect, DRAW_IN, planReveal, type Unit } from "@/canvas/animation/drawIn";

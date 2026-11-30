@@ -1,4 +1,4 @@
-// The closing, "Bookend" (demo-visuals skill): zoom out to everything, a row of small recap pictures (one per topic,
+// The closing, "Bookend": zoom out to everything, a row of small recap pictures (one per topic,
 // the biggest picture drawn in it), the call to action writes on, and its strokes morph back into the product name
 // with the underline and logo, as the talk opened. Pure: when a line closes the talk, which topic a line is in,
 // which picture stands for each topic, and the recap drawing.

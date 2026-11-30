@@ -1,4 +1,4 @@
-// Co-presenter decision eval (spec section 11): second takes, callbacks, corrections, coverage in other words, and
+// Co-presenter decision eval: second takes, callbacks, corrections, coverage in other words, and
 // lines that must do nothing, on a real model through the same path as the server (askAgent -> toPlan).
 // Run: pnpm eval:decide (all evals) or pnpm eval:copresenter; PROVIDER= / MODEL= pick the lane, ONLY=<regex> a subset.
 // Pass bar: ANY false correction on a true-but-surprising trap fails the whole eval; 90% or more on the rest.

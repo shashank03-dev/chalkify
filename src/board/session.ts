@@ -54,7 +54,7 @@ export const SESSION = {
   mentionMs: 8000,
   mentionMax: 2,
   /**
-   * Corrections (board-corrections skill): how sure the answer must be, at most one per this long, and how long
+   * Corrections: how sure the answer must be, at most one per this long, and how long
    * "leave it" / "that's fine" / "I meant that" take one back (after that they are ordinary speech).
    */
   correctSure: 0.9,
@@ -972,7 +972,7 @@ export class BoardSession {
   }
  
   /**
-   * Corrections (board-corrections skill), checked here, not trusted to the model: never with a Demo Pack, only on a
+   * Corrections, checked here, not trusted to the model: never with a Demo Pack, only on a
    * sure answer, only of words actually said (FRESH or RECENT), at most one per SESSION.correctEveryMs and never the
    * same fact twice, and never in an answer that erases or moves the camera. A failed check drops the correction only.
    */

@@ -1,4 +1,4 @@
-// Second take: the plan check (spec section 1, board-composition rule 7). Each check that fails drops the take, not
+// Second take: the plan check. Each check that fails drops the take, not
 // the whole answer.
 import { describe, expect, it } from "vitest";
 import { checkTake, formOf, TAKES, type Plan, type Step } from "@/board/plan";

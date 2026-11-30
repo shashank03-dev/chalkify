@@ -1,4 +1,4 @@
-// Co-presenter features on the real board (spec docs/superpowers/specs/2026-11-27-co-presenter-design.md), with the
+// Co-presenter features on the real board, with the
 // model mocked: second takes, callbacks, corrections, the roadmap panel.
 import { expect, test, type Page } from "./fixtures";
 import { aiShapes, apart, boxes, draw, fakeDeepgram, mockRoutes, plan, say, startListening, type Ctx } from "./harness";

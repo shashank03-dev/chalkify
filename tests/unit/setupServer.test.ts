@@ -1,4 +1,4 @@
-// The demo setup's routes (spec section 6): analysis, feedback edits, the inline pack check, and decide with an
+// The demo setup's routes: analysis, feedback edits, the inline pack check, and decide with an
 // inline pack. The model is a recorded Gemini answer; search is SearXNG answered by the test.
 import { describe, expect, it, vi } from "vitest";
 import { RateLimiter } from "@/server/guard";

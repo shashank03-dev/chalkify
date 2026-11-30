@@ -1,4 +1,4 @@
-// A correction on the board (board-corrections skill, rule 7): one handwritten line in red pen, "wrong -> right",
+// A correction on the board: one handwritten line in red pen, "wrong -> right",
 // with the wrong words struck through. Drawn through the house primitives (svg.ts), so it draws on stroke by stroke
 // like everything else: the wrong words, the strike, the arrow, then the right words. One variant: it never boils.
 import { HAND, handStrokes } from "@/canvas/handwriting/handwriting";

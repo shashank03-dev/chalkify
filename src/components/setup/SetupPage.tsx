@@ -1,5 +1,5 @@
 "use client";
-// Setup, before the board (session-setup skill; one drop zone, Shashank's call 2026-11-28): no form. They drop or
+// Setup, before the board (one drop zone): no form. They drop or
 // type anything about the talk (a deck, a PDF, notes, a zip, their website) and press Go. It is read in the browser,
 // understood by the model in the background (lesson or product demo, its points, what to draw, their brand), and a
 // piece that doesn't belong gets a warning first. Go always works: an analysis still running finishes on the board.

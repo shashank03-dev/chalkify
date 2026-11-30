@@ -1,4 +1,4 @@
-// The roadmap: what a talk plans to cover, and what it has covered (roadmap skill, spec section 4). The only place
+// The roadmap: what a talk plans to cover, and what it has covered. The only place
 // roadmap state changes; the panel, the setup preview and Playback only show it. Pure: every function returns a new
 // roadmap and never changes the one it is given.
 import { grounded } from "./plan";

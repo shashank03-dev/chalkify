@@ -1,4 +1,4 @@
-// Records a talk for Playback (playback skill rules 2 to 5): from the moment the mic starts, the voice (MediaRecorder on
+// Records a talk for Playback: from the moment the mic starts, the voice (MediaRecorder on
 // the same mic stream) and a timeline of everything the board shows, time-stamped in ms since the recording started.
 // Events are buffered and written every RECORD.chunkMs, off the drawing path. A reload carries on with the same
 // recording as a new segment. Recording never stops the talk: when it fails, runs out of space or reaches the cap, it
@@ -18,7 +18,7 @@ export type RecNotice = "rec_full" | "rec_cap" | "rec_failed" | "rec_no_audio";
 /** The audio, recorded in RECORD.chunkMs slices; null when this browser can't record it (no MediaRecorder). */
 export type AudioStart = (onData: (b: Blob) => void) => { mime: string; stop(): void } | null;
 
-/** The audio formats tried, in order (playback skill rule 3). */
+/** The audio formats tried, in order. */
 export const AUDIO_TYPES = ["audio/webm;codecs=opus", "audio/mp4"] as const;
 /** The first audio format this browser records, or null. */
 export const pickAudioType = (supported: (t: string) => boolean) => AUDIO_TYPES.find(supported) ?? null;

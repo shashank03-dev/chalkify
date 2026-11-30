@@ -1,4 +1,4 @@
-// The drop zone before the board (session-setup skill, Shashank's design 2026-11-28), lesson side, with the model mocked
+// The drop zone before the board, lesson side, with the model mocked
 // at /api/setup/*: type or drop anything and Go; real files read in the browser (a deck, a PDF, a zip bomb refused);
 // a piece that doesn't belong warned about first; the plan reviewed and changed; Go while it is still thinking; the
 // failure paths; a refresh; old links; keyboard, axe and phone width.

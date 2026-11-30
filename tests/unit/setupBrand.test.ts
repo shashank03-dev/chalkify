@@ -1,5 +1,6 @@
-// Brand colours (src/setup/brand.ts): the same verdicts as the brand-palette skill's script, and the pack palette
-// made from the colours found on a presenter's site or logo.
+// Brand colours (src/setup/brand.ts): the verdicts, the same as the local check-palette script where it is present
+// (it is not in the repo), and the pack palette made from the colours found on a presenter's site or logo.
+import { existsSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { brandPalette, check, palette } from "@/setup/brand";
 import { HOUSE_PALETTE } from "@/setup/demo";
@@ -8,12 +9,12 @@ import { checkPack } from "@/demo/pack";
 const SAMPLES = ["#1DB954", "#191414", "#FFD400", "#E5484D", "#3B3FD8", "#ffffff", "#0A1F44", "#7FFFD4", "#F0F", "nope", "#2A2DA8", "#90EE90", "#87CEFA", "#E6E6FA", "#FFB6C1", "#EE82EE", "#F5DEB3", "#C0FF80"];
 
 describe("brand colours", () => {
-  it("gives exactly what the skill's check-palette.mjs gives (kept in step)", async () => {
-    // @ts-expect-error -- the skill's script is plain JavaScript
-    const mjs = (await import("../../.claude/skills/brand-palette/scripts/check-palette.mjs")) as { palette(x: string[]): unknown[] };
+  const script = new URL("../../.claude/skills/brand-palette/scripts/check-palette.mjs", import.meta.url);
+  it.skipIf(!existsSync(script))("gives exactly what the local check-palette.mjs gives (kept in step)", async () => {
+    const mjs = (await import(/* @vite-ignore */ script.href)) as { palette(x: string[]): unknown[] };
     expect(palette(SAMPLES)).toEqual(mjs.palette(SAMPLES));
   });
-  it("passes, adjusts, replaces and flags as the skill says", () => {
+  it("passes, adjusts, replaces and flags", () => {
     expect(check("#3B3FD8").verdict).toBe("pass");
     expect(check("#FFD400")).toMatchObject({ verdict: "adjusted", fill: "#FFD400" }); // darkened for strokes; the fill keeps the yellow
     expect(check("#191414").verdict).toBe("replaced");

@@ -1,4 +1,4 @@
-// The roadmap model (spec section 4, roadmap skill data rules). Every edge case in spec section 11.
+// The roadmap model, with every edge case.
 import { describe, expect, it } from "vitest";
 import { addedItems, addItem, clockOf, cover, coverTitle, coveredBy, coveredCount, cutTitle, EMPTY, fromNotes, fromOutline, fromTopics, linesOf, PANEL, panelView, plannedItems, ROADMAP, started, type Roadmap } from "@/board/roadmap";
 

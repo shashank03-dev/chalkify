@@ -1,5 +1,5 @@
-// The Stageshow kit (MIT, from .claude/skills/stageshow/kit), only the parts the public site uses. Copied as-is so
-// the skill's rules and examples keep applying; change them upstream in the skill, then copy again.
+// The Stageshow kit by Benji Taylor (MIT, see LICENSE; github.com/benjitaylor/skills), only the parts the public site
+// uses. Copied as-is: change it upstream, then copy again.
 export { Stage } from "./stage";
 export type { StageProps, Play } from "./stage";
 export type { Act, Script } from "./act";

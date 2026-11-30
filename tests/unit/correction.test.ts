@@ -1,4 +1,4 @@
-// Corrections (spec section 3, board-corrections skill): the parser, the look, the take-back grammar.
+// Corrections: the parser, the look, the take-back grammar.
 import { describe, expect, it } from "vitest";
 import { correctionSvg, CORRECTION } from "@/library/correction";
 import { parsePlan, type ToolCall } from "@/board/plan";

@@ -1,4 +1,4 @@
-// Feeds a tldraw editor into the recorder (playback skill rule 2): every change to the board's records (AI drawings,
+// Feeds a tldraw editor into the recorder: every change to the board's records (AI drawings,
 // the teacher's own ink, moves, erases, undo, rings and flow dots), every camera move, and which board is shown.
 // Only the slice of the editor it uses, so it is testable without tldraw.
 

@@ -1,5 +1,5 @@
 "use client";
-// The MP4 download (playback skill rules 6 to 8): every frame rebuilt from the recording (replay.ts) and drawn by the
+// The MP4 download: every frame rebuilt from the recording (replay.ts) and drawn by the
 // same renderer as in-app Playback (frame.ts), on the page (decided 2026-11-27), encoded with WebCodecs as H.264 1280x720 at 30 fps (Main 3.1,
 // else Baseline; 600 kbps, Shashank's pick 2026-11-28: about 275 MB an hour, lines and words sharp, crayon fills a
 // little smoother than on the board; a key frame every 2 s), with the voice as AAC (else Opus), muxed by Mediabunny.

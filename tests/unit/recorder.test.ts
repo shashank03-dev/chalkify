@@ -1,4 +1,4 @@
-// Playback recording (spec section 7, playback skill rules 2 to 5): the timeline, chunks, the audio, and every way
+// Playback recording: the timeline, chunks, the audio, and every way
 // recording can stop without stopping the talk.
 import "fake-indexeddb/auto";
 import { IDBFactory } from "fake-indexeddb";

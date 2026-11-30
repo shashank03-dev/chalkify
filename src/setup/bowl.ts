@@ -1,4 +1,4 @@
-// The drop zone's state (session-setup skill): what was dropped, what the analysis made of it, the changes since (each
+// The drop zone's state: what was dropped, what the analysis made of it, the changes since (each
 // one can be undone), and what goes to the board when they press Go. Saved per tab, so a refresh keeps it. Pure: the
 // page shows it, the board reads what Go wrote.
 import { fromTopics } from "@/board/roadmap";

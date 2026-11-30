@@ -1,4 +1,4 @@
-// The lesson side of setup (session-setup skill): small edits to the roadmap the board will track (remove or reword
+// The lesson side of setup: small edits to the roadmap the board will track (remove or reword
 // only), the Mic check's reading of a line, and a new talk's id. Pure: the page only shows it.
 import { grounded } from "@/board/plan";
 import { cutTitle, type Roadmap } from "@/board/roadmap";

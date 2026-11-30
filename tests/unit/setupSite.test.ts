@@ -39,7 +39,7 @@ describe("which addresses the server may fetch", () => {
 });
 
 describe("readSite", () => {
-  it("title, description, the page's words (no scripts, no repeats), brand colours in the skill's order, and the logo made safe", async () => {
+  it("title, description, the page's words (no scripts, no repeats), brand colours in order of trust, and the logo made safe", async () => {
     const w = web({
       "https://acme.com/": page(HTML),
       "https://acme.com/main.css": page(".btn{background:#1DB954;color:#fff}.x{color:#1db954}.y{color:rgb(0, 112, 243)}.z{border:#ccc}", "text/css"),

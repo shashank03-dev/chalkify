@@ -5,7 +5,7 @@ import path from "node:path";
 import { KEYTERMS } from "@/board/asr";
 import { briefOf, checkPack, keytermsOf, type DemoPack } from "@/demo/pack";
 
-/** A pack name: lowercase letters, digits and dashes, as the product-demo skill writes it. */
+/** A pack name: lowercase letters, digits and dashes. */
 export const PACK_NAME = /^[a-z0-9][a-z0-9-]{0,59}$/;
 
 export type LoadedPack =

@@ -26,7 +26,7 @@ export type Item =
   /** A demo's closing (src/demo/closing.ts): the call to action that turns back into the name, and the recap row. */
   | { kind: "closing"; look: OpeningLook }
   | { kind: "recap"; titles: string[] }
-  /** A plain fact the teacher got wrong, corrected in one red line (board-corrections skill; lessons only). */
+  /** A plain fact the teacher got wrong, corrected in one red line (lessons only). */
   | { kind: "correction"; wrong: string; right: string };
 
 /** Every drawing kind, for checks that must accept all of them (the decide route's board list). */
@@ -91,10 +91,10 @@ export interface BoardItem {
   links?: { from: string; to: string }[];
   /** On screen right now. */
   inView?: boolean;
-  /** A second take (spec section 1): the drawing it re-explains, and which take it is (1 or 2). */
+  /** A second take: the drawing it re-explains, and which take it is (1 or 2). */
   takeOf?: string;
   take?: number;
-  /** A small copy brought for a callback (spec section 2): the drawing it copies. */
+  /** A small copy brought for a callback: the drawing it copies. */
   copyOf?: string;
   /** Board only (never sent): its page box, and for an arrow drawn by connect, the two drawings it joins. */
   box?: { x: number; y: number; w: number; h: number };

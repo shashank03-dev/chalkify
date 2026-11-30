@@ -8,6 +8,7 @@ playwright-report/
 coverage/
 reports/
 research_notes/
+launch-video/
 tests/e2e/.auth/
 .baseline/
 .wrangler/

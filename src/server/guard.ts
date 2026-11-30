@@ -1,5 +1,5 @@
-// Request guard for the open (no-login) board routes: same origin only, a per-IP rate limit and a body cap.
-// In-memory, so per instance: fine for local use. Login must come back before any public deploy.
+// Request guard for the board, setup, demo pack and voice routes: same origin only, a per-IP rate limit and a body
+// cap. In-memory, so per instance: it stops bursts; the daily limits per person (quota.ts) are what hold.
 
 // 64 KB: a full board (8 drawings of 12 parts) with non-English words is ~25 KB; the route's schema bounds the rest.
 export const GUARD = { limitPerMin: 60, maxBytes: 65_536 } as const;

@@ -344,7 +344,7 @@ export function BoardPage({ initialDoc }: { initialDoc?: { document: unknown; ve
     const l = listenerRef.current;
     if (!l) return;
     if (l.state !== "off") l.stop(); // retry after an error starts clean
-    void warmUp(); // the model is ready by the first line (never counted against today's limit)
+    void warmUp(); // the model is ready by the first line (one call of today's limit)
     void packReady.current.then(() => l.start());
   };
 

@@ -12,11 +12,23 @@ import { userPrefix, type FileStore } from "./storage";
 /** One chunk at most: 5 s of voice and the board events in it (a big drawing's SVG included). */
 export const CHUNK_BYTES = 3_000_000;
 export const HEADER_BYTES = 64_000;
+/**
+ * Rows a person may keep, whatever their size: a bare header or a one-byte chunk costs almost no storage, so without a
+ * count one account could fill the shared database. One recording per talk (talks.ts allows 500); 20,000 chunks is
+ * 27 hours at 5 s each, past what the storage limit holds of real recordings.
+ */
+export const RECORDINGS_MAX = 500;
+export const CHUNKS_MAX = 20_000;
 const TALK = /^[A-Za-z0-9_-]{1,80}$/;
 
 export interface RecDeps { db: Db; store: FileStore | null; limit: number }
 
 const json = (status: number, body: unknown) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
+const count = async (db: Db, table: typeof recording | typeof recordingChunk, userId: string) =>
+  Number((await db.select({ n: sql<number>`count(*)::int` }).from(table).where(eq(table.userId, userId)))[0]!.n);
+/** A recording this person doesn't have yet would be one too many. */
+const tooMany = async (db: Db, userId: string, talk: string) =>
+  !(await db.select({ talk: recording.talk }).from(recording).where(and(eq(recording.userId, userId), eq(recording.talk, talk)))).length && (await count(db, recording, userId)) >= RECORDINGS_MAX;
 const recPrefix = (userId: string, talk: string) => `${userPrefix(userId)}rec/${talk}/`;
 export const chunkKey = (userId: string, talk: string, seg: number, seq: number) => `${recPrefix(userId, talk)}${seg}-${seq}`;
 
@@ -54,6 +66,7 @@ export async function putHeader(req: Request, who: SignedIn, d: Pick<RecDeps, "d
   try { raw = JSON.parse(text); } catch { /* refused below */ }
   const h = Header.safeParse(raw);
   if (!h.success || h.data.talk !== p.talk) return json(400, { error: "bad_request" });
+  if (await tooMany(d.db, who.id, p.talk)) return json(409, { error: "too_many_recordings", max: RECORDINGS_MAX });
   await d.db.insert(recording).values({ userId: who.id, talk: p.talk, header: h.data, updatedAt: new Date() })
     .onConflictDoUpdate({ target: [recording.userId, recording.talk], set: { header: h.data, updatedAt: new Date() } });
   return json(200, { talk: p.talk });
@@ -70,6 +83,8 @@ export async function putChunk(req: Request, who: SignedIn, d: RecDeps): Promise
   if (body.length > CHUNK_BYTES) return json(413, { error: "too_large" });
   const where = and(eq(recordingChunk.userId, who.id), eq(recordingChunk.talk, p.talk), eq(recordingChunk.seg, p.seg), eq(recordingChunk.seq, p.seq!));
   const [old] = await d.db.select({ bytes: recordingChunk.bytes }).from(recordingChunk).where(where);
+  if (!old && (await tooMany(d.db, who.id, p.talk))) return json(409, { error: "too_many_recordings", max: RECORDINGS_MAX });
+  if (!old && (await count(d.db, recordingChunk, who.id)) >= CHUNKS_MAX) return json(409, { error: "too_many_chunks", max: CHUNKS_MAX });
   if ((await storageUsed(d.db, who.id)) - (old?.bytes ?? 0) + body.length > d.limit) return json(507, { error: "storage_full", limit: d.limit });
   await d.store.put(chunkKey(who.id, p.talk, p.seg, p.seq!), body, "application/octet-stream");
   // The chunk can arrive before its header (uploads run in the background): its row is made with an empty header.

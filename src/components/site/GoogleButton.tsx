@@ -49,7 +49,7 @@ export function GoogleButton({ next, error = false }: { next?: string; error?: b
         <span className="flex-1 text-center">{busy ? t.opening : t.google}</span>
         <ArrowRight aria-hidden className="g-arrow size-[18px]" strokeWidth={2} />
       </button>
-      <p id="sign-in-status" role="status" className="mt-3 min-h-[1.5em] text-[14px] text-s-red">
+      <p id="sign-in-status" role="status" className="mt-3 min-h-[1.5em] text-[14px] text-s-red-text">
         {state === "not_ready" ? t.notReady : state === "failed" ? t.failed : state === "came_back" ? t.cameBack : ""}
       </p>
     </div>

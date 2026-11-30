@@ -8,6 +8,7 @@ import { registry } from "../../library/registry";
 import { getSticker } from "../../library/stickers";
 import { restyle } from "../../library/svg";
 import { BOIL_FAR, BOIL_MIN_ZOOM, boilCss, staticMarkup } from "../animation/boil";
+import { safeSvg } from "../safeSvg";
 import { animatePartsIn, drawInMode, useDrawIn } from "../animation/drawIn";
 import { aiInkTint, handMarkup, writeMs } from "../handwriting/handwriting";
 import { texToText } from "../handwriting/tex";
@@ -150,7 +151,7 @@ export class StickerShapeUtil extends BoxUtil<StickerShape> {
 /** The formula, arrows and cards (payload relative to the group's top-left) as one SVG in pen order, with boil variants. */
 function FormulaBody({ shape }: { shape: FormulaShape }) {
   const data = useMemo<FormulaPayloadLike | null>(() => { try { return JSON.parse(shape.props.payload); } catch { return null; } }, [shape.props.payload]);
-  const markup = useMemo(() => (data ? formulaMarkup(data) : ""), [data]);
+  const markup = useMemo(() => (data ? safeSvg(formulaMarkup(data), true) : ""), [data]);
   const drawRef = useDrawIn<SVGSVGElement>(shape.meta?.appear_at);
   if (!data) return null;
   const written = texToText(data.formula.tex ?? "") + data.cards.map((c) => c.symbol + c.meaning).join("");
@@ -165,7 +166,7 @@ export class FormulaShapeUtil extends BoxUtil<FormulaShape> {
   getDefaultProps(): FormulaShape["props"] { return { payload: "", w: 200, h: 80, ai: true }; }
   component(shape: FormulaShape) { return <HTMLContainer><FormulaBody shape={shape} /></HTMLContainer>; }
   override toSvg(shape: FormulaShape) {
-    try { return <g dangerouslySetInnerHTML={{ __html: formulaExportSvg(JSON.parse(shape.props.payload), shape.props.ai, shape.meta?.tone) }} />; } catch { return null; }
+    try { return <g dangerouslySetInnerHTML={{ __html: safeSvg(formulaExportSvg(JSON.parse(shape.props.payload), shape.props.ai, shape.meta?.tone), true) }} />; } catch { return null; }
   }
 }
 
@@ -197,8 +198,9 @@ function HandBody({ shape }: { shape: HandShape }) {
 function FreeformBody({ shape }: { shape: FreeformShape }) {
   const drawRef = useDrawIn<HTMLDivElement>(shape.meta?.appear_at);
   useGrowIn(drawRef, shape.meta?.grow, shape.props.svg);
+  const svg = useMemo(() => safeSvg(shape.props.svg), [shape.props.svg]);
   // The stored svg has its own size; stretch it to the shape so a resize ("make it bigger") scales the picture.
-  return <div ref={drawRef} className="[&>svg]:size-full" style={{ width: shape.props.w, height: shape.props.h, color: inkOf(shape) }} dangerouslySetInnerHTML={{ __html: shape.props.svg }} />;
+  return <div ref={drawRef} className="[&>svg]:size-full" style={{ width: shape.props.w, height: shape.props.h, color: inkOf(shape) }} dangerouslySetInnerHTML={{ __html: svg }} />;
 }
 
 /** A diagram that grew (add_to) or got new words: draw in just those parts, once, right after it changed. */
@@ -219,7 +221,7 @@ export class FreeformShapeUtil extends BoxUtil<FreeformShape> {
     return <HTMLContainer><FreeformBody shape={shape} /></HTMLContainer>;
   }
   override toSvg(shape: FreeformShape) {
-    return <g dangerouslySetInnerHTML={{ __html: freeformExportSvg(withoutGrain(staticMarkup(shape.props.svg)), shape.props.w, shape.props.h, shape.props.ai, shape.meta?.tone) }} />;
+    return <g dangerouslySetInnerHTML={{ __html: safeSvg(freeformExportSvg(withoutGrain(staticMarkup(shape.props.svg)), shape.props.w, shape.props.h, shape.props.ai, shape.meta?.tone), true) }} />;
   }
 }
 
@@ -235,7 +237,7 @@ function OpeningBody({ shape }: { shape: OpeningShape }) {
   const fresh = live ? morph : undefined;
   const markup = useMemo(() => {
     const look = openingLookOf(p);
-    return fresh?.from ? morphSvg(fresh.from, look, seed, fresh.dx ?? 0).svg : openingSvg(look, seed).svg;
+    return safeSvg(fresh?.from ? morphSvg(fresh.from, look, seed, fresh.dx ?? 0).svg : openingSvg(look, seed).svg, true);
   }, [p, seed, fresh]);
   const drawRef = useDrawIn<SVGSVGElement>(shape.meta?.appear_at);
   return <svg ref={drawRef} width={p.w} height={p.h} role="img" aria-label={p.text} style={{ overflow: "visible" }} dangerouslySetInnerHTML={{ __html: markup }} />;
@@ -250,7 +252,7 @@ export class OpeningShapeUtil extends BoxUtil<OpeningShape> {
     return <HTMLContainer><OpeningBody key={`${shape.props.stage}:${shape.props.text}`} shape={shape} /></HTMLContainer>;
   }
   override toSvg(shape: OpeningShape) {
-    return <g dangerouslySetInnerHTML={{ __html: staticMarkup(openingSvg(openingLookOf(shape.props), shape.props.seed || shape.id).svg) }} />;
+    return <g dangerouslySetInnerHTML={{ __html: safeSvg(staticMarkup(openingSvg(openingLookOf(shape.props), shape.props.seed || shape.id).svg), true) }} />;
   }
 }
 

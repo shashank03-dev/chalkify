@@ -28,8 +28,12 @@ export type Turn = { ok: true; calls: ToolCall[]; followUp: (note: string, allow
 
 const GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta";
 
-/** A failed HTTP status in the pool's terms. A 429 that names a daily limit spends the lane until tomorrow. */
+/**
+ * A failed HTTP status in the pool's terms. A 429 that names a daily limit spends the lane until tomorrow; so does
+ * 402 (the account is out of credit): retried every few minutes, it would go first and fail on the next call again.
+ */
 async function failure(res: Response): Promise<AgentFailure> {
+  if (res.status === 402) return "quota_day";
   if (res.status === 429) return /per ?day|daily/i.test(await res.text().catch(() => "")) ? "quota_day" : "quota_minute";
   if (res.status >= 500) return "busy";
   return "dead"; // bad key, model or request: retrying won't help

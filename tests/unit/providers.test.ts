@@ -154,6 +154,10 @@ describe("OpenAI-compatible lane", () => {
     expect(await askTools(GROQ, ASK, scripted(new Response("slow down", { status: 429 })).f, sig())).toEqual({ ok: false, kind: "quota_minute" });
     expect(await askTools(GROQ, ASK, scripted(new Response("", { status: 503 })).f, sig())).toEqual({ ok: false, kind: "busy" });
     expect(await askTools(GROQ, ASK, scripted(new Response("", { status: 404 })).f, sig())).toEqual({ ok: false, kind: "dead" });
+    // Payment required (an account out of credit, measured 2026-11-30 on the OpenAI-compatible lane): spent until
+    // tomorrow, not retried every few minutes ahead of the lanes that answer.
+    expect(await askTools(GROQ, ASK, scripted(new Response('{"error":"please check your current payment status."}', { status: 402 })).f, sig())).toEqual({ ok: false, kind: "quota_day" });
+    expect(await askTools({ key: "k", model: "gemini-x" }, ASK, scripted(new Response("", { status: 402 })).f, sig())).toEqual({ ok: false, kind: "quota_day" });
     const t = await askTools(GROQ, ASK, scripted(openaiMsg([oCall("c1", "analyze", {})]), new TypeError("reset")).f, sig());
     if (!t.ok) throw new Error("expected ok");
     expect(await t.followUp("go", [])).toEqual({ ok: false, kind: "busy" });

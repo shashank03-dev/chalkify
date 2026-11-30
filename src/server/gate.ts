@@ -9,9 +9,6 @@ export interface Gate {
   giveBack(userId: string, what: Metered): Promise<void>;
 }
 
-/** Set by a handler on an answer that must not count against today's limit (the board's warm-up); never sent on. */
-export const UNCOUNTED = "x-chalkify-uncounted";
-
 /** Sent by the browser with every save: the id of the person whose data it is. */
 export const OWNER_HEADER = "x-chalkify-owner";
 
@@ -37,10 +34,7 @@ export function gated(gate: () => Gate, what: Metered | null, run: (req: Request
       await g.giveBack(who.id, what);
       throw e;
     }
-    if (!res.ok || res.headers.has(UNCOUNTED)) {
-      await g.giveBack(who.id, what);
-      res.headers.delete(UNCOUNTED);
-    }
+    if (!res.ok) await g.giveBack(who.id, what);
     return res;
   };
 }

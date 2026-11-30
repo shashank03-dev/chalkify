@@ -4,7 +4,7 @@ import { MemoryChunks, type Chunk, type Header } from "@/playback/chunks";
 import type { SignedIn } from "@/server/auth";
 import * as schema from "@/server/db/schema";
 import { storageUsed } from "@/server/doc";
-import { CHUNK_BYTES, chunkKey, deleteRecording, getRecording, HEADER_BYTES, listRecordings, pathOf, putChunk, putHeader } from "@/server/recordings";
+import { CHUNK_BYTES, chunkKey, CHUNKS_MAX, deleteRecording, getRecording, HEADER_BYTES, listRecordings, pathOf, putChunk, putHeader, RECORDINGS_MAX } from "@/server/recordings";
 import type { FileStore } from "@/server/storage";
 import { testDb } from "./testDb";
 
@@ -90,6 +90,24 @@ describe("recordings API", () => {
     await deleteRecording(at("t1", { method: "DELETE" }), bo, { db, store });
     expect((await getRecording(at("t1"), ada, { db, store })).status).toBe(200);
     expect(store.files.has(chunkKey("u1", "t1", 0, 0))).toBe(true);
+  });
+
+  it("a person keeps at most RECORDINGS_MAX recordings and CHUNKS_MAX chunks: one more is refused, what they have still saves", async () => {
+    const { db, pg } = await testDb();
+    await db.insert(schema.user).values({ id: "u1", name: "Ada", email: "a@x.io" });
+    const store = memStore();
+    // Rows straight in: tiny chunks or bare headers cost almost no storage, so only a count keeps the database whole.
+    await pg.query(`insert into recording (user_id, talk, header) select 'u1', 'r' || g, '{}'::jsonb from generate_series(1, ${RECORDINGS_MAX}) g`);
+    const one = await putHeader(at("t1", { method: "PUT", body: JSON.stringify(head()) }), ada, { db });
+    expect([one.status, (await one.json()).error]).toEqual([409, "too_many_recordings"]);
+    const first = await putChunk(at("t1/0/0", { method: "PUT", body: "x" }), ada, { db, store, limit: 1e9 });
+    expect([first.status, (await first.json()).error]).toEqual([409, "too_many_recordings"]);
+    expect((await putHeader(at("r1", { method: "PUT", body: JSON.stringify(head("r1")) }), ada, { db })).status).toBe(200);
+    await pg.query(`insert into recording_chunk (user_id, talk, seg, seq, bytes) select 'u1', 'r1', 0, g, 1 from generate_series(1, ${CHUNKS_MAX}) g`);
+    const more = await putChunk(at("r1/1/0", { method: "PUT", body: "x" }), ada, { db, store, limit: 1e9 });
+    expect([more.status, (await more.json()).error]).toEqual([409, "too_many_chunks"]);
+    expect((await putChunk(at("r1/0/1", { method: "PUT", body: "y" }), ada, { db, store, limit: 1e9 })).status).toBe(200); // a chunk they have, sent again
+    expect(store.files.size).toBe(1);
   });
 
   it("refuses bad paths, bad headers, empty or oversized chunks, chunks that would overfill storage, and works without storage only for headers", async () => {

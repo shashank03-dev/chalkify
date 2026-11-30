@@ -4,7 +4,7 @@ import { resolveComponent } from "@/board/catalog";
 import { DOODLES } from "@/library/doodles";
 import { ICON_IDS } from "@/library/icons";
 import type { SignedIn } from "@/server/auth";
-import { COMPONENT_BYTES, COMPONENTS_MAX, deleteComponent, getComponent, listComponents, putComponent, restoreComponent, VERSIONS_KEPT } from "@/server/components";
+import { COMPONENT_BYTES, COMPONENTS_MAX, deleteComponent, getComponent, LIBRARY_BYTES, listComponents, putComponent, restoreComponent, VERSIONS_KEPT } from "@/server/components";
 import * as schema from "@/server/db/schema";
 import { testDb } from "./testDb";
 
@@ -116,6 +116,23 @@ describe("components API", () => {
     // A component saved without a preview lists none.
     await db.update(schema.component).set({ body: { content: content() } });
     expect((await (await listComponents(ada, { db })).json()).components[0].preview).toBeNull();
+  });
+
+  it("refuses a save or a restore past what one person's library may hold, kept versions counted", async () => {
+    const db = await seeded();
+    // Ada's library is all but full: one big drawing as saved now...
+    await db.insert(schema.component).values({ userId: "u1", id: "big", name: "Big", aliases: [], version: 2, body: {}, bytes: LIBRARY_BYTES - 5_000 });
+    expect((await putComponent(put("c1", item("Fits")), ada, { db })).status).toBe(200);
+    // ...and the earlier version of it that is kept.
+    await db.insert(schema.componentVersion).values({ userId: "u1", id: "big", version: 1, name: "Big", body: { pad: "x".repeat(5_000) } });
+    for (const req of [put("c2", item("New")), put("c1", item("Fits v2")), at("big/restore", { method: "POST", body: JSON.stringify({ version: 1 }) })]) {
+      const res = await (req.method === "POST" ? restoreComponent : putComponent)(req, ada, { db });
+      expect([res.status, await res.json()]).toEqual([507, { error: "library_full", max: LIBRARY_BYTES }]);
+    }
+    // Bo's library is his own; removing a drawing makes room in Ada's.
+    expect((await putComponent(put("c2", item("Bo's")), bo, { db })).status).toBe(200);
+    await deleteComponent(at("big", { method: "DELETE" }), ada, { db });
+    expect((await putComponent(put("c2", item("New")), ada, { db })).status).toBe(200);
   });
 });
 

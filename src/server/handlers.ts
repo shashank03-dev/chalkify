@@ -9,7 +9,6 @@ import type { LaneEnv, Pool } from "./pool";
 import { PACK_NAME, type PackStore } from "./packs";
 import { researchTopic, searchFrom } from "./research";
 import type { TopicNotes } from "@/board/types";
-import { UNCOUNTED } from "./gate";
 import { guard, RateLimiter, readJson, GUARD } from "./guard";
 
 /** Model keys and settings: see lanesFromEnv (pool.ts). */
@@ -122,8 +121,8 @@ export async function decideHandler(req: Request, d: Deps): Promise<Response> {
     if (!c.warm) d.log?.(entry(status, { error: r.error, tries: r.tries }));
     return json(status, { error: r.error });
   }
-  if (c.warm) return Response.json({ plan: r.plan, ms: r.ms, via: r.via }, { headers: { "cache-control": "no-store", [UNCOUNTED]: "1" } });
-  d.log?.(entry(200, { ms: r.ms, via: r.via, raw: r.raw, plan: r.plan, tries: r.tries }));
+  // A warm-up is a real model call: counted like any line (an uncounted one was a way round today's limit), not logged.
+  if (!c.warm) d.log?.(entry(200, { ms: r.ms, via: r.via, raw: r.raw, plan: r.plan, tries: r.tries }));
   return json(200, { plan: r.plan, ms: r.ms, via: r.via });
 }
 

@@ -461,7 +461,7 @@ export const en = {
       remove: (name: string) => `Remove ${name}`,
       back: (name: string) => `Take ${name} back to its last version`,
       starter: { teacher: "For teaching", presenter: "For talks and meetings", demo: "For showcases" },
-      errors: { too_large: "That selection is too big to save.", too_many_components: "Your library is full (200). Remove some first.", failed: "That didn't work. Try again.", empty: "Select something on the board first." },
+      errors: { too_large: "That selection is too big to save.", too_many_components: "Your library is full (200). Remove some first.", library_full: "Your library is out of space. Remove some drawings first.", failed: "That didn't work. Try again.", empty: "Select something on the board first." },
     },
     /** Saving the board to the account didn't work (it keeps working in this browser). */
     saving: {

@@ -14,3 +14,4 @@ docker/search/.env
 tests/e2e/.auth/
 .vercel
 .env*
+.DS_Store

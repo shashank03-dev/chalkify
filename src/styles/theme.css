@@ -188,6 +188,8 @@ p { text-wrap-style: pretty; } /* the longhand: the text-wrap shorthand also res
   --s-indigo-soft: #e3e3f8;
   --s-amber: #ffb020;
   --s-red: #d93d42;
+  /* Red for text: #d93d42 is 4.2:1 on the page, under the 4.5:1 text needs; this is 4.9:1. */
+  --s-red-text: #c8363b;
   --s-dark: #0b0e13;
   --s-slate: #12161d;
   --s-slate-2: #1d232c;
@@ -214,6 +216,7 @@ p { text-wrap-style: pretty; } /* the longhand: the text-wrap shorthand also res
   --color-s-indigo-soft: var(--s-indigo-soft);
   --color-s-amber: var(--s-amber);
   --color-s-red: var(--s-red);
+  --color-s-red-text: var(--s-red-text);
   --color-s-dark: var(--s-dark);
   --color-s-slate: var(--s-slate);
   --color-s-slate-2: var(--s-slate-2);
@@ -792,16 +795,24 @@ html[data-intro="playing"] .s-intro { animation: none; }
 
 /* ---- Sign-in ---- */
 .g-btn { position: relative; display: flex; align-items: center; gap: 12px; width: 100%; height: 60px; padding: 0 20px 0 8px; border-radius: 30px; background: #fff; color: var(--s-ink); font-size: 16px; font-weight: 500; letter-spacing: -0.005em;
-  box-shadow: inset 0 0 0 1px rgb(11 14 19 / 0.12), 0 1px 2px rgb(11 14 19 / 0.06);
+  /* The edge carries the button's boundary contrast: 50% ink is 3.4:1 against the page (white on #f6f8fc is only 1.06:1). */
+  box-shadow: inset 0 0 0 1px rgb(11 14 19 / 0.5), 0 1px 2px rgb(11 14 19 / 0.06);
   transition: transform 140ms var(--s-ease), box-shadow 200ms var(--s-ease), background-color 200ms var(--s-ease); }
-.g-btn:hover { background: #fbfbfd; box-shadow: inset 0 0 0 1px rgb(11 14 19 / 0.22), 0 1px 2px rgb(11 14 19 / 0.06); }
+@media (hover: hover) {
+  .g-btn:hover { background: #fbfbfd; box-shadow: inset 0 0 0 1px rgb(11 14 19 / 0.7), 0 1px 2px rgb(11 14 19 / 0.06); }
+  .g-btn:hover .g-arrow { opacity: 1; color: var(--s-ink); transform: translateX(3px); }
+}
 .g-btn:active { transform: scale(0.98); transition-duration: 80ms; }
-.g-btn:focus-visible { outline: none; box-shadow: inset 0 0 0 1px rgb(11 14 19 / 0.22), 0 0 0 3px #fff, 0 0 0 5px var(--s-indigo); }
+.g-btn:focus-visible { outline: none; box-shadow: inset 0 0 0 1px rgb(11 14 19 / 0.5), 0 0 0 3px #fff, 0 0 0 5px var(--s-indigo); }
 .g-btn[aria-busy="true"] { cursor: progress; }
 .g-disc { display: grid; place-items: center; width: 44px; height: 44px; flex: none; border-radius: 22px; background: #f1f3f8; }
 .g-arrow { flex: none; color: var(--s-muted); opacity: 0.5; transition: opacity 200ms var(--s-ease), transform 260ms var(--s-ease), color 200ms var(--s-ease); }
-.g-btn:hover .g-arrow, .g-btn:focus-visible .g-arrow { opacity: 1; color: var(--s-ink); transform: translateX(3px); }
+.g-btn:focus-visible .g-arrow { opacity: 1; color: var(--s-ink); transform: translateX(3px); }
 .g-btn[aria-busy="true"] .g-arrow { opacity: 0; }
+@media (prefers-reduced-motion: reduce) {
+  .g-btn, .g-btn:active { transform: none; }
+  .g-arrow, .g-btn:hover .g-arrow, .g-btn:focus-visible .g-arrow { transform: none; }
+}
 .signin-ground { background-color: var(--s-slate); background-image: radial-gradient(60% 45% at 30% 0%, rgb(59 63 216 / 0.22), transparent 70%), radial-gradient(40% 30% at 85% 90%, rgb(255 176 32 / 0.08), transparent 70%); }
 .signin-ground.s-grain::after { opacity: 0.18; mix-blend-mode: overlay; }
 .signin-stage .ss-stage { overflow: visible; background: transparent; --ss-radius-window: 16px; --ss-font: var(--font-site-sans), system-ui, sans-serif; }

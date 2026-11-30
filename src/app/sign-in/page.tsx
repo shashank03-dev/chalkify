@@ -41,8 +41,8 @@ export default async function SignIn({ searchParams }: { searchParams: Search })
       <main id="main" className="flex flex-col px-5 py-5 sm:px-10 sm:py-7">
         <div className="flex items-center justify-between gap-4">
           <Link href="/" aria-label={en.site.home} className="rounded-[10px]"><Logo draw /></Link>
-          <Link href="/" className="group flex h-10 items-center gap-2 rounded-[20px] pl-3 pr-4 text-[14px] font-medium text-s-ink-2 shadow-[inset_0_0_0_1px_rgb(20_19_16/0.1)] transition-colors duration-150 hover:bg-[rgb(20_19_16/0.05)] hover:text-s-ink">
-            <ArrowLeft aria-hidden className="size-4 transition-transform duration-200 group-hover:-translate-x-0.5" strokeWidth={1.9} />
+          <Link href="/" className="group flex h-10 items-center gap-2 rounded-[20px] pl-3 pr-4 text-[14px] font-medium text-s-ink-2 shadow-[inset_0_0_0_1px_rgb(20_19_16/0.5)] transition-colors duration-150 hover:bg-[rgb(20_19_16/0.05)] hover:text-s-ink">
+            <ArrowLeft aria-hidden className="size-4 transition-transform duration-200 group-hover:-translate-x-0.5 motion-reduce:transition-none motion-reduce:group-hover:translate-x-0" strokeWidth={1.9} />
             {t.back}
           </Link>
         </div>
@@ -55,7 +55,7 @@ export default async function SignIn({ searchParams }: { searchParams: Search })
           </RiseBlock>
           <p className="mt-5 text-[17px] leading-[1.5] text-s-muted">{t.sub}</p>
           <div className="mt-10"><GoogleButton next={next} error={!!one(q.error)} /></div>
-          <p className="mt-3 text-[13.5px] leading-[1.5] text-s-muted">
+          <p className="mt-3 text-[13px] leading-[1.5] text-s-muted">
             {t.agree[0]} <Link href="/terms" className="text-s-ink-2 underline decoration-[rgb(20_19_16/0.25)] underline-offset-[3px] transition-colors hover:text-s-ink hover:decoration-current">{t.agree[1]}</Link> {t.agree[2]} <Link href="/privacy" className="text-s-ink-2 underline decoration-[rgb(20_19_16/0.25)] underline-offset-[3px] transition-colors hover:text-s-ink hover:decoration-current">{t.agree[3]}</Link>{t.agree[4]}
           </p>
         </div>

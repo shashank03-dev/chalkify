@@ -13,6 +13,11 @@ export const COMPONENT_BYTES = 600_000;
 export const PREVIEW_BYTES = 200_000;
 /** Earlier versions kept per component (older ones go). */
 export const VERSIONS_KEPT = 20;
+/**
+ * Everything one person's library may hold, kept versions included. The library lives in the shared database, and
+ * 200 components with 20 versions each at the size limit would be gigabytes from one account.
+ */
+export const LIBRARY_BYTES = 50_000_000;
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 
 const json = (status: number, body: unknown) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
@@ -62,6 +67,16 @@ async function readBody(req: Request) {
   return b.success ? { body: b.data, bytes: text.length } : { error: json(400, { error: "bad_request" }) };
 }
 
+/** Bytes their library holds now: each component as saved, and each kept version. */
+async function libraryBytes(db: Db, userId: string): Promise<number> {
+  const [c] = await db.select({ n: sql<number>`coalesce(sum(${component.bytes}), 0)::bigint` }).from(component).where(eq(component.userId, userId));
+  const [v] = await db.select({ n: sql<number>`coalesce(sum(octet_length(${componentVersion.body}::text)), 0)::bigint` }).from(componentVersion).where(eq(componentVersion.userId, userId));
+  return Number(c!.n) + Number(v!.n);
+}
+
+const full = async (db: Db, userId: string, bytes: number) => (await libraryBytes(db, userId)) + bytes > LIBRARY_BYTES;
+const libraryFull = () => json(507, { error: "library_full", max: LIBRARY_BYTES });
+
 /** Keeps the old version, then makes `next` the current one. */
 async function bump(db: Db, userId: string, row: typeof component.$inferSelect, next: { name: string; aliases: string[]; body: unknown; bytes: number }) {
   await db.insert(componentVersion).values({ userId, id: row.id, version: row.version, name: row.name, body: row.body }).onConflictDoNothing();
@@ -78,6 +93,8 @@ export async function putComponent(req: Request, who: SignedIn, d: { db: Db }): 
   if (r.error) return r.error;
   const { name, aliases, ...body } = r.body;
   const [row] = await d.db.select().from(component).where(and(eq(component.userId, who.id), eq(component.id, p.id)));
+  // A new version keeps the current one too, so it is counted like a new component.
+  if (await full(d.db, who.id, r.bytes)) return libraryFull();
   if (row) {
     await bump(d.db, who.id, row, { name, aliases, body, bytes: r.bytes });
     return json(200, { id: p.id, version: row.version + 1 });
@@ -99,7 +116,9 @@ export async function restoreComponent(req: Request, who: SignedIn, d: { db: Db 
   const [row] = await d.db.select().from(component).where(and(eq(component.userId, who.id), eq(component.id, p.id)));
   const [old] = await d.db.select().from(componentVersion).where(and(eq(componentVersion.userId, who.id), eq(componentVersion.id, p.id), eq(componentVersion.version, v.data.version)));
   if (!row || !old) return json(404, { error: "not_found" });
-  await bump(d.db, who.id, row, { name: old.name, aliases: row.aliases, body: old.body, bytes: JSON.stringify(old.body).length });
+  const bytes = JSON.stringify(old.body).length;
+  if (await full(d.db, who.id, bytes)) return libraryFull();
+  await bump(d.db, who.id, row, { name: old.name, aliases: row.aliases, body: old.body, bytes });
   return json(200, { id: p.id, version: row.version + 1 });
 }
 

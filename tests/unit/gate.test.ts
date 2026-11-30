@@ -3,7 +3,7 @@ import { testUtils, type TestHelpers } from "better-auth/plugins";
 import { createAuth, type SignedIn } from "@/server/auth";
 import { app, makeApp } from "@/server/app";
 import * as schema from "@/server/db/schema";
-import { gated, OWNER_HEADER, UNCOUNTED, type Gate } from "@/server/gate";
+import { gated, OWNER_HEADER, type Gate } from "@/server/gate";
 import { dayOf, limitsFrom, METERED, Quota } from "@/server/quota";
 import { testDb } from "./testDb";
 
@@ -93,19 +93,17 @@ describe("gated routes", () => {
     expect(g.taken).toEqual(["decide"]);
   });
 
-  it("a call that fails (bad request, the AI down, a crash) or that the handler marks as free is given back", async () => {
+  it("a call that fails (bad request, the AI down, a crash) is given back; one that answers is counted", async () => {
     const g = gate(ada);
     const answer = (res: Response) => gated(() => g, "decide", async () => res)(new Request("http://x/api"));
     expect((await answer(Response.json({ error: "bad_request" }, { status: 400 }))).status).toBe(400);
     expect((await answer(Response.json({ error: "busy" }, { status: 503 }))).status).toBe(503);
-    const warm = await answer(Response.json({ plan: null }, { headers: { [UNCOUNTED]: "1" } }));
-    expect([warm.status, warm.headers.get(UNCOUNTED)]).toEqual([200, null]);
     await expect(gated(() => g, "decide", async () => { throw new Error("boom"); })(new Request("http://x/api"))).rejects.toThrow("boom");
     expect((await answer(Response.json({ ok: true }))).status).toBe(200);
-    expect([g.taken.length, g.given]).toEqual([5, ["decide", "decide", "decide", "decide"]]);
+    expect([g.taken.length, g.given]).toEqual([4, ["decide", "decide", "decide"]]);
     // Unmetered routes never give anything back.
     expect((await gated(() => g, null, async () => Response.json({}, { status: 500 }))(new Request("http://x/api"))).status).toBe(500);
-    expect(g.given).toHaveLength(4);
+    expect(g.given).toHaveLength(3);
   });
 
   it("the app's gate reads the real session and counts in the database; deleting an account empties their files", async () => {

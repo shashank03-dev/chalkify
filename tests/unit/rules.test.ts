@@ -35,6 +35,10 @@ describe("live rules", () => {
     expect(liveRules(edited)).not.toBe(CORRECTION_RULES);
   });
 
+  it("the block is the text between the markers, trimmed", () => {
+    expect(liveRules("intro\n<!-- LIVE RULES START -->\n  - one rule\n  - two\n<!-- LIVE RULES END -->\nrest")).toBe("- one rule\n  - two");
+  });
+
   it("a file with no markers, or an end before its start, has no block", () => {
     expect(() => liveRules("no markers here")).toThrow(/LIVE RULES/);
     expect(() => liveRules("<!-- LIVE RULES END -->\n<!-- LIVE RULES START -->")).toThrow(/LIVE RULES/);

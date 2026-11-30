@@ -41,6 +41,16 @@ test("the opening plays on the first visit, gets out of the way, and is skipped 
   await expect(page.locator(".s-intro")).toBeHidden();
 });
 
+test("a slow phone never stares at a blank cover: it lifts itself by 1.2 s, and a script that comes later doesn't bring it back", async ({ page }) => {
+  // The page's scripts arrive 3 s late, as on a slow phone.
+  await page.route("**/_next/static/chunks/*.js", async (r) => { await new Promise((ok) => setTimeout(ok, 3000)); await r.continue(); });
+  await page.goto("/", { waitUntil: "commit" });
+  await expect(page.locator(".s-intro")).toBeHidden({ timeout: 2_500 });
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await expect(page.locator("html")).toHaveAttribute("data-intro", "seen", { timeout: 15_000 });
+  await expect(page.locator(".s-intro")).toBeHidden();
+});
+
 test("the landing renders every section with no console errors, in chalk", async ({ page }) => {
   const seen = errors(page);
   await skipIntro(page);
@@ -140,18 +150,26 @@ test("picking a step in How it works scrolls the story to that step", async ({ p
   expect(seen).toEqual([]);
 });
 
-test("What it draws switches between a lesson and a product demo, by click and by arrow keys", async ({ page }) => {
+test("What it draws switches between a lesson, a meeting and a showcase, by click and by arrow keys (wrapping)", async ({ page }) => {
   await skipIntro(page);
   await page.goto("/");
   const kind = page.getByRole("radiogroup", { name: "Show a drawing for" });
-  const lesson = kind.getByRole("radio", { name: "Lesson" }), demo = kind.getByRole("radio", { name: "Product demo" });
+  const lesson = kind.getByRole("radio", { name: "Lesson" }), meeting = kind.getByRole("radio", { name: "Meeting" }), demo = kind.getByRole("radio", { name: "Showcase" });
   await expect(lesson).toHaveAttribute("aria-checked", "true");
   await demo.click();
   await expect(demo).toHaveAttribute("aria-checked", "true");
   await expect(lesson).toHaveAttribute("aria-checked", "false");
   await page.keyboard.press("ArrowLeft");
+  await expect(meeting).toHaveAttribute("aria-checked", "true");
+  await expect(meeting).toBeFocused();
+  await page.keyboard.press("ArrowLeft");
   await expect(lesson).toHaveAttribute("aria-checked", "true");
-  await expect(lesson).toBeFocused();
+  await page.keyboard.press("ArrowLeft");
+  await expect(demo).toHaveAttribute("aria-checked", "true"); // wraps
+  // The ink thumb sits under the pick.
+  const pick = (await demo.boundingBox())!;
+  await expect.poll(async () => Math.abs((await kind.locator(".bento-thumb").boundingBox())!.x - pick.x)).toBeLessThan(2);
+  await expect(page.locator("#top")).toContainText("For classes, meetings, pitches and explainers");
 });
 
 test("the questions open one at a time; a closed answer is hidden until found", async ({ page }) => {
@@ -283,6 +301,22 @@ test.describe("phone width", () => {
     await panel(page).getByRole("link", { name: /Questions/ }).click();
     await expect(menuButton(page)).toHaveAttribute("aria-expanded", "false");
     await expect(page.getByRole("heading", { name: "Before your first talk." })).toBeInViewport();
+  });
+
+  test("the nav is one row: logo, Start free and Menu side by side, nothing floating over the page; smaller phones keep it in the menu", async ({ page }) => {
+    await skipIntro(page);
+    await page.goto("/");
+    const row = page.locator("header > div");
+    const start = page.locator("header .nav-island").getByRole("link", { name: "Start free" });
+    await expect(start).toBeVisible();
+    const [r, s, m] = await Promise.all([row.boundingBox(), start.boundingBox(), menuButton(page).boundingBox()]);
+    expect(s!.y + s!.height).toBeLessThanOrEqual(r!.y + r!.height + 1); // inside the bar, not a second row below it
+    expect(s!.x + s!.width).toBeLessThanOrEqual(m!.x); // left of Menu
+    expect(await row.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
+    await page.setViewportSize({ width: 360, height: 760 });
+    await expect(start).toBeHidden();
+    await menuButton(page).click();
+    await expect(panel(page).getByRole("link", { name: "Start free" })).toBeVisible();
   });
 
   test("neither page scrolls sideways; the floating stickers wait for a wide screen; sign-in skips the picture", async ({ page }) => {

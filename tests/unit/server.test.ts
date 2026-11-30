@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { Pool, lanesFromEnv } from "@/server/pool";
 import { guard, GUARD, RateLimiter, readJson } from "@/server/guard";
 import { decideHandler, NotesCache, packHandler, researchHandler, tokenHandler, type DecideLogEntry, type Deps } from "@/server/handlers";
+import { UNCOUNTED } from "@/server/gate";
 import { PackStore } from "@/server/packs";
 import { sharedPool } from "@/server/shared";
 import { ITEM_KINDS, LINKS_MAX } from "@/board/types";
@@ -122,13 +123,16 @@ describe("handlers", () => {
     await decideHandler(req({ recent: "x", fresh: "x", board: [] }), d);
     expect(seen[1]).not.toContain("SPELLINGS (words the speech service heard wrong");
     // A warm-up is a real call (so the model is ready) but leaves no log line, answered or not.
-    expect((await decideHandler(req({ warm: true, recent: "Hello everyone.", fresh: "Hello everyone.", board: [] }), d)).status).toBe(200);
+    const warm = await decideHandler(req({ warm: true, recent: "Hello everyone.", fresh: "Hello everyone.", board: [] }), d);
+    // ...and it never counts against today's limit (the gate gives it back); a real line does count.
+    expect([warm.status, warm.headers.get(UNCOUNTED)]).toEqual([200, "1"]);
+    expect((await decideHandler(req({ recent: "x", fresh: "x", board: [] }), d)).headers.get(UNCOUNTED)).toBeNull();
     expect((await decideHandler(req({ warm: true, recent: "Hello.", fresh: "Hello.", board: [] }), { ...d, ...deps({ GEMINI_API_KEY: "k" }, vi.fn(async () => new Response("{}", { status: 400 }))), log: d.log })).status).toBe(502);
-    expect(entries).toHaveLength(2);
+    expect(entries).toHaveLength(3);
     // Failures are logged with each lane's try; a bad spelling list is refused.
     await decideHandler(req({ recent: "x", fresh: "x", board: [] }), { ...deps({ GEMINI_API_KEY: "k" }, vi.fn(async () => new Response("{}", { status: 400 }))), log: d.log });
-    expect(entries[2]).toMatchObject({ status: 502 });
-    expect((entries[2]!.tries as { kind: string }[]).map((t) => t.kind)).toEqual(["dead", "dead", "dead"]); // every model on the key refused
+    expect(entries[3]).toMatchObject({ status: 502 });
+    expect((entries[3]!.tries as { kind: string }[]).map((t) => t.kind)).toEqual(["dead", "dead", "dead"]); // every model on the key refused
     expect((await decideHandler(req({ recent: "x", fresh: "x", board: [], spellings: [{ wrong: "", right: "y" }] }), d)).status).toBe(400);
     expect((await decideHandler(req({ recent: "x", fresh: "x", board: [], warm: false }), d)).status).toBe(400);
   });

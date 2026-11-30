@@ -9,7 +9,7 @@ import "tldraw/tldraw.css";
 import { CHALK_SHAPE_UTILS } from "@/canvas/shapes/ChalkShapes";
 import { clockOf } from "@/board/roadmap";
 import { timelineAudio } from "@/playback/audio";
-import { IdbChunks, type Header, type Timed } from "@/playback/chunks";
+import { IdbChunks, type ChunkStore, type Header, type Timed } from "@/playback/chunks";
 import { CloudChunks, MirroredChunks } from "@/account/recordings";
 import { useMe } from "@/components/account/Me";
 import { exportSupport, exportVideo, VIDEO } from "@/playback/export";
@@ -25,11 +25,15 @@ const reduced = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").ma
 
 interface Loaded { head: Header; events: Timed[]; audio: AudioBuffer | null; replay: Replay }
 
-export function PlaybackPage() {
+/**
+ * `shared`: a talk opened through its share link (/s/<token>): played from the link, read-only, with no recording
+ * picker, no way back to a board and no MP4 download (the share page has its own header).
+ */
+export function PlaybackPage({ shared }: { shared?: { store: ChunkStore; talk: string } } = {}) {
   const me = useMe();
-  const store = useMemo(() => (me ? new MirroredChunks(new IdbChunks(), new CloudChunks(me.id)) : new IdbChunks()), [me]);
+  const store = useMemo(() => shared?.store ?? (me ? new MirroredChunks(new IdbChunks(), new CloudChunks(me.id)) : new IdbChunks()), [me, shared]);
   const [talks, setTalks] = useState<Header[] | null>(null);
-  const [talk, setTalk] = useState<string | null>(() => new URLSearchParams(window.location.search).get("s"));
+  const [talk, setTalk] = useState<string | null>(() => shared?.talk ?? new URLSearchParams(window.location.search).get("s"));
   const [rec, setRec] = useState<Loaded | "loading" | "failed" | null>(null);
   const [time, setTime] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -60,13 +64,14 @@ export function PlaybackPage() {
         const ac = new AudioContext();
         const audio = await timelineAudio(head, chunks, (b) => ac.decodeAudioData(b));
         void ac.close();
-        if (live) { setRec({ head, events, audio, replay: new Replay(events) }); setTime(0); }
+        // A shared talk opens on its finished board (0:00 is an empty one); Play starts it from the beginning.
+        if (live) { setRec({ head, events, audio, replay: new Replay(events) }); setTime(shared ? head.durationMs : 0); }
       } catch {
         if (live) setRec("failed");
       }
     })();
     return () => { live = false; };
-  }, [talk, store]);
+  }, [talk, store, shared]);
 
   const loaded = rec && typeof rec === "object" ? rec : null;
   // tldraw's own SVG for what Chalkify doesn't draw itself (the teacher's ink), from a hidden board.
@@ -167,8 +172,8 @@ export function PlaybackPage() {
 
   const btn = "inline-flex h-9 items-center gap-2 rounded-full border border-border bg-surface px-4 text-sm text-ink motion-safe:transition-colors motion-safe:duration-150 hover:bg-surface-2 disabled:pointer-events-none disabled:opacity-50 [&_svg]:size-4";
   return (
-    <main id="main" className="mx-auto flex min-h-screen max-w-5xl flex-col gap-4 px-4 py-6 text-ink">
-      <header className="flex flex-wrap items-center gap-3">
+    <Shell shared={!!shared}>
+      {!shared && <header className="flex flex-wrap items-center gap-3">
         <h1 className="flex-1 font-display text-xl font-semibold">{t.title}</h1>
         {talks && talks.length > 1 && (
           <label className="flex items-center gap-2 text-sm text-muted">
@@ -179,7 +184,7 @@ export function PlaybackPage() {
           </label>
         )}
         <a href={talk ? `/board?s=${encodeURIComponent(talk)}` : "/board"} className="text-sm text-muted underline-offset-4 hover:text-ink hover:underline">{t.back}</a>
-      </header>
+      </header>}
 
       {talks === null || rec === "loading" ? <p data-testid="playback-loading" className="text-sm text-muted">{t.loading}</p>
         : talks.length === 0 && !talk ? <p data-testid="playback-empty" className="text-sm text-muted">{t.empty}</p>
@@ -196,7 +201,7 @@ export function PlaybackPage() {
                 {markers.map((m) => <span key={`${m.at}${m.title}`} aria-hidden title={m.title} className="pointer-events-none absolute top-0 h-2 w-0.5 -translate-x-1/2 rounded bg-ink-2" style={{ left: `${(m.at / Math.max(1, duration)) * 100}%` }} />)}
               </div>
               <span className="text-sm tabular-nums text-muted" data-testid="playback-time">{clockOf(time, 0)} / {clockOf(duration, 0)}</span>
-              {progress === null ? (
+              {shared ? null : progress === null ? (
                 <button type="button" onClick={() => void download()} disabled={!support?.video} aria-describedby={support && !support.video ? "why-no-video" : undefined} data-testid="playback-download" className={btn}>
                   <Download aria-hidden />{t.download}
                 </button>
@@ -230,6 +235,13 @@ export function PlaybackPage() {
       <div aria-hidden className="pointer-events-none fixed -left-[9999px] top-0 h-[300px] w-[400px] overflow-hidden">
         <Tldraw hideUi shapeUtils={CHALK_SHAPE_UTILS} onMount={setHidden} />
       </div>
-    </main>
+    </Shell>
   );
+}
+
+/** Its own page (with the main landmark), or a section inside the share page, which has its own. */
+function Shell({ shared, children }: { shared: boolean; children: React.ReactNode }) {
+  return shared
+    ? <section aria-label={t.title} data-testid="shared-playback" className="flex flex-col gap-4 text-ink">{children}</section>
+    : <main id="main" className="mx-auto flex min-h-screen max-w-5xl flex-col gap-4 px-4 py-6 text-ink">{children}</main>;
 }

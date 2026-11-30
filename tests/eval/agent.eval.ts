@@ -33,6 +33,22 @@ const parts = (want: Record<string, [string, string]>, extra = (_p: Plan) => nul
   const more = got.filter((x) => !(x.id in want));
   return more.length ? `drew parts nobody named: ${more.map((x) => x.id).join(", ")}` : extra(p);
 };
+/** Every picture a plan draws, by label: diagram nodes and added nodes (an icon picture is a one-node diagram) and doodles. */
+const pictures = (p: Plan) => [
+  ...newNodes(p).map((n) => ({ label: n.label, icon: n.icon })),
+  ...p.steps.flatMap((s) => (s.do === "draw" && s.item.kind === "doodle" ? [{ label: s.item.title, icon: s.item.doodle as string | undefined }] : [])),
+];
+/**
+ * Picture fit (2026-11-30, from real misses in logs/decide.jsonl): a label matching `who` must be drawn as one of
+ * `ok` or with no picture, never as anything else; `need`: at least that many pictures overall (so a fix never
+ * strips good icons).
+ */
+const fits = (who: RegExp, ok: string[], need = 0) => (p: Plan) => {
+  const all = pictures(p), bad = all.filter((x) => who.test(x.label) && x.icon && !ok.includes(x.icon));
+  if (bad.length) return `wrong picture: ${bad.map((x) => `${x.label} [${x.icon}]`).join(", ")}`;
+  const with_ = all.filter((x) => x.icon).length;
+  return with_ < need ? `only ${with_} pictures, want ${need}+` : null;
+};
 const LISTEN: Row[] = [["diagram", "How Chalkify listens", [["presenter", "Presenter"], ["browser", "Browser"]]]];
 const SYSTEM: Row[] = [["diagram", "How Chalkify works", [["presenter", "Presenter"], ["browser", "Browser"], ["deepgram", "Deepgram"], ["server", "App server"], ["gemini", "Gemini"], ["board", "Board"]]]];
 /** Notes as research returned them for "The water cycle" (logs/research-probe.txt, 2026-11-26). */
@@ -45,12 +61,25 @@ const onlySaid = (unsaid: RegExp) => (p: Plan) => {
 const COMPOSED: Row[] = [["shape", "circle"], ["shape", "square inside circle"]];
 const noLabel = (p: Plan) => (p.steps.some((s) => s.do === "draw" && s.item.kind === "shape" && s.item.label) ? "shape got a label nobody said" : null);
 
+/** Anything drawn (a picture-fit case checks the pictures, not the shape of the answer). */
+const DREW = "(?!nothing$).+";
 const CASES: Case[] = [
+  // Picture fit, said the way people talk. People are people (never the thing they work on); no near icon.
+  { board: [["note", "Hiring plan next quarter"]], say: "So, um, for next quarter we need, like, two backend engineers, one designer and, uh, a support lead.", want: DREW, check: fits(/engineer|designer|lead|developer|dev\\b/i, ["person", "people"]) },
+  { say: "And then the design team, you know, they hand the mockups over to the frontend devs.", board: [["note", "How we ship"]], want: DREW, check: fits(/team|devs?\\b|developer|designer/i, ["person", "people"]) },
+  { say: "Inside the leaf there's the chloroplast, and the chloroplast, yeah, it's where the sugar gets made.", board: [["note", "Photosynthesis"]], want: DREW, check: fits(/chloroplast/i, ["plant-cell", "leaf"]) },
+  { say: "Jobs go into a queue and, um, the workers just pick them up one by one.", want: DREW, check: fits(/queue/i, ["queue"]) },
+  // Controls: good pictures must stay.
+  { say: "In 1757 Robert Clive and the East India Company fought Siraj-ud-Daulah, the Nawab of Bengal.", board: [["note", "Battle of Plassey"]], want: DREW, check: fits(/^$/, [], 2) },
+  { say: "The browser sends the request to the server, and the server reads the database.", want: DREW, check: fits(/^$/, [], 3) },
+
   // Teaching
   { say: "Good morning everyone, please settle down.", want: "nothing" },
   // A topic announced: the heading and one picture of its core (a formula for a law); never more than that.
   { say: "Today we will learn Newton's second law.", want: "heading(\\+(formula|picture|diagram|component|doodle)(@below)?)?" },
-  { say: "Today we will talk about the French Revolution.", want: "heading\\+(picture|diagram)(@below)?" },
+  { say: "Today we will talk about the French Revolution.", want: "heading(\\+(picture|doodle|component|diagram)(@below)?)?" },
+  // The same, said the way people really talk: fillers, a false start. Its parts must wait until they are taught.
+  { say: "Um, okay so, uh, today we're gonna, like, look at how photosynthesis works, yeah?", want: "heading(\\+(picture|doodle|component|diagram)(@below)?)?", check: onlySaid(/water|sun|carbon|oxygen|glucose|sugar|chlorophyll|light/i) },
   { say: "Let's learn about the water cycle today.", want: "heading\\+(doodle|picture|component)(@below)?" },
   { say: "The net force on an object equals its mass times its acceleration, F equals m a.", board: [["note", "Newton's Second Law"]], want: "formula(@below)?" },
   { say: "Now picture a block resting on an inclined plane at thirty degrees, with gravity pulling it down.", board: [["note", "Newton's Second Law"]], want: "component(@below)?" },

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { cleanNotes, RESEARCH, researchTopic, searchWeb } from "@/server/research";
+import { cleanNotes, RESEARCH, researchTopic, searchFrom, searchWeb } from "@/server/research";
 import { lanesFromEnv, Pool } from "@/server/pool";
 import { notesText } from "@/board/types";
 
@@ -42,6 +42,32 @@ describe("searching the web", () => {
     const g = vi.fn(async (url: string) => { expect(url).toBe("https://api.tavily.com.evil.example/search?format=json&q=x"); return Response.json({}); });
     await searchWeb("x", { searchUrl: "https://api.tavily.com.evil.example", searchKey: "K", fetchFn: g as never });
     expect(await searchWeb("x", { searchUrl: "https://api.tavily.com", searchKey: "K", fetchFn: (async () => new Response("{}", { status: 432 })) as never })).toEqual([]);
+  });
+
+  it("falls back to the Mac's SearXNG when Tavily is out of credits, rate limited, down or finds nothing; never when Tavily answered", async () => {
+    const d = { searchUrl: "https://api.tavily.com", searchKey: "tvly-K", fallbackUrl: "https://search.example.com", fallbackKey: "S" };
+    const tavily = (r: () => Response | Promise<Response>) => vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.startsWith("https://api.tavily.com")) return r();
+      expect([url, (init!.headers as Record<string, string>)["x-search-key"]]).toEqual(["https://search.example.com/search?format=json&q=Volcanoes", "S"]);
+      return Response.json(hits);
+    });
+    for (const r of [() => new Response("{}", { status: 432 }), () => new Response("{}", { status: 429 }), () => { throw new Error("timeout"); }, () => Response.json({ results: [] })]) {
+      const f = tavily(r);
+      expect(await searchWeb("Volcanoes", { ...d, fetchFn: f as never }), String(r)).toHaveLength(2);
+      expect(f).toHaveBeenCalledTimes(2);
+    }
+    const ok = tavily(() => Response.json(hits));
+    expect(await searchWeb("Volcanoes", { ...d, fetchFn: ok as never })).toHaveLength(2);
+    expect(ok).toHaveBeenCalledTimes(1);
+    // The Mac off (the fallback fails too): no notes, nothing thrown.
+    expect(await searchWeb("Volcanoes", { ...d, fetchFn: (async () => { throw new Error("offline"); }) as never })).toEqual([]);
+  });
+
+  it("search settings: off without the main search; the fallback only with both its address and key", () => {
+    expect(searchFrom({})).toBeNull();
+    expect(searchFrom({ SEARCH_URL: "u" })).toBeNull();
+    expect(searchFrom({ SEARCH_URL: "u", SEARCH_KEY: "k", SEARCH_FALLBACK_URL: "f" })).toEqual({ searchUrl: "u", searchKey: "k" });
+    expect(searchFrom({ SEARCH_URL: "u", SEARCH_KEY: "k", SEARCH_FALLBACK_URL: "f", SEARCH_FALLBACK_KEY: "fk" })).toEqual({ searchUrl: "u", searchKey: "k", fallbackUrl: "f", fallbackKey: "fk" });
   });
 });
 

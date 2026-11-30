@@ -5,7 +5,7 @@ import { fromTopics } from "@/board/roadmap";
 import { roadmapKey, type KeyStore as Readable } from "@/board/roadmapStore";
 import { notesText } from "@/board/types";
 import { checkInline, PACK_KEY, talkTopics } from "./demo";
-import { forAnalysis, type Piece, type Refused } from "./drop";
+import { forAnalysis, typedPieces, type Piece, type Refused } from "./drop";
 import { newSession } from "./lesson";
 import { lessonNotesText, type Understood } from "./understand";
 
@@ -52,6 +52,33 @@ export function saveBowl(s: KeyStore, b: Bowl) {
 export function addPieces(b: Bowl, pieces: Piece[], refused: Refused[] = []): Bowl {
   const same = (p: Piece) => b.pieces.some((x) => x.kind === p.kind && x.name === p.name && x.text === p.text);
   return { ...b, pieces: [...b.pieces, ...pieces.filter((p) => !same(p))], refused: [...b.refused.filter((r) => !refused.some((x) => x.name === r.name)), ...refused] };
+}
+
+/**
+ * What they typed, as the bowl's typed piece and its links, or null when the bowl already has exactly these words.
+ * Used after a typing pause and again on Go, so words typed just before Go are never left behind.
+ */
+export function withTyped(b: Bowl, text: string): Bowl | null {
+  const next = typedPieces(text), typed = (p: Piece) => p.kind === "typed" || p.kind === "link";
+  if (next.map((p) => p.text).join("\n") === b.pieces.filter(typed).map((p) => p.text).join("\n")) return null;
+  return { ...b, pieces: [...next, ...b.pieces.filter((p) => !typed(p))] };
+}
+
+/**
+ * A setup left half-done in this tab, for the home page: how many pieces it holds and a name for it (what the
+ * analysis called it, else the start of what they typed, else the first file); null when there is nothing to offer.
+ */
+export function draftOf(raw: string | null): { n: number; title: string } | null {
+  if (!raw) return null;
+  try {
+    const b = JSON.parse(raw) as Partial<Bowl>;
+    if (!Array.isArray(b.pieces) || !b.pieces.length) return null;
+    const typed = b.pieces.find((p) => p.kind === "typed")?.text.split("\n")[0]?.trim();
+    const title = b.result?.title?.trim() || (typed && typed.length > 60 ? `${typed.slice(0, 59).trimEnd()}…` : typed) || b.pieces[0]!.name;
+    return { n: b.pieces.length, title };
+  } catch {
+    return null;
+  }
 }
 
 /** A piece taken out (by them, or after a warning). */

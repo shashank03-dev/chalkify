@@ -28,6 +28,17 @@ describe("useSignedIn", () => {
     }
   });
 
+  it("asks once per page load: the nav mounting again reuses the answer", async () => {
+    let calls = 0;
+    const f: typeof fetch = async () => { calls++; return new Response(JSON.stringify({ user: { name: "Asha" } })); };
+    for (let i = 0; i < 3; i++) {
+      const { result, unmount } = renderHook(() => useSignedIn(f));
+      await waitFor(() => expect(result.current).toEqual({ name: "Asha", image: null }));
+      unmount();
+    }
+    expect(calls).toBe(1);
+  });
+
   it("an answer after the page has gone is dropped", async () => {
     let done!: (r: Response) => void;
     const f: typeof fetch = () => new Promise((r) => { done = r; });

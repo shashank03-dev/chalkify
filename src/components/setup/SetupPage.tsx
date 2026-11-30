@@ -10,9 +10,9 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Logo } from "@/components/site/Logo";
 import { siteFonts } from "@/components/site/fonts";
-import { addPieces, keep, loadBowl, openBoard, removePiece, saveBowl, setResult, toSend, warnings, type Bowl } from "@/setup/bowl";
+import { addPieces, keep, loadBowl, openBoard, removePiece, saveBowl, setResult, toSend, warnings, withTyped, type Bowl } from "@/setup/bowl";
 import { newBudget } from "@/setup/unzip";
-import { readFile, typedPieces, type Piece, type Refused } from "@/setup/drop";
+import { readFile, type Piece, type Refused } from "@/setup/drop";
 import { pdfText } from "@/setup/pdf";
 import type { Understood } from "@/setup/understand";
 import { en } from "@/i18n/en";
@@ -79,12 +79,13 @@ export function SetupPage() {
   const pieces = b.pieces;
   useEffect(() => {
     const id = setTimeout(() => {
-      const next = typedPieces(typed), now = pieces.filter((p) => p.kind === "typed" || p.kind === "link");
-      if (next.map((p) => p.text).join("\n") === now.map((p) => p.text).join("\n")) return;
-      setB((x) => ({ ...x, pieces: [...next, ...x.pieces.filter((p) => p.kind !== "typed" && p.kind !== "link")] }));
+      if (!withTyped({ ...b, pieces }, typed)) return;
+      setB((x) => withTyped(x, typed) ?? x);
       setStamp((s) => s + 1);
     }, TYPED_MS);
     return () => clearTimeout(id);
+    // Only typing or a change of the pieces restarts the pause, not every change of the result.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [typed, pieces]);
 
   const addFiles = async (files: File[]) => {
@@ -100,7 +101,11 @@ export function SetupPage() {
     setB((x) => removePiece(x, p.id));
     setStamp((s) => s + 1);
   };
-  const go = () => router.push(openBoard(window.sessionStorage, window.localStorage, b, thinking));
+  // Words typed since the last pause are taken in now; the old result no longer matches them, so the board reads it all.
+  const go = () => {
+    const fresh = withTyped(b, typed);
+    router.push(openBoard(window.sessionStorage, window.localStorage, fresh ? { ...fresh, result: null } : b, thinking || !!fresh));
+  };
 
   if (old) return null;
   const u = b.result, warn = warnings(b)[0];

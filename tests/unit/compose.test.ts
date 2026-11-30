@@ -132,30 +132,26 @@ describe("meaning motion", () => {
 });
 
 describe("orLink (second take)", () => {
-  it("a dashed curve between the two drawings' edges, bowed upward, with 'or' beside its middle and no head", () => {
+  it("one big handwritten 'or' in grey, centred in the gap between the two drawings; no line, no head", () => {
     const l = orLink({ x: 0, y: 0, w: 100, h: 100 }, { x: 300, y: 0, w: 100, h: 100 })!;
     expect(l.svg).toContain('aria-label="or"');
-    expect(l.svg).toContain("data-stroke");
+    expect(l.svg).toContain(OR_LINK.color);
     expect(l.svg).not.toContain("NaN");
-    expect(l.points).toHaveLength(OR_LINK.samples + 1);
-    // Bowed up: the middle of the curve is above the straight line between its ends (y is down).
-    const [a, m, z] = [l.points[0]!, l.points[OR_LINK.samples / 2]!, l.points.at(-1)!];
-    expect(m.y).toBeLessThan((a.y + z.y) / 2);
-    // The box holds the whole curve.
-    for (const p of l.points) { expect(p.x).toBeGreaterThanOrEqual(0); expect(p.x).toBeLessThanOrEqual(l.w); expect(p.y).toBeGreaterThanOrEqual(0); expect(p.y).toBeLessThanOrEqual(l.h); }
-    // No arrow head (a head is a filled closed path), unlike connect's arrow.
-    expect(l.svg).not.toMatch(/<path[^>]* Z" fill="currentColor"/);
-    expect(connector({ x: 0, y: 0, w: 100, h: 100 }, { x: 300, y: 0, w: 100, h: 100 })!.svg).toMatch(/<path[^>]* Z" fill="currentColor"/);
+    expect(l.svg).not.toContain("data-stroke"); // no curve: only the word's strokes are drawn
+    expect(l.x + l.w / 2).toBeCloseTo(200); // centred between the facing edges (100 and 300)
+    expect(l.y + l.h / 2).toBeCloseTo(50);
+    expect(l.w).toBeLessThan(200); // fits in the gap
+    // The gap's two edge points, so it follows the drawings like any link.
+    expect(l.points.map((p) => [Math.round(p.x + l.x), Math.round(p.y + l.y)])).toEqual([[110, 50], [290, 50]]); // the facing edges, less the usual link margin
   });
 
-  it("an upright link bows left; a take above bows to the same side; it is deterministic", () => {
-    const down = orLink({ x: 0, y: 0, w: 100, h: 100 }, { x: 0, y: 300, w: 100, h: 100 })!;
-    expect(down.points[OR_LINK.samples / 2]!.x).toBeLessThan(down.points[0]!.x);
-    const up = orLink({ x: 0, y: 300, w: 100, h: 100 }, { x: 0, y: 0, w: 100, h: 100 })!;
-    expect(up.points[OR_LINK.samples / 2]!.x).toBeLessThan(up.points[0]!.x);
+  it("works above, below and to the left; deterministic; none when the two touch", () => {
+    const below = orLink({ x: 0, y: 0, w: 100, h: 100 }, { x: 0, y: 300, w: 100, h: 100 })!;
+    expect(below.y + below.h / 2).toBeCloseTo(200);
     const left = orLink({ x: 300, y: 0, w: 100, h: 100 }, { x: 0, y: 0, w: 100, h: 100 })!;
-    expect(left.points[OR_LINK.samples / 2]!.y).toBeLessThan(left.points[0]!.y);
+    expect(left.x + left.w / 2).toBeCloseTo(200);
     expect(orLink({ x: 0, y: 0, w: 100, h: 100 }, { x: 300, y: 0, w: 100, h: 100 })!.svg).toBe(orLink({ x: 0, y: 0, w: 100, h: 100 }, { x: 300, y: 0, w: 100, h: 100 })!.svg);
+    expect(orLink({ x: 0, y: 0, w: 100, h: 100 }, { x: 50, y: 0, w: 100, h: 100 })).toBeNull();
   });
 
   it("null when the drawings overlap", () => {

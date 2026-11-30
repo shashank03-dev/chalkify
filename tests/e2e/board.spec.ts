@@ -1,7 +1,7 @@
 // Deterministic end-to-end: real page, real tldraw, real shapes. Deepgram is a fake socket we script,
 // and the two API routes are answered by the test. No network, no keys.
 import { expect, test } from "./fixtures";
-import { aiShapes, apart, block, blockItem, boxes, draw, fakeDeepgram, heading, inside, mockRoutes, pipeline, plan, say, startListening, type Ctx } from "./harness";
+import { aiShapes, apart, block, blockItem, boxes, draw, fakeDeepgram, heading, inside, mockRoutes, pipeline, plan, say, startListening, warm, type Ctx } from "./harness";
 
 // A fake mic device for every test (the blocked-mic test overrides getUserMedia itself).
 
@@ -69,6 +69,7 @@ test.describe("with a working mic", () => {
     let calls = 0;
     await page.route("**/api/asr/token", (r) => r.fulfill({ json: { token: "t", expiresIn: 30 } }));
     await page.route("**/api/board/decide", (r) => {
+      if (warm(r)) return r.fulfill({ json: { plan: plan(0), ms: 5 } }); // the mic's warm-up, not a line
       calls++;
       const ctx = r.request().postDataJSON() as { board: { id: string; parts?: { id: string }[] }[] };
       const answer = ctx.board.length ? plan(0.95, { do: "animate", motion: "point", target: { id: ctx.board[0]!.id, part: ctx.board[0]!.parts![0]!.id } }) : tree;
@@ -612,10 +613,10 @@ test.describe("with a working mic", () => {
     await fakeDeepgram(page);
     const sent: Ctx[] = [];
     await page.route("**/api/asr/token", (r) => r.fulfill({ json: { token: "t", expiresIn: 30 } }));
-    await page.route("**/api/board/decide", (r) => { sent.push(r.request().postDataJSON() as Ctx); return r.fulfill({ json: { plan: plan(0), ms: 5 } }); });
+    await page.route("**/api/board/decide", (r) => { if (warm(r)) return r.fulfill({ json: { plan: plan(0), ms: 5 } }); sent.push(r.request().postDataJSON() as Ctx); return r.fulfill({ json: { plan: plan(0), ms: 5 } }); });
     await page.goto("/board?pack=chalkify");
     await page.waitForFunction(() => !!(window as unknown as { __chalkEditor?: unknown }).__chalkEditor);
-    await expect(page.getByTestId("mic-status")).toHaveText("Demo: Chalkify");
+    await expect(page.getByTestId("mic-status")).toHaveText("Showcase: Chalkify");
     await page.getByTestId("mic-toggle").click();
     await expect.poll(() => page.evaluate(() => (window as unknown as { __dg: { urls: string[] } }).__dg.urls.length)).toBeGreaterThan(0);
     const url = new URL(await page.evaluate(() => (window as unknown as { __dg: { urls: string[] } }).__dg.urls.at(-1)!));
@@ -626,9 +627,9 @@ test.describe("with a working mic", () => {
     // A pack that is not there: the pill says why, and the board works without it.
     const bad: Ctx[] = [];
     await page.unroute("**/api/board/decide");
-    await page.route("**/api/board/decide", (r) => { bad.push(r.request().postDataJSON() as Ctx); return r.fulfill({ json: { plan: plan(0), ms: 5 } }); });
+    await page.route("**/api/board/decide", (r) => { if (warm(r)) return r.fulfill({ json: { plan: plan(0), ms: 5 } }); bad.push(r.request().postDataJSON() as Ctx); return r.fulfill({ json: { plan: plan(0), ms: 5 } }); });
     await page.goto("/board?pack=no-such-pack");
-    await expect(page.getByTestId("mic-status")).toContainText("Demo pack didn’t load: no pack named");
+    await expect(page.getByTestId("mic-status")).toContainText("Showcase pack didn’t load: no pack named");
     await page.getByTestId("mic-toggle").click();
     await expect(page.getByTestId("mic-status")).toHaveAttribute("data-status", "listening");
     await say(page, "hello.");
@@ -645,7 +646,7 @@ test.describe("with a working mic", () => {
     await mockRoutes(page, [plan(0.95, draw(system))]);
     await page.goto("/board?pack=chalkify");
     await page.waitForFunction(() => !!(window as unknown as { __chalkEditor?: unknown }).__chalkEditor);
-    await expect(page.getByTestId("mic-status")).toHaveText("Demo: Chalkify");
+    await expect(page.getByTestId("mic-status")).toHaveText("Showcase: Chalkify");
     await page.getByTestId("mic-toggle").click();
     await expect(page.getByTestId("mic-status")).toHaveAttribute("data-status", "listening");
     await say(page, "The browser sends the words to the app server, and it asks Gemini.");
@@ -681,7 +682,7 @@ test.describe("with a working mic", () => {
     await mockRoutes(page, [plan(0.95, draw({ kind: "note", style: "heading", text: "Chalkify" }), draw({ kind: "doodle", doodle: "person-teaching", title: "Say it, see it" }))]);
     await page.goto("/board?pack=chalkify");
     await page.waitForFunction(() => !!(window as unknown as { __chalkEditor?: unknown }).__chalkEditor);
-    await expect(page.getByTestId("mic-status")).toHaveText("Demo: Chalkify");
+    await expect(page.getByTestId("mic-status")).toHaveText("Showcase: Chalkify");
     await page.getByTestId("mic-toggle").click();
     await expect(page.getByTestId("mic-status")).toHaveAttribute("data-status", "listening");
     const opening = () => page.evaluate(() => (window as unknown as { __chalkEditor: { getCurrentPageShapes(): { type: string; props: Record<string, unknown> }[] } }).__chalkEditor
@@ -721,7 +722,7 @@ test.describe("with a working mic", () => {
     await mockRoutes(page, [plan(0.95, draw({ kind: "note", style: "text", text: "Asha Rao" })), plan(0)]);
     await page.goto("/board?pack=chalkify");
     await page.waitForFunction(() => !!(window as unknown as { __chalkEditor?: unknown }).__chalkEditor);
-    await expect(page.getByTestId("mic-status")).toHaveText("Demo: Chalkify");
+    await expect(page.getByTestId("mic-status")).toHaveText("Showcase: Chalkify");
     await page.getByTestId("mic-toggle").click();
     await expect(page.getByTestId("mic-status")).toHaveAttribute("data-status", "listening");
     await say(page, "I built this with Asha.");
@@ -744,7 +745,7 @@ test.describe("with a working mic", () => {
     await mockRoutes(page, [plan(0.95, draw(system)), plan(0.95, draw({ kind: "note", style: "heading", text: "Try Chalkify today" }))]);
     await page.goto("/board?pack=chalkify");
     await page.waitForFunction(() => !!(window as unknown as { __chalkEditor?: unknown }).__chalkEditor);
-    await expect(page.getByTestId("mic-status")).toHaveText("Demo: Chalkify");
+    await expect(page.getByTestId("mic-status")).toHaveText("Showcase: Chalkify");
     await page.getByTestId("mic-toggle").click();
     await expect(page.getByTestId("mic-status")).toHaveAttribute("data-status", "listening");
     await say(page, "First, it listens: the browser streams audio to Deepgram.");
@@ -771,7 +772,7 @@ test.describe("with a working mic", () => {
       const ed = (window as unknown as { __chalkEditor: { getPages(): { id: string }[]; getSortedChildIdsForParent(id: string): string[] } }).__chalkEditor;
       return ed.getSortedChildIdsForParent(ed.getPages()[n]!.id).length;
     }, i);
-    await expect(page.getByTestId("lesson-title")).toHaveText("Untitled lesson");
+    await expect(page.getByTestId("lesson-title")).toHaveText("Untitled talk");
 
     await say(page, "Today we will learn forces.");
     await expect(page.getByTestId("lesson-title")).toHaveText("Forces");
@@ -780,7 +781,7 @@ test.describe("with a working mic", () => {
     await page.getByTestId("board-switcher").click();
     await page.getByRole("menuitem", { name: "New board" }).click();
     await expect(page.getByTestId("board-switcher")).toHaveAccessibleName("Board 2 of 2");
-    await expect(page.getByTestId("lesson-title")).toHaveText("Untitled lesson");
+    await expect(page.getByTestId("lesson-title")).toHaveText("Untitled talk");
     await strip.getByTestId("strip-undo").click();
     await expect(page.getByTestId("mic-status")).toHaveText("Nothing to undo");
     expect(await shapesOn(0)).toBe(1);
@@ -892,7 +893,7 @@ test.describe("with a working mic", () => {
     await expect(page.locator(".tlui-toolbar").first()).toBeVisible();
     await page.goto("/board?pack=chalkify&clean");
     await page.waitForFunction(() => !!(window as unknown as { __chalkEditor?: unknown }).__chalkEditor);
-    await expect(page.getByTestId("mic-status")).toHaveText("Demo: Chalkify");
+    await expect(page.getByTestId("mic-status")).toHaveText("Showcase: Chalkify");
     await expect(page.locator(".tlui-toolbar, .tlui-style-panel, .tlui-menu-zone")).toHaveCount(0);
     await expect(page.getByTestId("mic-toggle")).toBeVisible();
   });
@@ -907,7 +908,7 @@ test.describe("with a working mic", () => {
       return r.fulfill({ json: { notes: { topic: "The water cycle", things: [{ label: "Sun", icon: "sun" }, { label: "Clouds", icon: "cloud" }], links: [{ from: "Sun", to: "Clouds", verb: "heats" }], order: ["Sun", "Clouds"], sources: ["https://example.org"] } } });
     });
     const answers = [heading("The water cycle"), plan(0)];
-    await page.route("**/api/board/decide", (r) => { sent.push(r.request().postDataJSON() as Ctx); return r.fulfill({ json: { plan: answers.shift() ?? plan(0), ms: 5 } }); });
+    await page.route("**/api/board/decide", (r) => { if (warm(r)) return r.fulfill({ json: { plan: plan(0), ms: 5 } }); sent.push(r.request().postDataJSON() as Ctx); return r.fulfill({ json: { plan: answers.shift() ?? plan(0), ms: 5 } }); });
     await page.goto("/board");
     await page.waitForFunction(() => !!(window as unknown as { __chalkEditor?: unknown }).__chalkEditor);
     await page.getByTestId("mic-toggle").click();

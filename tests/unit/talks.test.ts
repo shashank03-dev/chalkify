@@ -55,8 +55,13 @@ describe("talks API", () => {
     // Saving again replaces it.
     await putTalk(put("t1", { title: "Water 2", kind: "lesson", keys: {} }), ada, { db }, now);
     expect((await (await getTalk(req("t1"), ada, { db })).json()).title).toBe("Water 2");
-    await deleteTalk(req("t1", { method: "DELETE" }), ada, { db });
+    // Removing it removes its board too (row and file), not another talk's.
+    const files = new Map<string, Uint8Array>([["u/u1/board/t1.json.gz", new Uint8Array(1)], ["u/u1/board/t3.json.gz", new Uint8Array(1)]]);
+    const store = { put: async () => {}, get: async () => null, list: async () => [], remove: async (ks: string[]) => { for (const k of ks) files.delete(k); } };
+    await db.insert(schema.doc).values([{ userId: ada.id, talk: "t1", file: "u/u1/board/t1.json.gz", version: 1, bytes: 1, device: "d" }, { userId: ada.id, talk: "t3", file: "u/u1/board/t3.json.gz", version: 1, bytes: 1, device: "d" }]);
+    await deleteTalk(req("t1", { method: "DELETE" }), ada, { db, store });
     expect((await getTalk(req("t1"), ada, { db })).status).toBe(204);
+    expect([[...files.keys()], (await db.select().from(schema.doc)).map((r) => r.talk)]).toEqual([["u/u1/board/t3.json.gz"], ["t3"]]);
   });
 
   it("a first lesson or demo says what they use Chalkify for, but never changes what they picked", async () => {
@@ -242,15 +247,16 @@ describe("talk sync (browser)", () => {
 describe("this browser belongs to one person", () => {
   const browser = (local: Record<string, string> = {}, session: Record<string, string> = {}) => {
     const dropped: string[] = [];
-    const b: BrowserData & { dropped: string[]; l: ReturnType<typeof mem>; s: ReturnType<typeof mem> } = { l: mem(local), s: mem(session), dropped, local: null!, session: null!, dropDb: async (n) => { dropped.push(n); } };
+    const dbs = ["TLDRAW_DOCUMENT_v2chalkify-board:u1", "TLDRAW_DOCUMENT_v2chalkify-board:u1:talk-a", "TLDRAW_DOCUMENT_v2chalkify-board:u1:talk-b", "TLDRAW_DOCUMENT_v2chalkify-board:u12:talk-a", "chalkify-playback"];
+    const b: BrowserData & { dropped: string[]; l: ReturnType<typeof mem>; s: ReturnType<typeof mem> } = { l: mem(local), s: mem(session), dropped, local: null!, session: null!, dropDb: async (n) => { dropped.push(n); }, dbNames: async () => dbs };
     b.local = b.l; b.session = b.s;
     return b;
   };
 
-  it("each person has their own board store", () => {
-    expect(boardKey("u1")).toBe("chalkify-board:u1");
-    expect(boardKey(null)).toBe("chalkify-board");
-    expect(tldrawDb(boardKey("u1"))).toBe("TLDRAW_DOCUMENT_v2chalkify-board:u1");
+  it("each person has a board store per talk", () => {
+    expect(boardKey("u1", "talk-a")).toBe("chalkify-board:u1:talk-a");
+    expect(boardKey(null, "talk-a")).toBe("chalkify-board::talk-a");
+    expect(tldrawDb(boardKey("u1", "talk-a"))).toBe("TLDRAW_DOCUMENT_v2chalkify-board:u1:talk-a");
   });
 
   it("the first person to use this browser keeps everything", async () => {
@@ -273,7 +279,8 @@ describe("this browser belongs to one person", () => {
     const b = browser({ [OWNER_KEY]: "u1", "chalkify:live:t": "l" });
     await release(b, "u1");
     expect([...b.l.m.keys()]).toEqual([]);
-    expect(b.dropped).toEqual([RECORDINGS_DB, "TLDRAW_DOCUMENT_v2chalkify-board:u1"]);
+    // Every one of their talk boards, and the old one-per-person store; never another person's (u12 is not u1).
+    expect(b.dropped).toEqual([RECORDINGS_DB, "TLDRAW_DOCUMENT_v2chalkify-board:u1", "TLDRAW_DOCUMENT_v2chalkify-board:u1:talk-a", "TLDRAW_DOCUMENT_v2chalkify-board:u1:talk-b"]);
     const nobody = browser();
     await wipe(nobody, null);
     expect(nobody.dropped).toEqual([RECORDINGS_DB]);
@@ -284,7 +291,7 @@ describe("the real browser", () => {
   it("uses localStorage, sessionStorage and IndexedDB, and a delete resolves however it ends", async () => {
     const reqs: Record<string, (() => void) | null>[] = [];
     vi.stubGlobal("window", { localStorage: mem(), sessionStorage: mem() });
-    vi.stubGlobal("indexedDB", { deleteDatabase: () => { const r = { onsuccess: null, onerror: null, onblocked: null }; reqs.push(r); return r; } });
+    vi.stubGlobal("indexedDB", { deleteDatabase: () => { const r = { onsuccess: null, onerror: null, onblocked: null }; reqs.push(r); return r; }, databases: async () => [{ name: "a" }, {}] });
     try {
       const b = browserData();
       expect(b.local).toBe(window.localStorage);
@@ -292,6 +299,12 @@ describe("the real browser", () => {
       const p = b.dropDb("x");
       reqs[0]!.onblocked!();
       await expect(p).resolves.toBeUndefined();
+      expect(await b.dbNames()).toEqual(["a"]);
+      // A browser that can't list them (or fails to): none, nothing breaks.
+      vi.stubGlobal("indexedDB", { databases: () => Promise.reject(new Error("no")) });
+      expect(await b.dbNames()).toEqual([]);
+      vi.stubGlobal("indexedDB", {});
+      expect(await b.dbNames()).toEqual([]);
     } finally {
       vi.unstubAllGlobals();
     }

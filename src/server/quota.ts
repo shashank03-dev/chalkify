@@ -37,6 +37,12 @@ export class Quota {
     return rows.length > 0;
   }
 
+  /** Gives back one call taken today (it failed, or was free): never below zero. */
+  async giveBack(userId: string, what: Metered): Promise<void> {
+    await this.db.update(usage).set({ n: sql`greatest(${usage.n} - 1, 0)` })
+      .where(sql`${usage.userId} = ${userId} and ${usage.day} = ${dayOf(this.now())} and ${usage.what} = ${what}`);
+  }
+
   /** Today's counts and limits, for the account page. */
   async today(userId: string): Promise<Record<Metered, { used: number; limit: number }>> {
     const rows = await this.db.select().from(usage).where(sql`${usage.userId} = ${userId} and ${usage.day} = ${dayOf(this.now())}`);

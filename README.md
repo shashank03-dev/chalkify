@@ -2,7 +2,7 @@
 
 **You talk. The board draws.**
 
-Chalkify is a whiteboard that listens. A teacher explains a topic, or a founder walks through their product, and the board draws what they say as they say it: hand-drawn diagrams, sketches, headings and arrows, in stop motion, with the camera following along. Spoken orders like "zoom in", "erase the board" or "point out the aorta" work too.
+Chalkify is a whiteboard that listens. A teacher explains a topic, a team lead walks through a plan, or a founder shows their product, and the board draws what they say as they say it: hand-drawn diagrams, sketches, headings and arrows, in stop motion, with the camera following along. Spoken orders like "zoom in", "erase the board" or "point out the aorta" work too.
 
 Live at [chalkify.vercel.app](https://chalkify.vercel.app).
 
@@ -10,10 +10,12 @@ Live at [chalkify.vercel.app](https://chalkify.vercel.app).
 
 - **Draws while you talk.** Each sentence goes to a model that decides what to draw, grow, connect, move or leave alone. Pictures come first and words last.
 - **Takes orders by voice.** Zoom, go back, undo, erase, highlight a part. Short orders are matched in the browser and skip the model.
-- **Lessons and product demos.** Before a talk, drop in anything about it (a deck, a PDF, docs, notes, a zip, your website). Chalkify works out whether it is a lesson or a product demo and prepares the topics. A demo is drawn in the product's brand colours, with an opening, a team intro and a closing.
+- **Any talk, and showcases.** Start blank and just talk, or first drop in anything about the talk (a deck, a PDF, docs, notes, a zip, your website) and Chalkify prepares the topics. A topic you announce gets its heading; its parts are drawn as you teach them, never ahead of you. A product showcase is drawn in the product's brand colours, with an opening, a team intro and a closing.
 - **Co-presenter.** It draws an idea a second way when you rephrase it, links back to an earlier drawing when you mention it, keeps a roadmap of what you have covered, and in lessons can correct a plain factual slip in one red line.
 - **Playback.** Every talk is recorded as your voice plus everything that happened on the board. Play it back in the app or download it as an MP4 (H.264, 1280x720, 30 fps).
-- **Your account.** Talks, boards, recordings and your drawing library are saved to your account and sync across devices.
+- **Share links.** Share a talk as a link: anyone with it watches that talk's board and recording, read-only, with no sign-in. Links are unlisted (never indexed) and stop working the moment you stop sharing.
+- **Your account.** Each talk has its own board. Talks, boards, recordings and your drawing library are saved to your account and sync across devices.
+- **First board.** A short tour on your first board: the site's helpers point at the real controls one at a time (listen, draw, point, take back, record) and move on as you do each thing. On a phone the board asks to be turned sideways (Android locks landscape; iPhone can't, so it asks).
 
 ## How it works
 
@@ -59,7 +61,7 @@ In `.env.local`, set at least:
 
   Google sign-in needs an OAuth client with `http://localhost:3000/api/auth/callback/google` as a redirect URI.
 
-Optional, each one only switches a feature off when missing: `SEARCH_URL` and `SEARCH_KEY` (topic research, Tavily or a local SearXNG via `pnpm search:up`), `NEXT_PUBLIC_SENTRY_DSN` (error reports), `NEXT_PUBLIC_TLDRAW_LICENSE_KEY` (needed off localhost). Every variable is explained in [`.env.example`](.env.example).
+Optional, each one only switches a feature off when missing: `SEARCH_URL` and `SEARCH_KEY` (topic research, Tavily or a local SearXNG via `pnpm search:up`), `SEARCH_FALLBACK_URL` and `SEARCH_FALLBACK_KEY` (a SearXNG gate asked only when the main search fails or finds nothing), `NEXT_PUBLIC_SENTRY_DSN` (error reports), `NEXT_PUBLIC_TLDRAW_LICENSE_KEY` (needed off localhost). Every variable is explained in [`.env.example`](.env.example).
 
 ## Tests
 

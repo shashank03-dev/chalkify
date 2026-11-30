@@ -31,7 +31,7 @@ const CHALK_ROUGH = `<filter id="chalk-rough" x="-5%" y="-10%" width="110%" heig
 const size = (k: string) => drawingSize(k) ?? { w: 1, h: 1 };
 
 export default function Home() {
-  const draws: DrawSizes = { lesson: size("lesson"), demo: size("demo"), correct: size("correct"), take: size("take"), brand: size("brand") };
+  const draws: DrawSizes = { lesson: size("lesson"), meeting: size("meeting"), demo: size("demo"), correct: size("correct"), take: size("take"), brand: size("brand") };
   const story: StorySizes = { heading: size("heading"), rain: size("rain"), point: size("point"), tree: size("tree") };
   return (
     <div data-site className={`${siteFonts} min-h-dvh overflow-x-clip`}>

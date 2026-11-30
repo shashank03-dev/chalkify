@@ -16,7 +16,7 @@ const metas = (page: Page) =>
   });
 
 test.describe("second take", () => {
-  test("re-explained in a new form: drawn right of the original with a dashed 'or' link; the board says which take it is; Z takes it back; erased by hand, the link goes and the take stays", async ({ page }) => {
+  test("re-explained in a new form: drawn right of the original with a big handwritten 'or' between them; the board says which take it is; Z takes it back; erased by hand, the link goes and the take stays", async ({ page }) => {
     await fakeDeepgram(page);
     const sent: Ctx[] = [];
     await mockRoutes(page, [

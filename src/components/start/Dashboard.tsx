@@ -2,7 +2,7 @@
 // The signed-in home (/start), laid out like Despo's: a quiet sidebar (the mark, the one main action, the sections,
 // who is signed in) and the work on the right. Talks first, each opening its board; recordings beside them. A new
 // talk starts from "New talk" (/start/new), and a setup left half-done in this tab can be picked up again.
-import { NotebookText, Play, Plus, X, Zap } from "lucide-react";
+import { NotebookText, Play, Plus, Share2, X, Zap } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -10,9 +10,10 @@ import type { RecordingRow, TalkRow } from "@/components/account/AccountPage";
 import { Logo } from "@/components/site/Logo";
 import { siteFonts } from "@/components/site/fonts";
 import { LOG_KEY, readLog, type LogEntry } from "@/board/talkLog";
-import { BOWL_KEY } from "@/setup/bowl";
+import { BOWL_KEY, draftOf } from "@/setup/bowl";
 import { newSession } from "@/setup/lesson";
 import { en } from "@/i18n/en";
+import { ShareDialog } from "./ShareDialog";
 
 const t = en.home, k = en.account.talkKinds;
 type Section = "talks" | "recordings";
@@ -23,28 +24,23 @@ const noop = () => () => {};
 /** The setup draft in this tab, as stored (a string keeps the snapshot stable); null on the server. */
 const readDraft = () => { try { return window.sessionStorage.getItem(BOWL_KEY); } catch { return null; } };
 
-/** How much a draft holds; null when there is no draft worth offering back. */
-function draftSize(raw: string | null): number | null {
-  if (!raw) return null;
-  try {
-    const b = JSON.parse(raw) as { pieces?: unknown[] };
-    return Array.isArray(b.pieces) && b.pieces.length ? b.pieces.length : null;
-  } catch { return null; }
-}
-
 export interface DashboardProps {
   user: { name: string; email: string; image: string | null };
   talks: TalkRow[];
   recordings: RecordingRow[];
+  /** Bytes this person's board and recordings use in storage, and their cap. */
+  storage: { used: number; limit: number };
 }
 
-export function Dashboard({ user, talks: initialTalks, recordings }: DashboardProps) {
+export function Dashboard({ user, talks: initialTalks, recordings: initialRecs, storage }: DashboardProps) {
   const router = useRouter();
   const [section, setSection] = useState<Section>("talks");
   const [talks, setTalks] = useState(initialTalks);
   const [asking, setAsking] = useState<string | null>(null);
   const [note, setNote] = useState("");
-  const draft = draftSize(useSyncExternalStore(noop, readDraft, () => null));
+  const draft = draftOf(useSyncExternalStore(noop, readDraft, () => null));
+  const [recordings, setRecordings] = useState(initialRecs);
+  const [used, setUsed] = useState(storage.used);
   const recorded = new Set(recordings.map((r) => r.talk));
   const titleOf = (id: string) => talks.find((x) => x.id === id)?.title || k.board;
 
@@ -58,10 +54,17 @@ export function Dashboard({ user, talks: initialTalks, recordings }: DashboardPr
     router.push(`/board?s=${encodeURIComponent(newSession())}`);
   };
   const [log, setLog] = useState<TalkRow | null>(null);
+  const [sharing, setSharing] = useState<TalkRow | null>(null);
   const forget = async (id: string) => {
     const ok = await fetch(`/api/talks/${encodeURIComponent(id)}`, { method: "DELETE" }).then((r) => r.ok, () => false);
     setAsking(null);
     if (ok) setTalks((ts) => ts.filter((x) => x.id !== id));
+    else setNote(t.failed);
+  };
+  const forgetRec = async (r: RecordingRow) => {
+    const ok = await fetch(`/api/recordings/${encodeURIComponent(r.talk)}`, { method: "DELETE" }).then((x) => x.ok, () => false);
+    setAsking(null);
+    if (ok) { setRecordings((rs) => rs.filter((x) => x.talk !== r.talk)); setUsed((u) => Math.max(0, u - r.bytes)); }
     else setNote(t.failed);
   };
 
@@ -104,6 +107,7 @@ export function Dashboard({ user, talks: initialTalks, recordings }: DashboardPr
         <header className="flex items-baseline gap-3 pb-5">
           <h1 className="text-[24px] font-medium tracking-[-0.02em] text-s-ink">{section === "talks" ? t.talks : t.recordings}</h1>
           <span className="text-[14px] tabular-nums text-s-faint">{section === "talks" ? talks.length : recordings.length}</span>
+          {section === "recordings" && <span data-testid="storage" className="text-[13px] tabular-nums text-s-muted">{en.account.storage(used, storage.limit)}</span>}
           <p role="status" className="ml-auto text-[13px] text-s-red">{note}</p>
         </header>
 
@@ -112,7 +116,8 @@ export function Dashboard({ user, talks: initialTalks, recordings }: DashboardPr
             {draft !== null && (
               <li className="dash-card dash-draft">
                 <span className="dash-kind">{t.draft}</span>
-                <p className="dash-title">{t.draftHint(draft)}</p>
+                <p className="dash-title">{draft.title}</p>
+                <p className="mt-2 text-[13px] text-s-muted">{t.draftHint(draft.n)}</p>
                 <Link href="/start/new" className="dash-stretch rounded-[20px]">{t.resume}<span aria-hidden> →</span></Link>
               </li>
             )}
@@ -120,17 +125,21 @@ export function Dashboard({ user, talks: initialTalks, recordings }: DashboardPr
               <li key={x.id} className="dash-card">
                 <span className="dash-kind">{k[x.kind]}</span>
                 <Link href={`/board?s=${encodeURIComponent(x.id)}`} aria-label={t.open(x.title || k.board)} className="dash-title dash-stretch rounded-[20px]">{x.title || k.board}</Link>
-                {x.summary && x.summary.topics.length > 0 && (
-                  <p className="mt-2 line-clamp-2 text-[13px] leading-[1.45] text-s-ink-2">{x.summary.topics.join(" · ")}</p>
-                )}
+                {/* The topics covered, but not the talk's own name again (a talk named by its first topic said it twice). */}
+                {(() => { const more = x.summary?.topics.filter((tp) => tp.trim().toLowerCase() !== (x.title || "").trim().toLowerCase()) ?? []; return more.length > 0 && (
+                  <p className="mt-2 line-clamp-2 text-[13px] leading-[1.45] text-s-ink-2">{more.join(" · ")}</p>
+                ); })()}
                 <p className="mt-auto flex flex-wrap items-center gap-x-2 pt-4 text-[13px] text-s-muted">
                   {t.edited(when(x.updatedAt))}
                   {!!x.summary?.drawn && <><span aria-hidden>·</span>{t.drawings(x.summary.drawn)}</>}
                   {recorded.has(x.id) && <><span aria-hidden>·</span>{t.recorded}</>}
                 </p>
-                {(!!x.summary?.drawn || !!x.summary?.topics.length) && (
-                  <button type="button" onClick={() => setLog(x)} className="dash-log"><NotebookText aria-hidden className="size-3.5" strokeWidth={1.8} />{t.seeLog}</button>
-                )}
+                <div className="flex flex-wrap gap-x-4">
+                  {(!!x.summary?.drawn || !!x.summary?.topics.length) && (
+                    <button type="button" onClick={() => setLog(x)} className="dash-log"><NotebookText aria-hidden className="size-3.5" strokeWidth={1.8} />{t.seeLog}</button>
+                  )}
+                  <button type="button" onClick={() => setSharing(x)} aria-label={en.share.open(x.title || k.board)} className="dash-log"><Share2 aria-hidden className="size-3.5" strokeWidth={1.8} />{en.share.button}</button>
+                </div>
                 {asking === x.id ? (
                   <div role="alertdialog" aria-label={t.removeAsk} className="dash-ask">
                     <p className="text-[13px] text-s-ink">{t.removeAsk}</p>
@@ -156,6 +165,19 @@ export function Dashboard({ user, talks: initialTalks, recordings }: DashboardPr
                 <p className="mt-auto flex items-center gap-2 pt-4 text-[13px] text-s-muted">
                   <Play aria-hidden className="size-3.5" strokeWidth={2} />{t.play} · {when(new Date(r.startedAt).toISOString())}
                 </p>
+                {asking === `rec:${r.talk}` ? (
+                  <div role="alertdialog" aria-label={t.removeRecAsk} className="dash-ask">
+                    <p className="text-[13px] text-s-ink">{t.removeRecAsk}</p>
+                    <div className="mt-2 flex gap-2">
+                      <button type="button" autoFocus onClick={() => void forgetRec(r)} className="h-8 rounded-2xl bg-s-red px-3 text-[13px] font-medium text-white">{t.removeYes}</button>
+                      <button type="button" onClick={() => setAsking(null)} className="h-8 rounded-2xl px-3 text-[13px] text-s-muted hover:text-s-ink">{t.cancel}</button>
+                    </div>
+                  </div>
+                ) : (
+                  <button type="button" onClick={() => setAsking(`rec:${r.talk}`)} aria-label={en.account.removeRecording(titleOf(r.talk))} title={en.account.removeRecording(titleOf(r.talk))} className="dash-x">
+                    <X aria-hidden className="size-4" strokeWidth={1.8} />
+                  </button>
+                )}
               </li>
             ))}
           </ul>
@@ -167,6 +189,7 @@ export function Dashboard({ user, talks: initialTalks, recordings }: DashboardPr
         {section === "recordings" && !recordings.length && <Empty title={t.noRecordings} hint={t.noRecordingsHint} />}
       </main>
       {log && <TalkLog talk={log} onClose={() => setLog(null)} />}
+      {sharing && <ShareDialog talk={sharing.id} title={sharing.title || k.board} onClose={() => setSharing(null)} />}
     </div>
   );
 }

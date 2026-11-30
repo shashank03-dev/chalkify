@@ -1,7 +1,8 @@
 "use client";
 // The account page: who you are, what you use Chalkify for (your starter drawings), today's use against the daily
-// limits, and your data: download it, sign out, delete it. Same look as the site (light, one card per group).
-import { ArrowLeft, Check, Download, LogOut, Trash2, X } from "lucide-react";
+// limits and your storage, and your data: download it, sign out, delete it. Talks and recordings live on the home
+// page only. Same look as the site (light, one card per group).
+import { ArrowLeft, Check, Download, LogOut, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
@@ -23,31 +24,14 @@ export interface RecordingRow { talk: string; startedAt: number; durationMs: num
 export interface AccountProps {
   user: { id: string; name: string; email: string; image: string | null; kinds: string[] };
   usage: Usage;
-  talks: TalkRow[];
-  recordings: RecordingRow[];
   storage: { used: number; limit: number };
 }
-
-/** One fixed format (not the reader's locale or zone): the server renders it, the browser must render the same. */
-const when = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 
 const card = "rounded-[24px] border border-s-line bg-s-card p-6 sm:p-7";
 const h2 = "text-[15px] font-medium text-s-ink";
 const quiet = "flex h-11 items-center gap-2 rounded-3xl border border-s-line px-5 text-[14.5px] font-medium text-s-ink transition-colors duration-150 hover:bg-[#f4f3f0] disabled:cursor-progress disabled:opacity-60";
 
-export function AccountPage({ user, usage, talks: initialTalks, recordings: initialRecs, storage }: AccountProps) {
-  const [talks, setTalks] = useState(initialTalks);
-  const [recs, setRecs] = useState(initialRecs);
-  const [used, setUsed] = useState(storage.used);
-  const titleOf = (talk: string) => initialTalks.find((x) => x.id === talk)?.title ?? t.talkKinds.board;
-  const forgetRec = async (r: RecordingRow) => {
-    const ok = await fetch(`/api/recordings/${encodeURIComponent(r.talk)}`, { method: "DELETE", headers: { "x-chalkify-owner": user.id } }).then((x) => x.ok, () => false);
-    if (ok) { setRecs((rs) => rs.filter((x) => x.talk !== r.talk)); setUsed((u) => Math.max(0, u - r.bytes)); }
-  };
-  const forget = async (id: string) => {
-    const ok = await fetch(`/api/talks/${encodeURIComponent(id)}`, { method: "DELETE" }).then((r) => r.ok, () => false);
-    if (ok) setTalks((ts) => ts.filter((x) => x.id !== id));
-  };
+export function AccountPage({ user, usage, storage }: AccountProps) {
   const router = useRouter();
   const leave = () => { router.replace("/"); router.refresh(); };
   const [kinds, setKinds] = useState<Kind[]>(() => user.kinds.filter((k): k is Kind => k in t.kinds));
@@ -134,53 +118,6 @@ export function AccountPage({ user, usage, talks: initialTalks, recordings: init
           </div>
         </section>
 
-        <section aria-labelledby="talks" className={card}>
-          <h2 id="talks" className={h2}>{t.talks}</h2>
-          {talks.length === 0
-            ? <p className="mt-2 text-[14px] text-s-muted">{t.noTalks}</p>
-            : (
-              <ul className="mt-3 divide-y divide-s-line">
-                {talks.map((x) => (
-                  <li key={x.id} className="flex items-center gap-3 py-2.5">
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-[14.5px] text-s-ink">{x.title || t.talkKinds.board}</p>
-                      <p className="text-[13px] text-s-muted">{t.talkKinds[x.kind]} · {when(x.updatedAt)}</p>
-                    </div>
-                    <Link href={`/board?s=${encodeURIComponent(x.id)}`} className="h-9 rounded-3xl border border-s-line px-4 text-[14px] font-medium leading-9 text-s-ink transition-colors duration-150 hover:bg-[#f4f3f0]">{t.open}</Link>
-                    <button type="button" onClick={() => forget(x.id)} aria-label={t.removeTalk(x.title)} title={t.removeTalk(x.title)} className="grid size-9 place-items-center rounded-full text-s-muted transition-colors duration-150 hover:bg-[#f4f3f0] hover:text-s-ink">
-                      <X aria-hidden className="size-4" strokeWidth={1.8} />
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-        </section>
-
-        <section aria-labelledby="recs" className={card}>
-          <div className="flex items-baseline justify-between gap-3">
-            <h2 id="recs" className={h2}>{t.recordings}</h2>
-            <p className="text-[13px] tabular-nums text-s-muted">{t.storage(used, storage.limit)}</p>
-          </div>
-          {recs.length === 0
-            ? <p className="mt-2 text-[14px] text-s-muted">{t.noRecordings}</p>
-            : (
-              <ul className="mt-3 divide-y divide-s-line">
-                {recs.map((r) => (
-                  <li key={r.talk} className="flex items-center gap-3 py-2.5">
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-[14.5px] text-s-ink">{titleOf(r.talk)}</p>
-                      <p className="text-[13px] text-s-muted">{when(new Date(r.startedAt).toISOString())} · {t.minutes(r.durationMs)}</p>
-                    </div>
-                    <Link href={`/playback?s=${encodeURIComponent(r.talk)}`} className="h-9 rounded-3xl border border-s-line px-4 text-[14px] font-medium leading-9 text-s-ink transition-colors duration-150 hover:bg-[#f4f3f0]">{t.play}</Link>
-                    <button type="button" onClick={() => forgetRec(r)} aria-label={t.removeRecording(titleOf(r.talk))} title={t.removeRecording(titleOf(r.talk))} className="grid size-9 place-items-center rounded-full text-s-muted transition-colors duration-150 hover:bg-[#f4f3f0] hover:text-s-ink">
-                      <X aria-hidden className="size-4" strokeWidth={1.8} />
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-        </section>
-
         <section aria-labelledby="today" className={card}>
           <h2 id="today" className={h2}>{t.today}</h2>
           <dl className="mt-3 divide-y divide-s-line">
@@ -190,6 +127,10 @@ export function AccountPage({ user, usage, talks: initialTalks, recordings: init
                 <dd className="tabular-nums text-s-muted">{t.of(usage[k].used, usage[k].limit)}</dd>
               </div>
             ))}
+            <div className="flex items-center justify-between py-2.5 text-[14.5px]">
+              <dt className="text-s-ink-2">{t.storageLabel}</dt>
+              <dd data-testid="storage" className="tabular-nums text-s-muted">{t.storage(storage.used, storage.limit)}</dd>
+            </div>
           </dl>
         </section>
 

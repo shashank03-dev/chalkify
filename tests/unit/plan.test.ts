@@ -73,6 +73,25 @@ describe("parsePlan: drawing", () => {
     expect(steps([call("draw_diagram", { title: "x", nodes: [{ id: "d", label: "Database" }] })], { text: "and then the server" })).toHaveLength(1); // a finished sentence may name things in its own words
   });
 
+  it("a topic announced (a heading in the answer): its diagram keeps only what was said, so the parts come as they are taught", () => {
+    const said = { text: "Um, so today we're gonna learn, like, how photosynthesis works." };
+    const diagram = call("draw_diagram", { title: "How plants make food", nodes: [{ id: "p", label: "photosynthesis" }, { id: "w", label: "water" }, { id: "s", label: "sunlight" }], edges: [{ from: "w", to: "p" }] });
+    // Heading after the diagram, or before it: either way the diagram is cut to what was said.
+    for (const calls of [[diagram, call("write", { style: "heading", text: "Photosynthesis" })], [call("write", { style: "heading", text: "Photosynthesis" }), diagram]]) {
+      const out = steps(calls, said);
+      expect(out.map((s) => (s as { item: { kind: string } }).item.kind).sort()).toEqual(["diagram", "note"]);
+      expect(out.find((s) => (s as { item: { kind: string } }).item.kind === "diagram")).toMatchObject({ item: { nodes: [{ id: "p", label: "photosynthesis" }], edges: [] } });
+    }
+    // Nothing of it said: the heading alone. A picture of the topic itself still comes with it.
+    const unsaid = call("draw_diagram", { title: "x", nodes: [{ id: "w", label: "water" }] });
+    expect(steps([call("write", { style: "heading", text: "Photosynthesis" }), unsaid], said)).toHaveLength(1);
+    expect(steps([call("write", { style: "heading", text: "Photosynthesis" }), call("draw_picture", { picture: "leaf", label: "photosynthesis" })], said)).toHaveLength(2);
+    // Asked of the board itself ("Chalkify, show the whole process"): its own answer, by request.
+    expect(steps([call("analyze", { to: "board", heard: "x", plan: "x", sure: 0.9 }), call("write", { style: "heading", text: "Photosynthesis" }), unsaid], said)).toHaveLength(2);
+    // A heading with nothing announced in a later line doesn't change an ordinary full-sentence diagram.
+    expect(steps([unsaid], said)).toHaveLength(1);
+  });
+
   it("write: headings, short notes and formulas with only their own symbols", () => {
     expect(steps([call("write", { style: "heading", text: "Forces", color: "green" })])).toEqual([{ do: "draw", item: { kind: "note", style: "heading", text: "Forces", color: "green" } }]);
     expect(steps([call("write", { style: "note", text: "x".repeat(200) })])[0]).toMatchObject({ item: { kind: "note", style: "text", text: "x".repeat(140) } });

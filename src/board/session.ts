@@ -618,6 +618,7 @@ export class BoardSession {
     const step: Step = { created: [], removed: [], before: [] };
     const did: Did[] = [];
     let moved = false; // the plan moved the camera itself: don't also follow the new drawings
+    const grown: string[] = []; // diagrams this plan grew: framed like new drawings, but not undone by removing them
     let guessed = false; // an erase was skipped as not sure enough: the activity line says so
     // The AI was told not to redraw; this catches it when it does. Same kind and same name only.
     const recent = board.items().slice(-SESSION.repeatWindow);
@@ -721,7 +722,7 @@ export class BoardSession {
           case "add_to": {
             const t = resolve(s.target);
             if (!t) { did.push({ k: "missing" }); break; }
-            if (tracked(() => board.addTo(t, s.nodes, s.edges), (x) => x)) { did.push({ k: "added", what: board.nameOf(t) }); asked = true; }
+            if (tracked(() => board.addTo(t, s.nodes, s.edges), (x) => x)) { did.push({ k: "added", what: board.nameOf(t) }); grown.push(t.id); asked = true; }
             else did.push({ k: "failed" });
             break;
           }
@@ -794,7 +795,8 @@ export class BoardSession {
     }
     for (const id of step.created) this.topicOf.set(id, this.topicNow); // for the closing's recap
     // A take is framed with its original, so the two forms are seen side by side.
-    if (step.created.length && !moved) board.reveal(take && step.created.length ? [take.of, ...step.created] : step.created);
+    const shown = [...step.created, ...grown.filter((id) => !step.created.includes(id))];
+    if (shown.length && !moved) board.reveal(take && step.created.length ? [take.of, ...shown] : shown);
     if (guessed) did.push({ k: "unsure" });
     if (did.length) this.report(said, did);
     const nothingRan = new Set<Did["k"]>(["missing", "failed", "repeat", "whole_only", "unsure"]);

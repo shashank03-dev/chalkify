@@ -3,7 +3,7 @@
 // tile alive while it is on screen:
 //
 //   Tile        Span   Kind        The one thing                                  Moves
-//   Pictures    2 x 1  Hero UI     the board drawing what was just said            redraws on a loop, lesson and demo
+//   Pictures    2 x 1  Hero UI     the board drawing what was just said            redraws on a loop: lesson, meeting, showcase
 //   Audience    1 x 1  Component   lines you drag to the board or leave off        drag, drop, the board decides
 //   Correct     1 x 1  Drawing     a wrong formula fixed in red pen                drawn on
 //   Binned      1 x 1  Object      a deck of slides, crumpled into the bin         one slide after another, on a loop
@@ -13,7 +13,7 @@
 //
 // Loops run only while their tile is on screen; reduced motion shows each tile at rest. Beats run 110ms apart.
 import { gsap } from "gsap";
-import { BookOpen, Check, FileText, Globe, GripVertical, Presentation, MonitorPlay, RotateCcw } from "lucide-react";
+import { BookOpen, Check, FileText, Globe, GripVertical, MonitorPlay, Presentation, RotateCcw, Users } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { en } from "@/i18n/en";
 import { pose, settle, turnOver, type Lane } from "@/site/bento";
@@ -24,7 +24,7 @@ import { Chars, RiseHeading, useRise, Words } from "./Rise";
 
 const t = en.site.draws;
 type Size = { w: number; h: number };
-export type DrawSizes = Record<"lesson" | "demo" | "correct" | "take" | "brand", Size>;
+export type DrawSizes = Record<"lesson" | "meeting" | "demo" | "correct" | "take" | "brand", Size>;
 const STEP = 110;
 
 /** True once the element is well inside the viewport (and stays true). Watches `given` when passed, else its own ref. */
@@ -90,18 +90,23 @@ function Tile({ area, title, text, dark, children, head }: { area: string; title
   );
 }
 
-/** Lesson or product demo: a two-way switch whose ink thumb slides between them (arrow keys move it too). */
-function Kind({ kind, onPick }: { kind: "lesson" | "demo"; onPick: (k: "lesson" | "demo") => void }) {
-  const opts = [{ k: "lesson" as const, label: t.lesson, Icon: BookOpen }, { k: "demo" as const, label: t.demo, Icon: MonitorPlay }];
+type Example = "lesson" | "meeting" | "demo";
+const EXAMPLES: Example[] = ["lesson", "meeting", "demo"];
+
+/** Lesson, meeting or showcase: a switch whose ink thumb slides to the pick (arrow keys move it too, wrapping). */
+function Kind({ kind, onPick }: { kind: Example; onPick: (k: Example) => void }) {
+  const opts = [{ k: "lesson" as const, label: t.lesson, Icon: BookOpen }, { k: "meeting" as const, label: t.meeting, Icon: Users }, { k: "demo" as const, label: t.demo, Icon: MonitorPlay }];
+  const at = EXAMPLES.indexOf(kind);
   const onKey = (e: KeyboardEvent) => {
-    if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) return;
+    const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
+    if (!step) return;
     e.preventDefault();
-    const next = kind === "lesson" ? "demo" : "lesson";
+    const next = EXAMPLES[(at + step + EXAMPLES.length) % EXAMPLES.length]!;
     onPick(next);
     (e.currentTarget.querySelector(`[data-k="${next}"]`) as HTMLElement | null)?.focus();
   };
   return (
-    <div role="radiogroup" aria-label={t.kind} onKeyDown={onKey} data-kind={kind} className="bento-switch">
+    <div role="radiogroup" aria-label={t.kind} onKeyDown={onKey} data-kind={kind} style={{ "--n": EXAMPLES.length, "--i": at } as React.CSSProperties} className="bento-switch">
       <span className="bento-thumb" aria-hidden="true" />
       {opts.map(({ k, label, Icon }) => (
         <button key={k} type="button" role="radio" data-k={k} aria-checked={kind === k} tabIndex={kind === k ? 0 : -1} onClick={() => onPick(k)} className="bento-opt">
@@ -146,16 +151,16 @@ function Pictures({ sizes }: { sizes: DrawSizes }) {
   const [, seen] = useSeen(0, slot);
   const on = useOnScreen(slot);
   const [, width] = useWidth(760, slot);
-  const [kind, setKind] = useState<"lesson" | "demo">("lesson");
+  const [kind, setKind] = useState<Example>("lesson");
   const [take, setTake] = useState(0);
   const [held, setHeld] = useState(0);
-  const pick = (k: "lesson" | "demo") => { setHeld(performance.now()); if (k !== kind) { setKind(k); setTake((n) => n + 1); } };
+  const pick = (k: Example) => { setHeld(performance.now()); if (k !== kind) { setKind(k); setTake((n) => n + 1); } };
   // Live: while on screen, the board says the other one and draws it again. A pick holds the loop for a while.
   useEffect(() => {
     if (!on || !seen || still()) return;
     const id = window.setTimeout(() => {
       if (performance.now() - held < 20_000) { setHeld((h) => h - 1); return; }
-      setKind((k) => (k === "lesson" ? "demo" : "lesson"));
+      setKind((k) => EXAMPLES[(EXAMPLES.indexOf(k) + 1) % EXAMPLES.length]!);
       setTake((n) => n + 1);
     }, LOOP_MS);
     return () => clearTimeout(id);

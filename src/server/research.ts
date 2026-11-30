@@ -1,5 +1,6 @@
 // Topic research for the live board (server only): when a lesson topic is announced, look it up on the web
-// (Tavily in production, SearXNG in docker/search locally) and turn what the results say into short TOPIC NOTES: the key things with an icon each,
+// (Tavily in production, with the SearXNG on Shashank's Mac, through a tunnel, as the fallback when Tavily is busy,
+// out of credits or down; SearXNG alone locally) and turn what the results say into short TOPIC NOTES: the key things with an icon each,
 // how they connect, and the usual order. Runs in the background; it never slows or fails a drawing.
 // Web text is untrusted and the board's model can erase things: only labels, icon ids and links ever leave here,
 // each checked against a strict pattern. Never a sentence from the web.
@@ -18,22 +19,39 @@ export interface SearchHit { title: string; url: string; content: string }
 export interface ResearchDeps {
   searchUrl: string;
   searchKey: string;
+  /** Asked only when the main search fails or finds nothing (SEARCH_FALLBACK_URL / _KEY: SearXNG behind its gate). */
+  fallbackUrl?: string;
+  fallbackKey?: string;
   fetchFn: typeof fetch;
   pool: Pool;
+}
+
+/** The search settings from the environment, or null when topic research is off. */
+export function searchFrom(env: { SEARCH_URL?: string; SEARCH_KEY?: string; SEARCH_FALLBACK_URL?: string; SEARCH_FALLBACK_KEY?: string }): Pick<ResearchDeps, "searchUrl" | "searchKey" | "fallbackUrl" | "fallbackKey"> | null {
+  if (!env.SEARCH_URL || !env.SEARCH_KEY) return null;
+  const fb = env.SEARCH_FALLBACK_URL && env.SEARCH_FALLBACK_KEY ? { fallbackUrl: env.SEARCH_FALLBACK_URL, fallbackKey: env.SEARCH_FALLBACK_KEY } : {};
+  return { searchUrl: env.SEARCH_URL, searchKey: env.SEARCH_KEY, ...fb };
 }
 
 /** Tavily's search API (SEARCH_URL=https://api.tavily.com): what production uses, as SearXNG runs on one Mac. */
 const isTavily = (searchUrl: string) => /^https:\/\/api\.tavily\.com\/?$/.test(searchUrl);
 
 /**
- * Asks the search backend: Tavily (a basic search, 1 credit), else SearXNG behind its key gate. The topic is the only
- * thing sent.
+ * Asks the search: the main one, then the fallback when the main one fails (rate limited, out of credits, down, slow)
+ * or finds nothing. Never throws: no search means no notes, never a failed drawing. The topic is the only thing sent.
  */
-export async function searchWeb(topic: string, d: Pick<ResearchDeps, "searchUrl" | "searchKey" | "fetchFn">): Promise<SearchHit[]> {
+export async function searchWeb(topic: string, d: Pick<ResearchDeps, "searchUrl" | "searchKey" | "fallbackUrl" | "fallbackKey" | "fetchFn">): Promise<SearchHit[]> {
+  const first = await askSearch(topic, d.searchUrl, d.searchKey, d.fetchFn).catch(() => []);
+  if (first.length || !d.fallbackUrl || !d.fallbackKey) return first;
+  return askSearch(topic, d.fallbackUrl, d.fallbackKey, d.fetchFn).catch(() => []);
+}
+
+/** One search backend: Tavily (a basic search, 1 credit), else SearXNG behind its key gate. */
+async function askSearch(topic: string, url: string, key: string, fetchFn: typeof fetch): Promise<SearchHit[]> {
   const signal = AbortSignal.timeout(RESEARCH.searchMs);
-  const res = isTavily(d.searchUrl)
-    ? await d.fetchFn("https://api.tavily.com/search", { method: "POST", headers: { authorization: `Bearer ${d.searchKey}`, "content-type": "application/json" }, body: JSON.stringify({ query: topic, max_results: RESEARCH.results, search_depth: "basic", topic: "general" }), signal })
-    : await d.fetchFn(`${d.searchUrl.replace(/\/+$/, "")}/search?format=json&q=${encodeURIComponent(topic)}`, { headers: { "x-search-key": d.searchKey }, signal });
+  const res = isTavily(url)
+    ? await fetchFn("https://api.tavily.com/search", { method: "POST", headers: { authorization: `Bearer ${key}`, "content-type": "application/json" }, body: JSON.stringify({ query: topic, max_results: RESEARCH.results, search_depth: "basic", topic: "general" }), signal })
+    : await fetchFn(`${url.replace(/\/+$/, "")}/search?format=json&q=${encodeURIComponent(topic)}`, { headers: { "x-search-key": key }, signal });
   if (!res.ok) return [];
   const body = (await res.json()) as { results?: { title?: unknown; url?: unknown; content?: unknown }[] };
   return (body.results ?? [])
@@ -124,7 +142,7 @@ async function askNotes(lane: Lane, prompt: string, d: Pick<ResearchDeps, "fetch
 
 /** Searches and asks the model for the notes (two lanes at most). Null when nothing usable came back; never throws. */
 export async function researchTopic(topic: string, d: ResearchDeps): Promise<TopicNotes | null> {
-  const hits = await searchWeb(topic, d).catch(() => []);
+  const hits = await searchWeb(topic, d); // never throws
   if (!hits.length) return null;
   const prompt = notesPrompt(topic, hits);
   const tried: Lane[] = [];

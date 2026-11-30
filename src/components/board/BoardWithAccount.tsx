@@ -1,5 +1,5 @@
 "use client";
-// The board as the app opens it: its talk and its board document taken from the account first (when the account's
+// The board as the app opens it: its talk and that talk's own board document taken from the account first (when the account's
 // copy is newer than this browser's), then kept saved there while the board is open. The account being slow or down
 // never blocks the board for long.
 import { useEffect, useState } from "react";
@@ -20,9 +20,9 @@ export function BoardWithAccount() {
     let live = true;
     const done = (got?: { document: unknown; version: number }) => { if (live) setDoc((d) => (d.ready ? d : { ready: true, got })); };
     const t = setTimeout(() => done(), WAIT_MS);
-    void incoming(me.id, window.localStorage).then((r) => done(r ?? undefined), () => done()).finally(() => clearTimeout(t));
+    void incoming(me.id, talk, window.localStorage).then((r) => done(r ?? undefined), () => done()).finally(() => clearTimeout(t));
     return () => { live = false; clearTimeout(t); };
-  }, [me]);
+  }, [me, talk]);
   if (!doc.ready) return null;
   return <TalkGate talk={talk}><BoardPage initialDoc={doc.got} /></TalkGate>;
 }

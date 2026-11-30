@@ -24,7 +24,7 @@ test("set up from a dropped script and their website (the real analysis, the rea
   await page.getByTestId("setup-open").click();
   await expect(page).toHaveURL(/\/board\?s=/, { timeout: 30_000 });
   await page.waitForFunction(() => !!(window as unknown as { __chalkEditor?: unknown }).__chalkEditor);
-  await expect(page.getByTestId("mic-pill")).toContainText("Demo: Chalkify", { timeout: 15_000 });
+  await expect(page.getByTestId("mic-pill")).toContainText("Showcase: Chalkify", { timeout: 15_000 });
   await page.getByTestId("mic-toggle").click();
   await expect(page.getByTestId("mic-status")).toHaveAttribute("data-status", /listening|thinking/, { timeout: 20_000 });
   await page.waitForTimeout(26_000);

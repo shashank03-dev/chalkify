@@ -205,7 +205,9 @@ function serialize(d: Drawable, stroke: string, sw: number, attrs: string): stri
       joinSmooth(centerlines(set), sw).forEach((pts, i) => (ink += inkStroke(pts, sw, stroke, d.options.seed + i)));
       continue;
     }
-    const path = gen.opsToPath(set);
+    // One decimal, like the ink strokes (svg.ts): rough's full floats were most of a drawing's bytes (a hero character
+    // 106 KB), for differences far under a pixel.
+    const path = gen.opsToPath(set, 1);
     if (!path || /NaN/.test(path)) continue;
     fill += set.type === "fillPath"
       ? `<path d="${path}" fill="${d.options.fill}" stroke="none"/>`

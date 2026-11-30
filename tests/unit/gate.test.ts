@@ -3,7 +3,7 @@ import { testUtils, type TestHelpers } from "better-auth/plugins";
 import { createAuth, type SignedIn } from "@/server/auth";
 import { app, makeApp } from "@/server/app";
 import * as schema from "@/server/db/schema";
-import { gated, OWNER_HEADER, type Gate } from "@/server/gate";
+import { gated, OWNER_HEADER, UNCOUNTED, type Gate } from "@/server/gate";
 import { dayOf, limitsFrom, METERED, Quota } from "@/server/quota";
 import { testDb } from "./testDb";
 
@@ -39,6 +39,20 @@ describe("quota", () => {
     expect(got.filter(Boolean)).toHaveLength(5);
   });
 
+  it("a call given back is not counted; giving back never goes below zero or touches another day or person", async () => {
+    const { db } = await testDb();
+    await db.insert(schema.user).values([{ id: "u1", name: "A", email: "a@x.io" }, { id: "u2", name: "B", email: "b@x.io" }]);
+    const q = new Quota(db, { ...METERED, decide: 1 });
+    expect(await q.take("u1", "decide")).toBe(true);
+    await q.giveBack("u1", "decide");
+    expect((await q.today("u1")).decide.used).toBe(0);
+    expect(await q.take("u1", "decide")).toBe(true);
+    await q.giveBack("u2", "decide");
+    await q.giveBack("u2", "decide");
+    expect((await q.today("u2")).decide.used).toBe(0);
+    expect((await q.today("u1")).decide.used).toBe(1);
+  });
+
   it("limits come from LIMIT_<NAME>_PER_DAY, and a bad value keeps the default", () => {
     expect(limitsFrom({ LIMIT_DECIDE_PER_DAY: "10", LIMIT_ASR_PER_DAY: "zero" })).toEqual({ ...METERED, decide: 10 });
     expect(dayOf(Date.UTC(2026, 0, 2, 3))).toBe("2026-01-02");
@@ -46,9 +60,9 @@ describe("quota", () => {
 });
 
 describe("gated routes", () => {
-  const gate = (user: typeof ada | null, allow = true): Gate & { taken: string[] } => {
-    const taken: string[] = [];
-    return { taken, user: async () => user, take: async (_id, what) => { taken.push(what); return allow; } };
+  const gate = (user: typeof ada | null, allow = true): Gate & { taken: string[]; given: string[] } => {
+    const taken: string[] = [], given: string[] = [];
+    return { taken, given, user: async () => user, take: async (_id, what) => { taken.push(what); return allow; }, giveBack: async (_id, what) => { given.push(what); } };
   };
   const run = async (_req: Request, who: typeof ada) => Response.json({ hi: who.name });
 
@@ -79,6 +93,21 @@ describe("gated routes", () => {
     expect(g.taken).toEqual(["decide"]);
   });
 
+  it("a call that fails (bad request, the AI down, a crash) or that the handler marks as free is given back", async () => {
+    const g = gate(ada);
+    const answer = (res: Response) => gated(() => g, "decide", async () => res)(new Request("http://x/api"));
+    expect((await answer(Response.json({ error: "bad_request" }, { status: 400 }))).status).toBe(400);
+    expect((await answer(Response.json({ error: "busy" }, { status: 503 }))).status).toBe(503);
+    const warm = await answer(Response.json({ plan: null }, { headers: { [UNCOUNTED]: "1" } }));
+    expect([warm.status, warm.headers.get(UNCOUNTED)]).toEqual([200, null]);
+    await expect(gated(() => g, "decide", async () => { throw new Error("boom"); })(new Request("http://x/api"))).rejects.toThrow("boom");
+    expect((await answer(Response.json({ ok: true }))).status).toBe(200);
+    expect([g.taken.length, g.given]).toEqual([5, ["decide", "decide", "decide", "decide"]]);
+    // Unmetered routes never give anything back.
+    expect((await gated(() => g, null, async () => Response.json({}, { status: 500 }))(new Request("http://x/api"))).status).toBe(500);
+    expect(g.given).toHaveLength(4);
+  });
+
   it("the app's gate reads the real session and counts in the database; deleting an account empties their files", async () => {
     const { db } = await testDb();
     const files = new Map<string, Uint8Array>([["u/x/board.gz", new Uint8Array()]]);
@@ -91,6 +120,8 @@ describe("gated routes", () => {
     await t.saveUser(u);
     const headers = await t.getAuthHeaders({ userId: u.id });
     const route = gated(() => a.gate, "decide", run);
+    const failing = gated(() => a.gate, "decide", async () => Response.json({}, { status: 502 }));
+    expect((await failing(new Request("http://x/api", { headers }))).status).toBe(502);
     expect((await route(new Request("http://x/api", { headers }))).status).toBe(200);
     expect((await route(new Request("http://x/api", { headers }))).status).toBe(429);
     expect((await route(new Request("http://x/api"))).status).toBe(401);

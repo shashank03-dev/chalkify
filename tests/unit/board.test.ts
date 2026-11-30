@@ -3,7 +3,7 @@ import type { Rect } from "@contracts/types";
 import { CAMERA, CameraFollow, easeInOutCubic, frameAround, type CameraEditor } from "@/board/camera";
 import { fetchAsrToken, fetchInlinePack, fetchPack, postDecide, postResearch, WARM_UP, warmUp, whenSignedOut } from "@/board/client";
 import { Listener, micErrorState, statusFor, type StartCapture } from "@/board/listener";
-import { arrowRoom } from "@/board/compose";
+import { arrowRoom, OR_LINK } from "@/board/compose";
 import { CLEAN, nextSlot, PLACE } from "@/board/place";
 import { AMBIENT, buildShape, domShapeElement, HIGHLIGHT, NOTE, ringShape, SCALE_BY, TldrawBoardPort } from "@/board/tldrawPort";
 import { WIGGLE } from "@/canvas/animation/meaning";
@@ -979,14 +979,15 @@ describe("TldrawBoardPort", () => {
     expect(ed.shapes.map((x) => x.id)).toEqual([b]);
   });
 
-  it("second take: marked on the drawing and listed; right of the original, below when right is taken; the 'or' link is dashed, follows, and goes when an end is erased by hand", () => {
+  it("second take: marked on the drawing and listed; right of the original, below when right is taken; the 'or' mark follows, and goes when an end is erased by hand", () => {
     const ed = fakeEditor();
     const port = new TldrawBoardPort(ed as never, null);
     const a = port.create(circle)!;
     port.create(square, { relation: "inside", of: { id: a } }); // part of the original: never in the way
     expect(port.freeSide({ id: a }, square)).toBe("right_of");
     const t = port.create(square, { relation: port.freeSide({ id: a }, square), of: { id: a } }, { takeOf: a, take: 1 })!;
-    expect(box(ed, t).x).toBeGreaterThan(box(ed, a).x + box(ed, a).w);
+    // Far enough away that the "or" link between them reads as a link, not a stray dash.
+    expect(box(ed, t).x - (box(ed, a).x + box(ed, a).w)).toBeGreaterThanOrEqual(OR_LINK.room - 1);
     expect(port.items().find((x) => x.id === t)).toMatchObject({ takeOf: a, take: 1 });
     expect(port.items().find((x) => x.id === a)!.takeOf).toBeUndefined();
     // Zoomed right in, a take is shrunk to a quarter of what is on screen (never below half size).
@@ -1006,7 +1007,7 @@ describe("TldrawBoardPort", () => {
     expect(m.meta).toMatchObject({ style: "or", ends: [{ id: a }, { id: t }] });
     expect(String(m.props.svg)).toContain('aria-label="or"');
     expect(String(m.meta.title)).toContain(" or ");
-    // It follows a move, still dashed.
+    // It follows a move, still an 'or'.
     const was = box(ed, link);
     ed.drag(t, 0, 300);
     expect(box(ed, link)).not.toEqual(was);

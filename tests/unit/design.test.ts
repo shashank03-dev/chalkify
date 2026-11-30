@@ -7,6 +7,12 @@ import { advancePx, glyphOf, strokeWidthFor } from "@/canvas/handwriting/handwri
 import { EMS_TECH } from "@/canvas/handwriting/emsTech";
 
 describe("diagram design system", () => {
+  it("every number in a drawing has at most one decimal (crayon fills were full floats: a character was 106 KB)", () => {
+    const svg = sketchRect(10.123456, 20.987654, 140.55555, 90.33333, 3, { fill: "#A8E6C8" }) + sketchCircle(80.4444, 60.7777, 33.3333, 2, { fill: "#FFD27A" });
+    expect(svg).toContain("data-fill");
+    expect(svg.match(/\d\.\d{2,}/g) ?? []).toEqual([]);
+  });
+
   it("seeds are deterministic and geometry-dependent", () => {
     expect(seedFrom(1, 2, 3)).toBe(seedFrom(1, 2, 3));
     expect(seedFrom(1, 2, 3)).not.toBe(seedFrom(1, 2, 4));

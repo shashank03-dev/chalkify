@@ -32,7 +32,7 @@ async function understood(page: Page, answer: () => unknown = () => DEMO()) {
 async function typeScript(page: Page) {
   await page.goto("/start/new");
   await page.getByTestId("drop-text").fill("Chalkify demo for developers. The browser streams your voice to Deepgram. The app server asks Gemini what to draw. chalkify.app");
-  await expect(page.getByTestId("drop-status")).toHaveText("Product demo · Chalkify · 4 parts ready");
+  await expect(page.getByTestId("drop-status")).toHaveText("Showcase · Chalkify · 4 parts ready");
   await expect(page.getByTestId("drop-pieces").getByRole("listitem")).toHaveText(["chalkify.app"]); // the site it will read
 }
 const openReview = (page: Page) => page.getByTestId("review").locator("summary").click();
@@ -67,7 +67,7 @@ test("the brief in their brand colours; a 3-round change loop with an undo; an i
   await page.getByTestId("setup-open").click();
   await expect(page).toHaveURL(/\/board\?s=talk-/, { timeout: 20_000 }); // the dev server may still be compiling /board
   await page.waitForFunction(() => !!(window as unknown as { __chalkEditor?: unknown }).__chalkEditor);
-  await expect(page.getByTestId("mic-pill")).toContainText("Demo: Chalkify");
+  await expect(page.getByTestId("mic-pill")).toContainText("Showcase: Chalkify");
   await expect(page.getByTestId("side-panel")).toHaveCount(0); // a demo shows no roadmap panel
   await page.getByTestId("mic-toggle").click();
   await expect(page.getByTestId("mic-status")).toHaveAttribute("data-status", "listening");
@@ -85,7 +85,7 @@ test("a piece that doesn't fit the product is warned about in demo words", async
   await page.goto("/start/new");
   await page.getByTestId("drop-files").setInputFiles([{ name: "holiday.pdf", mimeType: "application/pdf", buffer: pdf("Beach days") }]);
   await expect(page.getByTestId("drop-warning")).toContainText("“holiday.pdf” seems to be about a beach holiday, not your product");
-  await expect(page.getByTestId("drop-warning")).toContainText("can mess up your demo");
+  await expect(page.getByTestId("drop-warning")).toContainText("can mess up your showcase");
   await page.keyboard.press("Escape"); // Escape keeps it
   await expect(page.getByTestId("drop-warning")).toHaveCount(0);
 });
@@ -105,7 +105,7 @@ test("a pack failing checkPack is refused by the server with the reason; the boa
   await mockRoutes(page, []);
   await page.goto("/board?s=talk-bad");
   await page.waitForFunction(() => !!(window as unknown as { __chalkEditor?: unknown }).__chalkEditor);
-  await expect(page.getByTestId("mic-pill")).toContainText("Demo pack didn’t load");
+  await expect(page.getByTestId("mic-pill")).toContainText("Showcase pack didn’t load");
 });
 
 test("Mic check: a misheard name becomes an alias with one click", async ({ page }) => {

@@ -4,7 +4,7 @@
 // as a static SVG file by src/app/art/[name]/route.ts: the page stays light and each file is cached and reused.
 import type { FreeformDiagram } from "@contracts/types";
 import { boilCss } from "@/canvas/animation/boil";
-import { arrowHead, boiled, dashPaths, grainFilter, label, oneStroke, sketchCircle, sketchEllipse, sketchPath } from "@/library/design";
+import { arrowHead, boiled, grainFilter, label, sketchCircle, sketchEllipse, sketchPath } from "@/library/design";
 import { handStrokes } from "@/canvas/handwriting/handwriting";
 import { iconSvg } from "@/library/icons";
 import { layoutFreeform, renderFreeformSvg } from "@/library/miss";
@@ -151,14 +151,6 @@ const sclera = (e: Eye) => sketchCircle(e.cx, e.cy, e.r, 3, { fill: CRAYON.white
 
 const iconAt = (id: string, x: number, y: number, size = 100) => `<g transform="translate(${x} ${y}) scale(${size / 100})">${iconSvg(id)!}</g>`;
 
-/** A curve sampled as points (quadratic), for dashed lines. */
-function quad(a: [number, number], c: [number, number], b: [number, number], n = 24) {
-  return Array.from({ length: n + 1 }, (_, i) => {
-    const t = i / n, u = 1 - t;
-    return { x: u * u * a[0] + 2 * u * t * c[0] + t * t * b[0], y: u * u * a[1] + 2 * u * t * c[1] + t * t * b[1] };
-  });
-}
-const dashed = (pts: { x: number; y: number }[], color = INK) => oneStroke(dashPaths(pts, 9, 7).map((d) => sketchPath(d, 2.6, { stroke: color })).join(""));
 
 /** Picture diagrams as the live board draws them (icons, handwritten labels, curved arrows, dashed zones). */
 export const LESSON: FreeformDiagram = {
@@ -177,6 +169,17 @@ export const DEMO: FreeformDiagram = {
     { id: "ai", label: "AI model", icon: "chip", group: "Cloud" },
   ],
   edges: [{ from: "app", to: "api", label: "requests" }, { from: "api", to: "db", label: "saves" }, { from: "api", to: "ai", label: "asks" }],
+};
+
+/** A team meeting, as the board drew it live (2026-11-30): the hiring plan's steps, people as people. */
+export const MEETING: FreeformDiagram = {
+  nodes: [
+    { id: "source", label: "Sourcing", icon: "search" },
+    { id: "screen", label: "Phone screen", icon: "phone" },
+    { id: "task", label: "Take-home", icon: "file" },
+    { id: "hire", label: "4 hires", icon: "people" },
+  ],
+  edges: [{ from: "source", to: "screen" }, { from: "screen", to: "task" }, { from: "task", to: "hire" }],
 };
 
 /** The water cycle as a ring (a pure cycle lays out as one): the sign-in board's lesson. */
@@ -223,9 +226,9 @@ const DRAWINGS: Record<string, () => Drawing> = {
   take: () => ({
     w: 470, h: 210,
     body: () => {
-      const link = quad([146, 96], [206, 40], [262, 84]);
+      // The board's second-take mark: one big handwritten "or" in the gap, no line (compose.ts orLink).
       return iconAt("atom", 30, 30) + label(80, 168, "atom", 26) +
-        dashed(link) + label(206, 42, "or", 24, "middle", "#6b6f7b") +
+        label(206, 102, "or", 34, "middle", "#6b6f7b") +
         iconAt("sun", 334, 54, 56) + sketchEllipse(362, 82, 92, 34, 2.6, {}) +
         sketchCircle(450, 92, 9, 3, { fill: CRAYON.blue }) + label(370, 168, "like planets", 26);
     },
@@ -241,6 +244,7 @@ const DRAWINGS: Record<string, () => Drawing> = {
   heading: () => ({ w: 420, h: 76, body: () => label(210, 56, "The water cycle", 46) }),
   water: () => titled("The water cycle", WATER),
   lesson: () => titled("The Battle of Plassey", LESSON),
+  meeting: () => titled("Hiring next quarter", MEETING),
   demo: () => titled("How Acme works", DEMO),
 };
 

@@ -1,9 +1,11 @@
-// What Chalkify keeps in this browser belongs to one person. The board's own store is kept per person (its
-// tldraw key has their id); everything else (talk keys, recordings) is cleared when someone else signs in here, or
+// What Chalkify keeps in this browser belongs to one person. The board's own stores are kept per person and talk
+// (their tldraw keys have both); everything else (talk keys, recordings) is cleared when someone else signs in here, or
 // when they sign out, so a shared computer never shows one person's talks to another.
 
-/** The board's tldraw store for a person (before accounts it was one store for the browser). */
-export const boardKey = (userId?: string | null) => (userId ? `chalkify-board:${userId}` : "chalkify-board");
+/** A talk's board store for a person (before boards were per talk it was one per person; before accounts, one). */
+export const boardKey = (userId: string | null | undefined, talk: string) => (userId ? `chalkify-board:${userId}:${talk}` : `chalkify-board::${talk}`);
+/** Every board store name a person has, the old one-per-person store included. */
+const isTheirs = (name: string, userId: string) => name === tldrawDb(`chalkify-board:${userId}`) || name.startsWith(tldrawDb(`chalkify-board:${userId}:`));
 
 export const OWNER_KEY = "chalkify:owner";
 /** tldraw's IndexedDB name for a store key (TLDRAW_DOCUMENT_v2 + key, see @tldraw/editor LocalIndexedDb). */
@@ -15,6 +17,8 @@ export interface BrowserData {
   session: Pick<Storage, "length" | "key" | "removeItem">;
   /** Deletes an IndexedDB database; resolves even when it was blocked or missing. */
   dropDb(name: string): Promise<void>;
+  /** The names of this site's IndexedDB databases (empty where the browser can't list them). */
+  dbNames(): Promise<string[]>;
 }
 
 const keysOf = (s: Pick<Storage, "length" | "key">, keep: (k: string) => boolean) => {
@@ -29,7 +33,7 @@ export async function wipe(b: BrowserData, userId: string | null): Promise<void>
   for (const k of keysOf(b.local, ours)) b.local.removeItem(k);
   for (const k of keysOf(b.session, ours)) b.session.removeItem(k);
   await b.dropDb(RECORDINGS_DB);
-  if (userId) await b.dropDb(tldrawDb(boardKey(userId)));
+  if (userId) for (const name of (await b.dbNames()).filter((n) => isTheirs(n, userId))) await b.dropDb(name);
 }
 
 /**
@@ -59,5 +63,6 @@ export function browserData(): BrowserData {
       const r = indexedDB.deleteDatabase(name);
       r.onsuccess = r.onerror = r.onblocked = () => done();
     }),
+    dbNames: async () => ((await indexedDB.databases?.().catch(() => [])) ?? []).flatMap((d) => (d.name ? [d.name] : [])),
   };
 }

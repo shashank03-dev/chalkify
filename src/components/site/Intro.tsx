@@ -1,8 +1,10 @@
 "use client";
 // The opening, once per visit: the screen is indigo, the logo's chalk draws its line and the spark lands; then a
 // giant marker stroke wipes off along a loop, thinning as it goes, and the page is under it (the idea is
-// extrafazant.nl's page transition; the loop and the chalk mark are ours). About 2 seconds. Skipped for the rest of the
-// visit (sessionStorage), under reduced motion, and if script never runs: the overlay hides itself after 4s (CSS).
+// extrafazant.nl's page transition; the loop and the chalk mark are ours). About 1.6 seconds. Skipped for the rest of
+// the visit (sessionStorage), under reduced motion, and when the page's script is slow to arrive: the cover is painted
+// before any script, so on a slow phone it was a blank indigo screen for up to 4 s. It now lifts itself after 1.2 s
+// (CSS) unless the script has started it by then, and a script that comes later skips it.
 // `introScript` runs before first paint, so a skipped opening never flashes.
 import { gsap } from "gsap";
 import { DrawSVGPlugin } from "gsap/DrawSVGPlugin";
@@ -26,6 +28,13 @@ export function Intro() {
   useEffect(() => {
     const el = root.current, html = document.documentElement;
     if (!el || html.dataset.intro === "seen") return;
+    // Too late: the cover already lifted itself, so the page is showing; don't cover it again.
+    if (getComputedStyle(el).visibility === "hidden") {
+      try { sessionStorage.setItem(INTRO_KEY, "1"); } catch { /* private mode */ }
+      html.dataset.intro = "seen";
+      return;
+    }
+    html.dataset.intro = "playing";
     const path = el.querySelector<SVGPathElement>("[data-loop]"), ink = el.querySelector<SVGPathElement>(".logo-ink"), dot = el.querySelector(".logo-dot");
     const paper = el.querySelector(".s-intro-paper"), mark = el.querySelector(".s-intro-mark");
     const finish = () => {
@@ -36,14 +45,14 @@ export function Intro() {
     dispatchEvent(new Event(INTRO_START));
     const tl = gsap.timeline({ onComplete: finish });
     tl.set(path, { drawSVG: "0% 100%", attr: { "stroke-width": 0 } })
-      .fromTo(ink, { drawSVG: "0%" }, { drawSVG: "100%", duration: 0.6, ease: "steps(8)" }, 0.1)
-      .from(dot, { scale: 0, transformOrigin: "50% 50%", duration: 0.35, ease: "back.out(3)" }, 0.66)
-      .add("wipe", 0.95)
+      .fromTo(ink, { drawSVG: "0%" }, { drawSVG: "100%", duration: 0.45, ease: "steps(8)" }, 0.05)
+      .from(dot, { scale: 0, transformOrigin: "50% 50%", duration: 0.3, ease: "back.out(3)" }, 0.46)
+      .add("wipe", 0.7)
       .set(path, { attr: { "stroke-width": 520 } }, "wipe")
       .to(paper, { opacity: 0, duration: 0.45, ease: "power2.out" }, "wipe")
       .to(mark, { opacity: 0, scale: 0.86, duration: 0.22, ease: "power2.in" }, "wipe")
       .call(() => { dispatchEvent(new Event(INTRO_REVEAL)); }, [], "wipe")
-      .to(path, { drawSVG: "100% 100%", attr: { "stroke-width": 30 }, duration: 1.1, ease: "power1.inOut" }, "wipe");
+      .to(path, { drawSVG: "100% 100%", attr: { "stroke-width": 30 }, duration: 0.9, ease: "power1.inOut" }, "wipe");
     // A remount (React's dev double run) starts it over from a clean slate.
     return () => { tl.revert(); };
   }, []);

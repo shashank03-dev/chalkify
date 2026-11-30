@@ -49,7 +49,10 @@ echo "health $health"
 for p in / /sign-in /privacy /terms; do expect 200 "$p"; done
 expect 307 /start
 body='{"recent":"a","fresh":"a","board":[]}'
-for p in /api/board/decide /api/asr/token /api/board/research; do expect 401 "$p" -X POST -H 'content-type: application/json' -d "$body"; done
+for p in /api/board/decide /api/asr/token /api/board/research /api/shares/t1; do expect 401 "$p" -X POST -H 'content-type: application/json' -d "$body"; done
+# Share links: public, but a made-up one is a plain 404 (page and data).
+expect 404 /s/AAAAAAAAAAAAAAAAAAAAAA
+expect 404 /api/s/AAAAAAAAAAAAAAAAAAAAAA/board
 [[ $bad == 0 ]] || fail "the new build failed its checks and was NOT made live. $LIVE still serves ${before:-the previous build}."
 
 step "Make it live"

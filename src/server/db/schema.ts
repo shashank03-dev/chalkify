@@ -1,7 +1,7 @@
 // The database: Better Auth's four tables (names and columns as Better Auth expects; tests/unit/db.test.ts checks
 // them against Better Auth's own schema) plus everything a person keeps in their account.
 // Files (board snapshots, recording chunks) live in object storage (R2); these rows hold their sizes and versions.
-import { bigint, boolean, index, integer, jsonb, pgTable, primaryKey, text, timestamp } from "drizzle-orm/pg-core";
+import { bigint, boolean, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
 
 const now = () => timestamp({ withTimezone: true }).notNull().defaultNow();
 
@@ -84,14 +84,31 @@ export const talk = pgTable("talk", {
   updatedAt: now(),
 }, (t) => [primaryKey({ columns: [t.userId, t.id] })]);
 
-/** The board document (every board page). The snapshot is a gzip file in storage; `version` goes up on each save. */
+/**
+ * A talk's board document (every board page of that talk). The snapshot is a gzip file in storage at `file`;
+ * `version` goes up on each save. Before 2026-11-30 a person had one board for every talk: migration 0001 gave it to
+ * their most recent talk, keeping its old file.
+ */
 export const doc = pgTable("doc", {
-  userId: owner().primaryKey(),
+  userId: owner(),
+  talk: text().notNull(),
+  file: text().notNull(),
   version: integer().notNull(),
   bytes: integer().notNull(),
   device: text().notNull(),
   updatedAt: now(),
-});
+}, (t) => [primaryKey({ columns: [t.userId, t.talk] })]);
+
+/**
+ * A talk shared by link (/s/<token>): anyone with the link can watch that talk's board and recording, read-only, with
+ * no sign-in. The token is 128 random bits; one link per talk; stopping deletes the row, so the old link is dead.
+ */
+export const share = pgTable("share", {
+  token: text().primaryKey(),
+  userId: owner(),
+  talk: text().notNull(),
+  createdAt: now(),
+}, (t) => [uniqueIndex("share_user_talk").on(t.userId, t.talk)]);
 
 /** A recorded talk. Its chunks are files in storage, listed in `recordingChunk`. */
 export const recording = pgTable("recording", {

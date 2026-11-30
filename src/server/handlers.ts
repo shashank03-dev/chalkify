@@ -7,16 +7,20 @@ import { ITEM_KINDS, LINKS_MAX, PARTS_MAX, SENT } from "@/board/types";
 import { decideWithPool } from "./gemini";
 import type { LaneEnv, Pool } from "./pool";
 import { PACK_NAME, type PackStore } from "./packs";
-import { researchTopic } from "./research";
+import { researchTopic, searchFrom } from "./research";
 import type { TopicNotes } from "@/board/types";
+import { UNCOUNTED } from "./gate";
 import { guard, RateLimiter, readJson, GUARD } from "./guard";
 
 /** Model keys and settings: see lanesFromEnv (pool.ts). */
 export interface Env extends LaneEnv {
   DEEPGRAM_API_KEY?: string;
-  /** SearXNG behind its key gate (docker/search); on Vercel the tunnel address. Unset: no topic research. */
+  /** Tavily (or SearXNG behind its key gate, docker/search). Unset: no topic research. */
   SEARCH_URL?: string;
   SEARCH_KEY?: string;
+  /** Asked when the main search fails or finds nothing: SearXNG on the Mac, through a tunnel. */
+  SEARCH_FALLBACK_URL?: string;
+  SEARCH_FALLBACK_KEY?: string;
 }
 
 export interface Deps {
@@ -118,7 +122,8 @@ export async function decideHandler(req: Request, d: Deps): Promise<Response> {
     if (!c.warm) d.log?.(entry(status, { error: r.error, tries: r.tries }));
     return json(status, { error: r.error });
   }
-  if (!c.warm) d.log?.(entry(200, { ms: r.ms, via: r.via, raw: r.raw, plan: r.plan, tries: r.tries }));
+  if (c.warm) return Response.json({ plan: r.plan, ms: r.ms, via: r.via }, { headers: { "cache-control": "no-store", [UNCOUNTED]: "1" } });
+  d.log?.(entry(200, { ms: r.ms, via: r.via, raw: r.raw, plan: r.plan, tries: r.tries }));
   return json(200, { plan: r.plan, ms: r.ms, via: r.via });
 }
 
@@ -152,10 +157,11 @@ export async function researchHandler(req: Request, d: Pick<Deps, "env" | "fetch
   if (!body.ok) return body.res;
   const t = Topic.safeParse(body.value);
   if (!t.success) return json(400, { error: "bad_request" });
-  if (!d.env.SEARCH_URL || !d.env.SEARCH_KEY || !d.pool?.lanes.length) return json(503, { error: "research_not_configured" });
+  const search = searchFrom(d.env);
+  if (!search || !d.pool?.lanes.length) return json(503, { error: "research_not_configured" });
   const cached = d.cache.get(t.data.topic);
   if (cached !== undefined) return json(200, { notes: cached });
-  const notes = await (d.research ?? researchTopic)(t.data.topic, { searchUrl: d.env.SEARCH_URL, searchKey: d.env.SEARCH_KEY, fetchFn: d.fetchFn, pool: d.pool });
+  const notes = await (d.research ?? researchTopic)(t.data.topic, { ...search, fetchFn: d.fetchFn, pool: d.pool });
   d.cache.set(t.data.topic, notes);
   return json(200, { notes });
 }

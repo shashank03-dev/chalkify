@@ -1,20 +1,20 @@
 // What a person keeps follows them: a talk opened on one device (two browser contexts with separate storage) is
-// saved to the account and opens on the other with its roadmap; the account lists it and can remove it; another
+// saved to the account and opens on the other with its roadmap; home lists it and can remove it; another
 // person signing in on the same browser sees none of it. Needs pnpm db:up.
 import { gunzipSync } from "node:zlib";
-import { expect, test, type Browser } from "./fixtures";
+import { expect, test, tourDone, type Browser } from "./fixtures";
 import { person } from "./auth.setup";
 import { aiShapes, draw, fakeDeepgram, mockRoutes, plan, say, startListening } from "./harness";
 
 /** A "device": its own browser storage, signed in as `cookies`. */
 async function device(browser: Browser, cookies: Awaited<ReturnType<typeof person>>["cookies"]) {
-  const context = await browser.newContext({ storageState: { cookies, origins: [] } });
+  const context = await browser.newContext({ storageState: { cookies, origins: tourDone(test.info().project.use.baseURL!) } });
   return { context, page: await context.newPage() };
 }
 
 const ROADMAP = { title: "The water cycle", items: [{ id: "r1", title: "Evaporation", from: "plan", state: "todo" }] };
 
-test("a talk saved on one device opens on another with its roadmap; the account lists it and can remove it", async ({ browser }) => {
+test("a talk saved on one device opens on another with its roadmap; home lists it and can remove it", async ({ browser }) => {
   const p = await person({ email: `e2e-sync-${Date.now()}@chalkify.test`, name: "Sync" });
   const a = await device(browser, p.cookies);
   await a.page.addInitScript((r) => { if (!sessionStorage.getItem("chalkify:roadmap:tsync")) sessionStorage.setItem("chalkify:roadmap:tsync", JSON.stringify(r)); }, ROADMAP);
@@ -28,16 +28,21 @@ test("a talk saved on one device opens on another with its roadmap; the account 
   await expect(b.page.getByTestId("side-panel").getByRole("heading")).toHaveText("The water cycle");
   await expect(b.page.getByRole("listitem", { name: "To do: Evaporation" })).toBeVisible();
 
-  await b.page.goto("/account");
-  const row = b.page.getByRole("listitem").filter({ hasText: "The water cycle" });
-  await expect(row).toContainText("Lesson");
-  await row.getByRole("link", { name: "Open" }).click();
+  // Home lists it (Account keeps settings and data only) and can remove it, asking first.
+  await b.page.goto("/start");
+  const card = b.page.getByTestId("talks").getByRole("listitem").filter({ hasText: "The water cycle" });
+  await expect(card).toContainText("Talk");
+  await card.getByRole("link", { name: "Open The water cycle" }).click();
   await expect(b.page).toHaveURL("/board?s=tsync");
-  await b.page.goto("/account");
+  await b.page.goto("/start");
   await b.page.getByRole("button", { name: "Remove The water cycle" }).click();
-  await expect(b.page.getByText("Talks you give are saved here, ready on any device.")).toBeVisible();
+  await b.page.getByRole("alertdialog").getByRole("button", { name: "Remove" }).click();
+  await expect(b.page.getByText("No talks yet")).toBeVisible();
   await b.page.reload();
-  await expect(b.page.getByText("Talks you give are saved here, ready on any device.")).toBeVisible();
+  await expect(b.page.getByText("No talks yet")).toBeVisible();
+  await b.page.goto("/account");
+  await expect(b.page.getByRole("heading", { name: "Your talks" })).toHaveCount(0);
+  await expect(b.page.getByTestId("storage")).toContainText("MB of");
   await a.context.close();
   await b.context.close();
 });
@@ -57,27 +62,27 @@ test("someone else signing in on the same browser sees none of the last person's
   await context.close();
 });
 
-test("a board drawn on one device opens on another; the newer board replaces an untouched older one", async ({ browser }) => {
+test("a talk's board drawn on one device opens on another; the newer board replaces an untouched older one", async ({ browser }) => {
   const p = await person({ email: `e2e-board-${Date.now()}@chalkify.test`, name: "Board" });
   type Ed = { createShape(s: object): void; getCurrentPageShapes(): { id: string }[] };
   const editorReady = (page: import("@playwright/test").Page) => page.waitForFunction(() => !!(window as unknown as { __chalkEditor?: unknown }).__chalkEditor);
   const ids = (page: import("@playwright/test").Page) => page.evaluate(() => (window as unknown as { __chalkEditor: Ed }).__chalkEditor.getCurrentPageShapes().map((s) => s.id).sort());
 
   const a = await device(browser, p.cookies);
-  await a.page.goto("/board");
+  await a.page.goto("/board?s=tboard");
   await editorReady(a.page);
   await a.page.evaluate(() => void (window as unknown as { __chalkEditor: Ed }).__chalkEditor.createShape({ id: "shape:fromA", type: "geo", x: 100, y: 100, props: { w: 120, h: 80 } }));
-  await expect.poll(async () => { const r = await a.page.request.get("/api/board/doc"); return r.status() === 200 ? gunzipSync(await r.body()).toString().includes("shape:fromA") : false; }, { timeout: 20_000 }).toBe(true);
+  await expect.poll(async () => { const r = await a.page.request.get("/api/board/doc/tboard"); return r.status() === 200 ? gunzipSync(await r.body()).toString().includes("shape:fromA") : false; }, { timeout: 20_000 }).toBe(true);
 
   const b = await device(browser, p.cookies);
-  await b.page.goto("/board");
+  await b.page.goto("/board?s=tboard");
   await editorReady(b.page);
   await expect.poll(() => ids(b.page)).toEqual(["shape:fromA"]);
 
   // B draws more; A, untouched since it saved, takes B's newer board when it opens again.
   await b.page.evaluate(() => void (window as unknown as { __chalkEditor: Ed }).__chalkEditor.createShape({ id: "shape:fromB", type: "geo", x: 400, y: 100, props: { w: 120, h: 80 } }));
   const inAccount = async () => {
-    const r = await b.page.request.get("/api/board/doc");
+    const r = await b.page.request.get("/api/board/doc/tboard");
     return r.status() === 200 ? gunzipSync(await r.body()).toString().includes("shape:fromB") : false;
   };
   await expect.poll(inAccount, { timeout: 20_000 }).toBe(true);
@@ -118,12 +123,15 @@ test("a talk recorded on one device plays back on another, and the account lists
   await expect(b.page.getByRole("button", { name: "Jump to Evaporation" })).toBeVisible();
   expect(await b.page.evaluate(() => new Promise<number>((ok) => { const r = indexedDB.open("chalkify-playback", 1); r.onsuccess = () => { const q = r.result.transaction("chunks").objectStore("chunks").count(); q.onsuccess = () => ok(q.result); }; r.onupgradeneeded = () => { r.result.createObjectStore("headers", { keyPath: "talk" }); r.result.createObjectStore("chunks", { keyPath: ["talk", "seg", "seq"] }).createIndex("talk", "talk"); }; }))).toBe(0); // played from the account, nothing copied here
 
-  await b.page.goto("/account");
-  const row = b.page.getByRole("listitem").filter({ has: b.page.getByRole("link", { name: "Play" }) });
+  // Home's Recordings lists it with the storage used, and removes it after asking.
+  await b.page.goto("/start");
+  await b.page.getByRole("button", { name: /Recordings/ }).click();
+  const row = b.page.getByTestId("recordings").getByRole("listitem");
   await expect(row).toHaveCount(1);
-  await expect(b.page.getByText(/MB of 250 MB used/)).toBeVisible();
+  await expect(b.page.getByTestId("storage")).toHaveText(/MB of 250 MB used/);
   await row.getByRole("button", { name: /^Remove the recording of/ }).click();
-  await expect(b.page.getByText("Talks you record play back here, on any device.")).toBeVisible();
+  await row.getByRole("alertdialog").getByRole("button", { name: "Remove" }).click();
+  await expect(b.page.getByText("No recordings yet")).toBeVisible();
   expect((await b.page.request.get("/api/recordings/trec")).status()).toBe(404);
   await a.context.close();
   await b.context.close();

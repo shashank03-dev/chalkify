@@ -124,7 +124,7 @@ const MEANS: Record<string, string> = {
   sun: "sunlight, heat, energy, day", cloud: "cloud, vapour, condensation", rain: "rain, precipitation, storm", sea: "sea, ocean, lake, water body",
   mountain: "mountain, hills, land, rocks", wind: "wind, air, gas, breath", lightning: "electricity, lightning, power, sudden event", seedling: "plant, growth, seed, sprout",
   wheat: "crops, farming, food, harvest, grain", germ: "germ, bacteria, virus, disease", heart: "heart, blood, love, life",
-  person: "one person, leader, citizen, worker", people: "people, group, population, society, public", crown: "king, queen, ruler, emperor, royalty, nawab",
+  person: "one person, leader, citizen, worker, a role or job (engineer, designer, teacher, customer, user)", people: "people, group, population, society, public, a team, staff, hires, students", crown: "king, queen, ruler, emperor, royalty, nawab",
   soldier: "soldier, army, troops", swords: "battle, war, fight, conflict", dagger: "betrayal, conspiracy, murder, weapon", cannon: "cannon, artillery, attack",
   flag: "nation, country, independence, victory, colony", fort: "fort, castle, kingdom, capital", ship: "ship, trade, voyage, navy, explorers", scroll: "treaty, law, document, agreement, constitution",
   pyramid: "pyramid, ancient Egypt, monument", factory: "factory, industry, pollution, production", train: "train, railway, transport", gear: "machine, mechanism, process, technology",

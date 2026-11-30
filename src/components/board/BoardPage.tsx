@@ -24,6 +24,9 @@ import { mediaAudio, StreamBox, talkOf } from "@/playback/media";
 import { Recorder } from "@/playback/recorder";
 import { LIVE_KEY, PACK_KEY } from "@/setup/demo";
 import { finishOnBoard, notesFor, takePending } from "@/setup/bowl";
+import { coachDone } from "@/board/coach";
+import { Coach } from "./Coach";
+import { RotateHint } from "./RotateHint";
 import type { Understood } from "@/setup/understand";
 import { snapshotOf, tapEditor, type TapEditor } from "@/playback/tap";
 import { CHALK_SHAPE_UTILS } from "@/canvas/shapes/ChalkShapes";
@@ -150,11 +153,11 @@ export function BoardPage({ initialDoc }: { initialDoc?: { document: unknown; ve
     if (initialDoc && me) {
       try {
         loadSnapshot(editor.store, { document: initialDoc.document } as Partial<TLEditorSnapshot>);
-        loaded(window.localStorage, me.id, initialDoc.version);
+        loaded(window.localStorage, me.id, talk, initialDoc.version);
       } catch { /* a board that won't load: keep this browser's */ }
     }
     // Every change is saved to the account a few seconds later; leaving the page saves what's left.
-    const saver = me ? new DocSaver(me.id, window.localStorage, () => editor.store.getStoreSnapshot(), (p) => {
+    const saver = me ? new DocSaver(me.id, talk, window.localStorage, () => editor.store.getStoreSnapshot(), (p) => {
       if (!p) return;
       const text = en.board.saving[p];
       setNotice(text);
@@ -162,7 +165,7 @@ export function BoardPage({ initialDoc }: { initialDoc?: { document: unknown; ve
     }) : null;
     const offDoc = saver ? editor.store.listen(() => saver.changed(), { scope: "document" }) : () => {};
     // Never saved from this browser yet (a board from before accounts, or a first visit): save what is here.
-    if (saver && !readMark(window.localStorage, me!.id) && editor.getCurrentPageShapeIds().size) saver.changed();
+    if (saver && !readMark(window.localStorage, me!.id, talk) && editor.getCurrentPageShapeIds().size) saver.changed();
     const flushDoc = () => saver?.flush();
     addEventListener("pagehide", flushDoc);
     // Dev and e2e only: lets Playwright read the camera and shapes. Never in production builds.
@@ -331,6 +334,9 @@ export function BoardPage({ initialDoc }: { initialDoc?: { document: unknown; ve
   // ?clean (for recording a demo): only the board, the mic pill and the activity line; tldraw's menus and toolbars
   // are hidden. Read once: the board only ever renders in the browser.
   const [clean] = useState(() => new URLSearchParams(window.location.search).has("clean"));
+  // The first-board tour, once per browser; never while recording a clean board.
+  const [touring, setTouring] = useState(() => !clean && !coachDone(window.localStorage));
+  const endTour = useCallback(() => setTouring(false), []);
 
   const [actions] = useState(() => ({ undo: () => void sessionRef.current?.undo() }));
 
@@ -338,14 +344,14 @@ export function BoardPage({ initialDoc }: { initialDoc?: { document: unknown; ve
     const l = listenerRef.current;
     if (!l) return;
     if (l.state !== "off") l.stop(); // retry after an error starts clean
-    void warmUp(); // the model is ready by the first line (counts as one call of today's limit)
+    void warmUp(); // the model is ready by the first line (never counted against today's limit)
     void packReady.current.then(() => l.start());
   };
 
   return (
     <main id="main" aria-label={en.board.label} className="fixed inset-0">
       <BoardActions.Provider value={actions}>
-        <Tldraw licenseKey={licenseKey} persistenceKey={boardKey(me?.id)} shapeUtils={CHALK_SHAPE_UTILS} onMount={onMount} hideUi={clean} components={COMPONENTS}>
+        <Tldraw licenseKey={licenseKey} persistenceKey={boardKey(me?.id, talk)} shapeUtils={CHALK_SHAPE_UTILS} onMount={onMount} hideUi={clean} components={COMPONENTS}>
           <ThinkingMark at={session.thinkingAt} />
           <LightBoard />
         </Tldraw>
@@ -356,6 +362,8 @@ export function BoardPage({ initialDoc }: { initialDoc?: { document: unknown; ve
         <MicPill mic={mic} status={statusFor(mic, asr, session.thinking)} notice={notice} meter={meter} onStart={start} onStop={() => listenerRef.current?.stop()} />
         <ActivityLine activity={session.activity} />
       </div>
+      <RotateHint />
+      {touring && <Coach mic={mic === "on"} activity={session.activity} undone={session.notice === "undone" ? session.noticeId : 0} onDone={endTour} />}
     </main>
   );
 }

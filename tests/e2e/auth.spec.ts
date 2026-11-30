@@ -43,7 +43,9 @@ test.describe("signed out", () => {
     }
     expect((await request.get("/api/auth/get-session")).status()).toBe(200);
     const health = await request.get("/api/health");
-    expect([health.status(), await health.json()]).toEqual([200, { ok: true, db: true }]);
+    // Which optional services show depends on the keys this machine has; up and reaching the database is what counts.
+    expect(health.status()).toBe(200);
+    expect(await health.json()).toMatchObject({ ok: true, db: true });
   });
 
   test("a forged session cookie gets past the proxy's quick look but not the real check", async ({ page, context }) => {
@@ -91,15 +93,15 @@ test.describe("signed in", () => {
     await expect(page.getByText(/^Temp kind$/)).toBeVisible();
     await expect(page.getByRole("button", { pressed: true })).toHaveCount(0);
     // Any mix: two picked, both kept after a reload.
-    await page.getByRole("button", { name: "Product demos" }).click();
+    await page.getByRole("button", { name: "Showcases" }).click();
     await expect(page.getByRole("status")).toHaveText("Saved");
     const second = page.waitForResponse((r) => r.url().endsWith("/api/me/kind") && r.request().postData()!.includes("teacher"));
     await page.getByRole("button", { name: "Teaching" }).click();
     await second;
     await page.reload();
-    await expect(page.getByRole("button", { name: "Product demos" })).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByRole("button", { name: "Showcases" })).toHaveAttribute("aria-pressed", "true");
     await expect(page.getByRole("button", { name: "Teaching" })).toHaveAttribute("aria-pressed", "true");
-    await expect(page.getByRole("button", { name: "Talks", exact: true })).toHaveAttribute("aria-pressed", "false");
+    await expect(page.getByRole("button", { name: "Talks and meetings", exact: true })).toHaveAttribute("aria-pressed", "false");
     await expect(page.getByText("Drawings asked")).toBeVisible();
     await expect(page.getByText(/^0 of 3000$/)).toBeVisible();
     expect(await axe(page)).toEqual([]);

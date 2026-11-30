@@ -1,7 +1,7 @@
 // The drop zone's state (src/setup/bowl.ts): pieces in and out, the result and its undo, warnings, and what Go writes
 // for the board (a lesson's roadmap and notes, a demo's pack, or the pieces for the board to finish).
 import { describe, expect, it } from "vitest";
-import { addPieces, BOWL_KEY, change, emptyBowl, finishOnBoard, keep, loadBowl, NOTES_KEY, notesFor, openBoard, PENDING_KEY, removePiece, saveBowl, setResult, takePending, toSend, undo, warnings, type Bowl } from "@/setup/bowl";
+import { addPieces, BOWL_KEY, change, emptyBowl, finishOnBoard, keep, loadBowl, NOTES_KEY, notesFor, openBoard, PENDING_KEY, removePiece, saveBowl, setResult, takePending, toSend, undo, warnings, withTyped, draftOf, type Bowl } from "@/setup/bowl";
 import { PACK_KEY, draftToPack, type DemoForm } from "@/setup/demo";
 import type { Piece } from "@/setup/drop";
 import type { Understood } from "@/setup/understand";
@@ -50,6 +50,22 @@ describe("the bowl", () => {
     expect(undo(edited).result!.title).toBe("Water");
     expect(undo(undo(edited))).toEqual(undo(edited));
     expect(setResult(edited, demo).history).toEqual([]);
+  });
+  it("a half-done setup is offered back on home by name: the analysis's title, else what they typed, else the first file", () => {
+    const typed = withTyped(emptyBowl(), "How photosynthesis works\nfor year 9")!;
+    expect(draftOf(JSON.stringify(typed))).toEqual({ n: 1, title: "How photosynthesis works" });
+    expect(draftOf(JSON.stringify(setResult(typed, lesson)))).toEqual({ n: 1, title: "Water" });
+    expect(draftOf(JSON.stringify(withTyped(emptyBowl(), "x".repeat(80))))!.title).toBe(`${"x".repeat(59)}…`);
+    expect(draftOf(JSON.stringify(addPieces(emptyBowl(), [piece("deck.pptx")])))).toEqual({ n: 1, title: "deck.pptx" });
+    expect([draftOf(null), draftOf("{nope"), draftOf(JSON.stringify(emptyBowl())), draftOf(JSON.stringify({ pieces: "x" }))]).toEqual([null, null, null, null]);
+  });
+  it("typed words become the typed piece and its links, replacing the old ones; the same words change nothing", () => {
+    const b = addPieces(emptyBowl(), [piece("deck.pptx")]);
+    const typed = withTyped(b, "Water cycle, see acme.com")!;
+    expect(typed.pieces.map((p) => [p.kind, p.text])).toEqual([["typed", "Water cycle, see acme.com"], ["link", "https://acme.com/"], ["text", "words"]]);
+    expect(withTyped(typed, "Water cycle, see acme.com")).toBeNull();
+    expect(withTyped(typed, "  ")!.pieces.map((p) => p.name)).toEqual(["deck.pptx"]);
+    expect(withTyped(b, "")).toBeNull();
   });
 });
 

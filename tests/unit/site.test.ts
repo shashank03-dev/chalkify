@@ -66,11 +66,12 @@ describe("sign-in gate (proxy)", () => {
     }
   });
 
-  it("covers every app page and API route, but not sign-in itself, the health check, the site or its art", () => {
+  it("covers every app page and API route, but not sign-in itself, the health check, the site, its art or share links", () => {
     const m = config.matcher.map((x) => new RegExp(`^${x.replace("/:path*", "(/.*)?").replace(/\(\(\?!/, "((?!")}$`));
     const hit = (p: string) => m.some((r) => r.test(p));
-    for (const p of [...APP_PAGES, "/board/x", "/api/board/decide", "/api/asr/token", "/api/me", "/api/healthz"]) expect(hit(p), p).toBe(true);
-    for (const p of ["/sign-in", "/api/auth/sign-in/social", "/api/auth/callback/google", "/api/health", "/art/mic.svg", "/privacy"]) expect(hit(p), p).toBe(false);
+    for (const p of [...APP_PAGES, "/board/x", "/api/board/decide", "/api/asr/token", "/api/me", "/api/healthz", "/api/shares/t1", "/api/sx"]) expect(hit(p), p).toBe(true);
+    // Share links are public: the page and what it reads through the token.
+    for (const p of ["/sign-in", "/api/auth/sign-in/social", "/api/auth/callback/google", "/api/health", "/art/mic.svg", "/privacy", "/s/abc", "/api/s/abc/board"]) expect(hit(p), p).toBe(false);
   });
 });
 

@@ -46,6 +46,8 @@ const config: NextConfig = {
   },
   async headers() {
     return [
+      // Share links are unlisted: never indexed, whatever the page says.
+      { source: "/s/:path*", headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow" }] },
       {
         source: "/:path*",
         headers: [

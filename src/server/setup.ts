@@ -15,14 +15,14 @@ import type { FunctionDeclaration } from "@/board/tools";
 import { guard, readJson, type RateLimiter } from "./guard";
 import type { Pool } from "./pool";
 import { askTools } from "./providers";
-import { researchTopic, searchWeb } from "./research";
+import { researchTopic, searchFrom, searchWeb } from "./research";
 import { cleanSvg, coloursOf, readSite, type SiteFacts } from "./site";
 
 /** Lanes tried per call, the time each may take, and the output budget (a draft is longer than a board answer). */
 export const SETUP = { lanes: 2, timeoutMs: 25_000, draftTokens: 4000, editTokens: 1200, snippets: 5, snippetChars: 300 } as const;
 
 export interface SetupDeps {
-  env: { SEARCH_URL?: string; SEARCH_KEY?: string };
+  env: { SEARCH_URL?: string; SEARCH_KEY?: string; SEARCH_FALLBACK_URL?: string; SEARCH_FALLBACK_KEY?: string };
   fetchFn: typeof fetch;
   limiter: RateLimiter;
   pool?: Pool | null;
@@ -59,9 +59,10 @@ export const packLook = (p: DemoPack): PackLook => ({
 
 /** Search snippets about their URL (only with search set up): titles and text only, shortened, never the pages. */
 async function snippetsFor(url: string | null, d: SetupDeps): Promise<Snippet[]> {
-  if (!url || !d.env.SEARCH_URL || !d.env.SEARCH_KEY) return [];
+  const search = searchFrom(d.env);
+  if (!url || !search) return [];
   const host = new URL(url).hostname;
-  const hits = await searchWeb(host, { searchUrl: d.env.SEARCH_URL, searchKey: d.env.SEARCH_KEY, fetchFn: d.fetchFn }).catch(() => []);
+  const hits = await searchWeb(host, { ...search, fetchFn: d.fetchFn });
   return hits.slice(0, SETUP.snippets).map((h) => ({ title: h.title.slice(0, 120), url: h.url, content: h.content.slice(0, SETUP.snippetChars) }));
 }
 
@@ -95,8 +96,8 @@ export async function understandHandler(req: Request, d: SetupDeps): Promise<Res
   const text = reading.filter((x) => x.kind !== "logo").map((x) => `${x.name}:\n${x.text}`).join("\n\n");
   if (read.kind === "lesson") {
     // Too little in the material to draw from (a typed line): the topic is looked up, as the board would.
-    const needs = !read.things.length && d.env.SEARCH_URL && d.env.SEARCH_KEY;
-    const research = needs ? await researchTopic(read.title, { searchUrl: d.env.SEARCH_URL!, searchKey: d.env.SEARCH_KEY!, fetchFn: d.fetchFn, pool: d.pool }) : null; // never throws
+    const search = read.things.length ? null : searchFrom(d.env);
+    const research = search ? await researchTopic(read.title, { ...search, fetchFn: d.fetchFn, pool: d.pool }) : null; // never throws
     const out: Understood = { kind: "lesson", title: read.title, summary: read.summary, warnings, lesson: lessonOf(read, research) };
     return json(200, out);
   }

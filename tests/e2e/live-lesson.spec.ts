@@ -14,7 +14,7 @@ test("set up from dropped notes (a real deck, the real analysis), taught out lou
   await page.goto("/start/new");
   await page.getByTestId("drop-text").fill("Water cycle lesson for Year 7, 15 minutes.");
   await page.getByTestId("drop-files").setInputFiles([{ name: "water-cycle.pptx", mimeType: "application/octet-stream", buffer: pptx(["Evaporation", "Condensation", "Precipitation"], "Start from a puddle drying in the sun") }]);
-  await expect(page.getByTestId("drop-status")).toContainText("Lesson:", { timeout: 60_000 });
+  await expect(page.getByTestId("drop-status")).toContainText("Talk ·", { timeout: 60_000 });
   log(`lesson setup: ${await page.getByTestId("drop-status").textContent()}`);
   await page.getByTestId("setup-open").click();
   await expect(page).toHaveURL(/\/board\?s=/, { timeout: 30_000 });

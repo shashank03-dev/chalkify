@@ -2,7 +2,7 @@
 // A board drawing on the site: fetched once from /art (a static, cached file), then drawn on with the board's own
 // stop-motion plan. `play`: drawn on like the live board when it scrolls into view. `scrub`: tied to scroll, so
 // scrolling back undraws it (the parent drives it through `scrub.current(p)`). Decorative: aria-hidden.
-import { useEffect, useRef, type MutableRefObject } from "react";
+import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import { DRAWING } from "@/canvas/animation/boil";
 import { animateDrawIn, collect, planReveal, type Unit } from "@/canvas/animation/drawIn";
 import { artUrl } from "@/site/cast";
@@ -55,10 +55,13 @@ export function InkDrawing({ name, w, h, mode, play = false, scrub, className = 
   const box = useRef<HTMLDivElement>(null);
   const svg = useRef<SVGSVGElement | null>(null);
   const played = useRef(false);
+  const [ready, setReady] = useState(false);
 
+  // Fetched and inlined only once it is within two screens: inlining every drawing at the top of the page froze a
+  // slow phone for up to half a second while the first screen was being scrolled.
   useEffect(() => {
     let alive = true;
-    void loadDrawing(name).then((markup) => {
+    const start = () => void loadDrawing(name).then((markup) => {
       const el = box.current;
       if (!alive || !el) return;
       el.innerHTML = markup;
@@ -75,29 +78,34 @@ export function InkDrawing({ name, w, h, mode, play = false, scrub, className = 
         scrub.current(reduced() ? 1 : 0);
         el.dispatchEvent(new Event("ink-ready", { bubbles: true }));
       } else root.style.visibility = "hidden";
+      setReady(true);
     }).catch(() => {});
+    const el = box.current;
+    const io = el && typeof IntersectionObserver === "function"
+      ? new IntersectionObserver((seen) => { if (seen.some((x) => x.isIntersecting)) { io?.disconnect(); start(); } }, { rootMargin: "200% 0px" })
+      : null;
+    if (io && el) io.observe(el);
+    else start();
     return () => {
       alive = false;
+      io?.disconnect();
       if (scrub) scrub.current = null;
     };
   }, [name, mode, scrub]);
 
-  // Play once, the first time the parent says it's in view (and the file is in).
+  // Play once, the first time the parent says it's in view and the drawing is in.
   useEffect(() => {
-    if (mode !== "play" || !play || played.current) return;
+    if (mode !== "play" || !play || !ready || played.current) return;
     let cancel = () => {};
-    let alive = true;
-    void loadDrawing(name).then(() => {
-      requestAnimationFrame(() => {
-        const root = svg.current;
-        if (!alive || !root) return;
-        played.current = true;
-        root.style.visibility = "";
-        cancel = animateDrawIn(root, reduced() ? "fade" : "draw");
-      });
-    }).catch(() => {});
-    return () => { alive = false; cancel(); };
-  }, [mode, play, name]);
+    const frame = requestAnimationFrame(() => {
+      const root = svg.current;
+      if (!root) return;
+      played.current = true;
+      root.style.visibility = "";
+      cancel = animateDrawIn(root, reduced() ? "fade" : "draw");
+    });
+    return () => { cancelAnimationFrame(frame); cancel(); };
+  }, [mode, play, ready]);
 
   return <div ref={box} aria-hidden="true" className={className} style={{ aspectRatio: `${w} / ${h}` }} />;
 }

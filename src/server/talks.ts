@@ -4,8 +4,10 @@ import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { SignedIn } from "./auth";
 import type { Db } from "./db/client";
-import { talk, user } from "./db/schema";
+import { share, talk, user } from "./db/schema";
 import { LOG_KEY, summarize } from "@/board/talkLog";
+import { removeDoc } from "./doc";
+import type { FileStore } from "./storage";
 
 /** The keys a talk is made of, for talk `t` (see src/setup/bowl.ts, demo.ts, src/board/roadmapStore.ts). */
 export const TALK_KEYS = (t: string) => [`chalkify:roadmap:${t}`, `chalkify:notes:${t}`, `chalkify:pack:${t}`, `chalkify:live:${t}`, `chalkify:log:${t}`];
@@ -70,10 +72,12 @@ export async function putTalk(req: Request, who: SignedIn, d: { db: Db }, now: (
   return json(200, { id, updatedAt: at.toISOString() });
 }
 
-/** DELETE /api/talks/:id */
-export async function deleteTalk(req: Request, who: SignedIn, d: { db: Db }): Promise<Response> {
+/** DELETE /api/talks/:id: the talk and its board. */
+export async function deleteTalk(req: Request, who: SignedIn, d: { db: Db; store?: FileStore | null }): Promise<Response> {
   const id = idOf(req);
   if (!TALK_ID.test(id)) return json(400, { error: "bad_id" });
+  await removeDoc(who.id, id, { db: d.db, store: d.store ?? null });
+  await d.db.delete(share).where(and(eq(share.userId, who.id), eq(share.talk, id)));
   await d.db.delete(talk).where(and(eq(talk.userId, who.id), eq(talk.id, id)));
   return json(200, { id });
 }

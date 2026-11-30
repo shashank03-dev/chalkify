@@ -16,15 +16,19 @@ test("home: no talks says how to start; New talk opens setup fresh; a talk opens
   await expect.poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem("chalkify:setup") ?? "{}").pieces?.length ?? 0)).toBeGreaterThan(0);
   await page.getByRole("link", { name: "Your talks" }).click();
   await expect(page.getByText("Unfinished setup")).toBeVisible();
+  // Named by what they typed, not "1 thing added".
+  await expect(page.getByTestId("talks").getByText("The water cycle for year 7")).toBeVisible();
   await page.getByRole("link", { name: /Carry on/ }).click();
   await expect(page.getByTestId("drop-text")).toHaveValue("The water cycle for year 7");
 
   // A saved talk shows on home, opens its board, and is removed only after asking.
-  const r = await page.request.put("/api/talks/t-home", { data: { title: "Volcanoes", kind: "lesson", keys: {} } });
+  // Its log's first topic is its own name: the card doesn't say it twice.
+  const r = await page.request.put("/api/talks/t-home", { data: { title: "Volcanoes", kind: "lesson", keys: { "chalkify:roadmap:t-home": JSON.stringify({ title: "Volcanoes", items: [{ id: "r1", title: "Volcanoes", from: "added", state: "done" }, { id: "r2", title: "Magma", from: "added", state: "done" }] }) } } });
   expect(r.ok()).toBe(true);
   await page.goto("/start");
   const talks = page.getByTestId("talks");
   await expect(talks.getByRole("link", { name: "Open Volcanoes" })).toHaveAttribute("href", "/board?s=t-home");
+  await expect(talks.getByRole("listitem").filter({ hasText: "Magma" }).getByText("Volcanoes", { exact: true })).toHaveCount(1);
   await talks.getByRole("button", { name: "Remove Volcanoes" }).click();
   await talks.getByRole("button", { name: "Keep it" }).click();
   await expect(talks.getByRole("link", { name: "Open Volcanoes" })).toBeVisible();

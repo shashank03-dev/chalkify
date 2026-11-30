@@ -54,10 +54,15 @@ export async function fakeDeepgram(page: Page) {
   });
 }
 
+/** The board's warm-up call when the mic starts (answered, never a spoken line). */
+export const warm = (r: import("@playwright/test").Route) => !!(r.request().postDataJSON() as { warm?: boolean } | null)?.warm;
+
 /** Answers /api/board/decide with plans, in order; a function answer sees the board the session sent. */
 export async function mockRoutes(page: Page, answers: (Plan | ((ctx: Ctx) => Plan))[]) {
   await page.route("**/api/asr/token", (r) => r.fulfill({ json: { token: "t", expiresIn: 30 } }));
   await page.route("**/api/board/decide", (r) => {
+    // The board's warm-up when the mic starts is answered but never takes a test's answer.
+    if (warm(r)) return r.fulfill({ json: { plan: plan(0), ms: 5 } });
     const a = answers.shift() ?? plan(0);
     return r.fulfill({ json: { plan: typeof a === "function" ? a(r.request().postDataJSON() as Ctx) : a, ms: 5 } });
   });

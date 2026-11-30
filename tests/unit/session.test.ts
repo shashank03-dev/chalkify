@@ -1100,6 +1100,8 @@ describe("BoardSession: carrying out plans", () => {
     await say(r, "then the server.");
     expect(r.board.titles()).toEqual(["Flow + server"]);
     expect(r.s.state.activity?.did).toEqual([{ k: "added", what: "Flow + server" }]);
+    // The camera follows the diagram as it grows, so its newest part is never left off screen or under the mic.
+    expect(r.board.revealed).toEqual([["s1"], ["s1"]]);
     r.s.undo();
     expect(r.board.titles()).toEqual(["Flow"]);
   });

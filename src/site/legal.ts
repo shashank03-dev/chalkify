@@ -8,7 +8,7 @@ const contact = `Write to ${BRAND.contact}.`;
 
 export const PRIVACY: LegalDoc = {
   title: "Privacy",
-  updated: "29 November 2026",
+  updated: "30 November 2026",
   intro: `${BRAND.name} draws on a board while you talk. To do that it hears what you say and keeps what you make. This page says what that is, who else sees it, and how you take it back.`,
   sections: [
     { heading: "What we keep", body: [
@@ -21,13 +21,14 @@ export const PRIVACY: LegalDoc = {
       "Google, to sign you in.",
       "Deepgram turns your voice into words. While the mic is on, your voice goes from your browser straight to Deepgram.",
       "An AI model provider (for example Google, an OpenAI-compatible provider such as DeepSeek, or Anthropic) reads the words you just said and what is on your board, and decides what to draw. It is sent only what that decision needs.",
-      "Tavily, when a lesson topic is looked up: only the topic's name is sent.",
+      "Tavily, when a lesson topic is looked up: only the topic's name is sent. When Tavily is busy, the same name goes to a search service we run ourselves (SearXNG), which asks Google and DuckDuckGo.",
       "Vercel runs the app, Neon keeps the database, and Cloudflare keeps the files (boards and recordings).",
       "If we turn on error tracking (Sentry), it gets the technical details of an error, not your talks.",
+      "Anyone you send a share link to. Sharing a talk makes a link that shows that talk's board and recording (your voice) to whoever has it, with no sign-in. It shows nothing else: not your name, your other talks, or what you prepared. Links aren't listed or searchable, and Stop sharing kills the link at once.",
       "We don't sell your data, show ads, or use tracking or analytics cookies.",
     ] },
     { heading: "How long we keep it", body: [
-      "Until you delete it. Remove a talk or a recording on your Account page, or delete your account to remove everything: your account, your talks, boards, recordings and library.",
+      "Until you delete it. Remove a talk or a recording on your home page (a talk takes its board and share link with it), or delete your account to remove everything: your account, your talks, boards, recordings and library.",
       "Download a copy of everything you keep from your Account page at any time.",
     ] },
     { heading: "Children", body: [

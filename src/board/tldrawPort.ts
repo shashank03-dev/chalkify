@@ -24,7 +24,7 @@ import { edgePart, layoutFreeform } from "@/library/miss";
 import { registry } from "@/library/registry";
 import { CAMERA, easeInOutCubic, type CameraFollow } from "./camera";
 import { CLEAN, nextSlot, takeScale } from "./place";
-import { arrowRoom, COMPOSE, connector, growDiagram, orLink, placeRect } from "./compose";
+import { arrowRoom, COMPOSE, connector, growDiagram, OR_LINK, orLink, placeRect } from "./compose";
 import { PLAN, type DiagramEdge, type DiagramNode, type Motion } from "./plan";
 import type { BoardPort, PortChange, PortPlacement, Removed, ShapeMark } from "./session";
 import { connectKey, itemKey, itemTitle, LINKS_MAX, PARTS_MAX, type BoardItem, type Item, type Target } from "./types";
@@ -427,17 +427,17 @@ export class TldrawBoardPort implements BoardPort {
    * below is free; right again when both are taken (what is there is pushed aside).
    */
   freeSide(of: Target, item: Item): "right_of" | "below" {
-    return this.sideBy(of, buildShape(item, "preview") ?? { w: 320, h: 220 });
+    return this.sideBy(of, buildShape(item, "preview") ?? { w: 320, h: 220 }, OR_LINK.room);
   }
 
   /** Right of `of` (and what is joined to it) when a drawing of `size` fits there, else below when that is free, else right. */
-  private sideBy(of: Target, size: { w: number; h: number }): "right_of" | "below" {
+  private sideBy(of: Target, size: { w: number; h: number }, gap: number = COMPOSE.gap): "right_of" | "below" {
     const anchor = this.anchorOf(of.id), g = this.groupRect(anchor);
     const own = new Set([anchor, ...this.joinedTo(anchor).map((x) => x.id as string)]);
     const others = this.editor.getCurrentPageShapes().filter((x) => !own.has(x.id) && !isHighlight(x) && !isMotion(x) && !x.meta.ends).flatMap((x) => this.rect(x) ?? []);
     const free = (r: Rect) => !others.some((o) => overlaps(o, r));
-    if (free(placeRect(size, g, "right_of"))) return "right_of";
-    return free(placeRect(size, g, "below")) ? "below" : "right_of";
+    if (free(placeRect(size, g, "right_of", false, false, gap))) return "right_of";
+    return free(placeRect(size, g, "below", false, false, gap)) ? "below" : "right_of";
   }
 
   /**
@@ -495,7 +495,7 @@ export class TldrawBoardPort implements BoardPort {
       if (!of) return null;
       // A second take takes at most a quarter of the visible board (board-composition rule 6): placed at that size.
       const t = mark?.takeOf ? takeScale(b, this.view()) : 1, size = t === 1 ? b : { ...b, w: b.w * t, h: b.h * t };
-      box = placeRect(size, this.besideRect(at.of, of, at.relation), at.relation, this.isRound(this.editor.getShape(at.of.id as TLShapeId)), item.kind === "shape" && this.isRound({ meta: { source: b.source } } as unknown as TLShape));
+      box = placeRect(size, this.besideRect(at.of, of, at.relation), at.relation, this.isRound(this.editor.getShape(at.of.id as TLShapeId)), item.kind === "shape" && this.isRound({ meta: { source: b.source } } as unknown as TLShape), mark?.takeOf ? OR_LINK.room : COMPOSE.gap);
       if (at.relation === "inside" || at.relation === "around") {
         joined = this.anchorOf(at.of.id);
         group = this.groupRect(joined);

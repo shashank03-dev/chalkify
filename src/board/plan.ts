@@ -186,11 +186,14 @@ export function parsePlan(calls: ToolCall[], board: BoardItem[], said?: { text: 
   const plan: Plan = { heard: "", plan: "", sure: PLAN.unanalyzed, steps: [] };
   let marks: z.infer<typeof Analyze> | null = null;
   /**
-   * Nodes kept only when said: always for add_to, for every diagram when FRESH is half a sentence. Not when they asked
+   * Nodes kept only when said: always for add_to, for every diagram when FRESH is half a sentence or announces a topic. Not when they asked
    * the board itself for it ("list the ingredients"): then the answer is the board's own, by request.
    */
   const keepSaid = <T extends { label: string }>(nodes: T[], strict: boolean) => (said && strict && marks?.to !== "board" ? nodes.filter((n) => grounded(n.label, said.text)) : nodes);
   const half = !!said?.unfinished;
+  // A topic announced (this answer writes a heading): its parts are drawn as they are taught, never ahead of the
+  // speaker (seen live: "today, photosynthesis" drew all six parts at once, then the teaching line only pointed).
+  const announcing = calls.some((c) => c.name === "write" && (c.args as { style?: unknown } | undefined)?.style === "heading");
   const refs = new Set<string>();
   /** `exact`: a part that is not on the board fails, instead of meaning the whole drawing (erase and change). */
   const target = (s: string | undefined, exact = false): PlanTarget | null => {
@@ -253,7 +256,7 @@ export function parsePlan(calls: ToolCall[], board: BoardItem[], said?: { text: 
       }
       case "draw_diagram": {
         const p = DrawDiagram.safeParse(a);
-        const nodes = p.success ? keepSaid(p.data.nodes, half) : [];
+        const nodes = p.success ? keepSaid(p.data.nodes, half || announcing) : [];
         if (p.success && nodes.length) step = draw(diagramItem(p.data.title, nodes, p.data.edges ?? [], p.data.color), p.data.ref, p.data.at);
         break;
       }

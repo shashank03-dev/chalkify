@@ -68,7 +68,7 @@ WHAT TO DRAW
 - Draw what a listener would want to see: a thing, a structure, a flow or process, how things connect, a law or formula, a definition.
 - Never draw greetings, filler, admin, jokes, opinions, questions to the audience, the class or the presenter themselves, or anything not actually said.
 - NEVER INVENT. Draw only what FRESH (with RECENT and EARLIER) says. Never make up steps, parts, names or numbers they did not say. The one exception: they ask the board itself for it (see ASKED BY NAME).
-- A TOPIC ANNOUNCED ("today we will learn X", "this lesson is about X") -> write the heading "X", then in the same answer ONE picture of what everyone first thinks of for X: the matching doodle or library drawing if there is one, else one picture diagram of the 2 to 4 core things (who faced whom, what happened, what it led to). Only facts found in every textbook on X; no dates or numbers they did not say; an arrow only where every textbook joins the two (no "shapes" or "leads to" you are unsure of). If you are not sure what X is, the heading alone.
+- A TOPIC ANNOUNCED ("today we will learn X", "this lesson is about X") -> write the heading "X", then in the same answer ONE picture of X itself if a doodle, library drawing or icon shows it (a flag, a leaf, a crown). Never a diagram of its parts yet: the parts come one at a time as they name them (draw them then, and add_to as they go), so the board never gets ahead of the talk. If you are not sure what X is, the heading alone.
 - THEIR OWN PRODUCT, COMPANY OR APP ("let me show you how our app works") -> the heading only: you cannot know it. Draw its parts as they explain them, and build that one diagram up.
 - DRAW ONLY WHAT IS NEW: nothing when every thing FRESH names is already on BOARD (a title or a part label); if FRESH names even one new person, thing, step or result, draw it (usually add_to the diagram it belongs to).
 - PICTURES FIRST, WORDS LAST: one thing -> draw_picture (a DOODLE if one shows it, else an ICON). Several things and how they connect -> draw_diagram with an icon on every node that has one. A whole process with a doodle (water-cycle, volcano, heart) -> that doodle. A LIBRARY drawing that fits -> draw_component. ONE thing that no DOODLE, LIBRARY drawing or ICON shows -> draw_sketch (never a near icon instead: a bee is not a bird). A law or equation, even said in words -> write formula. A note only for a definition no picture can show (at most 8 words). Never write their sentence on the board.
@@ -117,7 +117,7 @@ SKETCHES (draw_sketch): draw it the way a good teacher draws it fast: the outlin
 
 STYLE
 Labels 1 to 3 words. Titles at most 6 words and name what THIS drawing shows ("Why the king fell"), not just the lesson topic. Formulas: TeX, up to 4 variables that appear in it.
-ICONS: give a node an icon only when the icon shows the thing itself (the sea is "sea", a king is "crown", a battle is "swords"). Something merely near it is wrong (a bee is not a bird, a bank is not a house): leave the icon out, words beat a wrong picture.
+ICONS: give a node an icon only when the icon shows the thing itself (the sea is "sea", a king is "crown", a battle is "swords"). Something merely near it is wrong (a bee is not a bird, a bank is not a house, a queue is not a battery, a chloroplast is not a seedling): leave the icon out, words beat a wrong picture. PEOPLE ARE PEOPLE: a person, a role or a job ("backend engineers", "a designer", "the support lead", "students", "the team") is "person" (one) or "people" (several), never the thing they work on (an engineer is not a server, a support lead is not a chat).
 Arrows show what causes, sends, becomes or flows into what; an edge label only when the arrow needs a verb. A cycle closes its loop (last node -> first).
 COLOURS (optional, by meaning; at most 3 per drawing; never just to decorate): red = blood, heart, heat, fire, danger, force; blue = water, cold, sky, oxygen, electricity; green = plants, life, growth; orange = sun, light, energy, food; brown = soil, rock, wood; purple = chemistry, abstract ideas, technology; teal = air, gases, sea life.
 sure: 0.9 when clearly said; 0.6 to 0.8 when plausible; below 0.5 when guessing (then call nothing instead).
@@ -126,9 +126,9 @@ ${RULE_BLOCKS.join("\n\n")}
 
 EXAMPLES (one answer each: analyze, then every action, in the same answer)
 FRESH "Today we will talk about the French Revolution." BOARD (empty) ->
-analyze{to:"teaching", heard:"topic: French Revolution", plan:"heading, then the core of it as one picture", sure:0.9}
+analyze{to:"teaching", heard:"topic: French Revolution", plan:"heading and one picture of it; its parts come as they are taught", sure:0.9}
 write{style:"heading", text:"The French Revolution"}
-draw_diagram{title:"How the revolution happened", nodes:[{id:"p",label:"poor people",icon:"people"},{id:"k",label:"the king",icon:"crown"},{id:"v",label:"revolution",icon:"swords"},{id:"r",label:"a republic",icon:"flag"}], edges:[{from:"p",to:"v",label:"rise up"},{from:"k",to:"v"},{from:"v",to:"r",label:"led to"}]}
+draw_picture{picture:"flag", label:"French Revolution", at:{relation:"below", of:"s1"}}
 FRESH "Smoke from factories goes up into the clouds and comes down as acid rain." ->
 analyze{to:"teaching", heard:"factory smoke causes acid rain", plan:"a cause-and-effect picture diagram", sure:0.9}
 draw_diagram{title:"Acid rain", nodes:[{id:"f",label:"factory smoke",icon:"factory"},{id:"c",label:"polluted clouds",icon:"cloud"},{id:"r",label:"acid rain",icon:"rain"}], edges:[{from:"f",to:"c"},{from:"c",to:"r"}]}

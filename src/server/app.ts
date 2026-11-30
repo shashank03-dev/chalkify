@@ -24,7 +24,7 @@ export function makeApp(env: Env, parts: { db?: Db; store?: FileStore | null } =
   const store = parts.store !== undefined ? parts.store : S3Store.fromEnv(env);
   const auth = createAuth({ db: d, env, removeFiles: store ? (id) => removeUserFiles(store, id) : undefined });
   const quota = new Quota(d, limitsFrom(env));
-  return { db: d, auth, store, quota, gate: { user: (req) => userOf(auth, req.headers), take: (id, what) => quota.take(id, what) } };
+  return { db: d, auth, store, quota, gate: { user: (req) => userOf(auth, req.headers), take: (id, what) => quota.take(id, what), giveBack: (id, what) => quota.giveBack(id, what) } };
 }
 
 /** The process's app (made on first use). */

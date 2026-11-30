@@ -6,7 +6,11 @@ import type { Metered } from "./quota";
 export interface Gate {
   user(req: Request): Promise<SignedIn | null>;
   take(userId: string, what: Metered): Promise<boolean>;
+  giveBack(userId: string, what: Metered): Promise<void>;
 }
+
+/** Set by a handler on an answer that must not count against today's limit (the board's warm-up); never sent on. */
+export const UNCOUNTED = "x-chalkify-uncounted";
 
 /** Sent by the browser with every save: the id of the person whose data it is. */
 export const OWNER_HEADER = "x-chalkify-owner";
@@ -23,7 +27,20 @@ export function gated(gate: () => Gate, what: Metered | null, run: (req: Request
     // must never write into the new person's account.
     const owner = req.headers.get(OWNER_HEADER);
     if (owner !== null && owner !== who.id) return json(409, { error: "wrong_account" });
-    if (what && !(await g.take(who.id, what))) return json(429, { error: "daily_limit", what });
-    return run(req, who);
+    if (!what) return run(req, who);
+    // Taken first, so calls at once can never pass the limit together; given back when nothing useful came of it.
+    if (!(await g.take(who.id, what))) return json(429, { error: "daily_limit", what });
+    let res: Response;
+    try {
+      res = await run(req, who);
+    } catch (e) {
+      await g.giveBack(who.id, what);
+      throw e;
+    }
+    if (!res.ok || res.headers.has(UNCOUNTED)) {
+      await g.giveBack(who.id, what);
+      res.headers.delete(UNCOUNTED);
+    }
+    return res;
   };
 }

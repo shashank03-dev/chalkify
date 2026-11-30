@@ -22,5 +22,6 @@ export function proxy(request: NextRequest) {
   return NextResponse.redirect(new URL(signInFor(pathname + search), request.url), 307);
 }
 
-// The app's pages, and every API route except sign-in itself and the health check.
-export const config = { matcher: ["/", "/start/:path*", "/board/:path*", "/playback/:path*", "/account/:path*", "/api/((?!auth/|health$).*)"] };
+// The app's pages, and every API route except sign-in itself, the health check and what share links show (/api/s/,
+// read through the link's token; the /s/ pages themselves are never matched).
+export const config = { matcher: ["/", "/start/:path*", "/board/:path*", "/playback/:path*", "/account/:path*", "/api/((?!auth/|health$|s/).*)"] };

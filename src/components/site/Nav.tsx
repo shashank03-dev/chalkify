@@ -174,12 +174,12 @@ export function Nav() {
 
   return (
     <header ref={header} data-scrolled={scrolled ? "" : undefined} data-over={over} data-menu={open ? "open" : undefined} className="fixed inset-x-0 top-3 z-50 px-3 sm:top-4 sm:px-4">
-      <div data-over-tone className="relative mx-auto grid h-[52px] max-w-[1180px] grid-cols-[1fr_auto] items-center min-[420px]:grid-cols-[1fr_auto_1fr]">
+      <div data-over-tone className="relative mx-auto grid h-[52px] max-w-[1180px] grid-cols-[1fr_auto_auto] items-center gap-2 min-[420px]:grid-cols-[1fr_auto_1fr] min-[420px]:gap-0">
         <Link href="/" aria-label={en.site.home} className="justify-self-start rounded-[10px] pl-1">
           <Logo draw tone={over === "dark" ? "chalk" : "ink"} />
         </Link>
 
-        <div ref={menu} className="nav-menu justify-self-end min-[420px]:justify-self-center">
+        <div ref={menu} className="nav-menu order-3 justify-self-end min-[420px]:order-none min-[420px]:justify-self-center">
           <div className="nav-shell" data-open={open ? "" : undefined} data-folding={folding ? "" : undefined}>
             <span aria-hidden="true" className="nav-shell-glass" />
             <span aria-hidden="true" className="nav-shell-ink" />
@@ -234,16 +234,20 @@ export function Nav() {
           </div>
         </div>
 
-        <div className="nav-island hidden justify-self-end gap-1 p-[5px] min-[420px]:flex" data-pending={me === undefined ? "" : undefined}>
+        {/* Phones: one row (logo, this, Menu), never a second row floating over the page; under 375 px the menu's own
+            footer has it. */}
+        <div className="nav-island order-2 hidden justify-self-end gap-1 p-[5px] min-[375px]:flex min-[420px]:order-none" data-pending={me === undefined ? "" : undefined}>
           <span aria-hidden="true" className="s-glass" />
           {me ? (
             <>
-              <Link href={SITE_ROUTES.account} aria-label={t.account(me.name)} title={me.name} className="nav-me">
-                {me.image
-                  // eslint-disable-next-line @next/next/no-img-element -- a Google avatar URL; next/image would need its host allow-listed for no gain
-                  ? <img src={me.image} alt="" referrerPolicy="no-referrer" className="size-8 rounded-full" />
-                  : <span aria-hidden className="grid size-8 place-items-center rounded-full bg-s-indigo-soft text-[14px] font-medium text-s-indigo">{me.name.slice(0, 1).toUpperCase()}</span>}
-              </Link>
+              <span className="hidden min-[420px]:block">
+                <Link href={SITE_ROUTES.account} aria-label={t.account(me.name)} title={me.name} className="nav-me">
+                  {me.image
+                    // eslint-disable-next-line @next/next/no-img-element -- a Google avatar URL; next/image would need its host allow-listed for no gain
+                    ? <img src={me.image} alt="" referrerPolicy="no-referrer" className="size-8 rounded-full" />
+                    : <span aria-hidden className="grid size-8 place-items-center rounded-full bg-s-indigo-soft text-[14px] font-medium text-s-indigo">{me.name.slice(0, 1).toUpperCase()}</span>}
+                </Link>
+              </span>
               <Link href={SITE_ROUTES.start} data-testid="nav-open" className="s-key">{t.open}</Link>
             </>
           ) : (

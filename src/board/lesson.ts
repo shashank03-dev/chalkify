@@ -1,5 +1,5 @@
 // The lesson strip's name for a board: the name the teacher gave it, else the first heading drawn on it (the topic
-// they announced), else nothing (the strip shows "Untitled lesson").
+// they announced), else nothing (the strip shows "Untitled talk").
 
 /** A board name nobody chose: tldraw's "Page 1" or the strip's "Board 2". */
 const DEFAULT_NAME = /^(page|board) \d+$/i;

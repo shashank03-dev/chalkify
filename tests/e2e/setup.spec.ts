@@ -38,7 +38,7 @@ test("type one line and Go: the lesson is understood, the plan can be reworded, 
   await page.goto("/start/new");
   await expect(status(page)).toContainText("the board still draws as you talk");
   await page.getByTestId("drop-text").fill("I'll teach the water cycle to Year 7 next class, 20 minutes.");
-  await expect(status(page)).toHaveText("Lesson · The water cycle · 3 points · 3 drawings ready");
+  await expect(status(page)).toHaveText("Talk · The water cycle · 3 points · 3 drawings ready");
   expect(sent[0]).toEqual([{ name: "typed", kind: "typed", text: "I'll teach the water cycle to Year 7 next class, 20 minutes." }]);
   await page.getByTestId("review").locator("summary").click();
   await expect(page.getByTestId("lesson-things").getByRole("img", { name: "Sun, Sea, Clouds" })).toBeVisible();
@@ -60,7 +60,7 @@ test("type one line and Go: the lesson is understood, the plan can be reworded, 
   // Back returns to setup with everything there.
   await page.goBack();
   await expect(page.getByTestId("drop-text")).toHaveValue(/water cycle/);
-  await expect(status(page)).toHaveText("Lesson · The water cycle · 2 points · 3 drawings ready"); // with their edits
+  await expect(status(page)).toHaveText("Talk · The water cycle · 2 points · 3 drawings ready"); // with their edits
 });
 
 test("drop a deck and a PDF: both read in the browser and sent as text; a piece that doesn't belong is warned about, and left out or kept", async ({ page }) => {
@@ -78,7 +78,7 @@ test("drop a deck and a PDF: both read in the browser and sent as text; a piece 
     { name: "recipe.pdf", kind: "pdf", text: "Boil the pasta for nine minutes" },
   ]);
   await expect(page.getByTestId("drop-warning")).toContainText("“recipe.pdf” seems to be about a pasta recipe");
-  await expect(page.getByTestId("drop-warning")).toContainText("mess up your lesson");
+  await expect(page.getByTestId("drop-warning")).toContainText("mess up your talk");
   await page.screenshot({ path: "test-results/setup-warning.png" });
   await expect(page.getByTestId("warn-leave")).toBeFocused();
   await page.getByTestId("warn-leave").click();
@@ -144,6 +144,17 @@ test("Go while it is still thinking: the board opens at once and finishes it the
   expect(sent.at(-1)).toEqual([{ name: "typed", kind: "typed", text: "Water cycle for Year 7" }]);
 });
 
+test("Go right after typing, before the typing pause: the words still reach the board and its roadmap", async ({ page }) => {
+  const sent = await understand(page);
+  await mockRoutes(page, []);
+  await page.goto("/start/new");
+  await page.getByTestId("drop-text").fill("Water cycle for Year 7");
+  await page.getByTestId("setup-open").click();
+  await toBoard(page);
+  await expect(panelRows(page)).toHaveCount(3, { timeout: 15_000 });
+  expect(sent.at(-1)).toEqual([{ name: "typed", kind: "typed", text: "Water cycle for Year 7" }]);
+});
+
 test("the analysis failing says so with a retry; no AI says so; the board opens either way", async ({ page }) => {
   let fail = true;
   await understand(page, () => (fail ? { status: 502, json: { error: "analysis_failed" } } : { json: LESSON() }));
@@ -152,7 +163,7 @@ test("the analysis failing says so with a retry; no AI says so; the board opens 
   await expect(status(page)).toContainText("Couldn't read it this time");
   fail = false;
   await page.getByTestId("drop-retry").click();
-  await expect(status(page)).toContainText("Lesson · The water cycle");
+  await expect(status(page)).toContainText("Talk · The water cycle");
   await page.unroute("**/api/setup/understand");
   await understand(page, () => ({ status: 503, json: { error: "ai_not_configured" } }));
   await page.getByTestId("drop-text").fill("Forces");
@@ -165,10 +176,10 @@ test("a refresh keeps what was dropped and what it understood", async ({ page })
   await understand(page);
   await page.goto("/start/new");
   await page.getByTestId("drop-files").setInputFiles([{ name: "water.pptx", mimeType: "application/octet-stream", buffer: pptx(["Evaporation"]) }]);
-  await expect(status(page)).toContainText("Lesson · The water cycle");
+  await expect(status(page)).toContainText("Talk · The water cycle");
   await page.reload();
   await expect(page.getByTestId("drop-pieces").getByRole("listitem")).toHaveText(["water.pptx"]);
-  await expect(status(page)).toContainText("Lesson · The water cycle");
+  await expect(status(page)).toContainText("Talk · The water cycle");
 });
 
 test("Mic check (inside the review): what it heard and which point the line would cover; nothing is drawn", async ({ page }) => {
@@ -177,7 +188,7 @@ test("Mic check (inside the review): what it heard and which point the line woul
   await page.route("**/api/asr/token", (r) => r.fulfill({ json: { token: "t", expiresIn: 30 } }));
   await page.goto("/start/new");
   await page.getByTestId("drop-text").fill("Water cycle");
-  await expect(status(page)).toContainText("Lesson");
+  await expect(status(page)).toContainText("Talk");
   await page.getByTestId("review").locator("summary").click();
   await page.getByTestId("mic-check").click();
   await expect(page.getByTestId("mic-check-status")).toHaveText("Listening…");
@@ -202,7 +213,7 @@ test("keyboard only: type, review, Go; axe finds nothing (page, review, warning)
   await page.goto("/start/new");
   await page.getByTestId("drop-text").focus();
   await page.keyboard.type("Water cycle for Year 7");
-  await expect(status(page)).toContainText("Lesson");
+  await expect(status(page)).toContainText("Talk");
   const { default: AxeBuilder } = await import("@axe-core/playwright");
   // Not in Firefox: after axe has run there, Playwright's Firefox crashes the tab on the next heavy load (pdf.js, the
   // board), seen 2026-11-28; the same steps without axe pass. Axe checks the page, not the browser: Chrome and WebKit run it.

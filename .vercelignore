@@ -1,0 +1,14 @@
+# What `vercel deploy` never uploads from this Mac. Keys live in Vercel's env vars, not in files.
+.env*
+!.env.example
+docker/search/.env
+logs/
+test-results/
+playwright-report/
+coverage/
+reports/
+research_notes/
+tests/e2e/.auth/
+.baseline/
+.wrangler/
+.dev.vars

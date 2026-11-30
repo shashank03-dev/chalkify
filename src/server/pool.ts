@@ -158,7 +158,7 @@ export interface LaneEnv {
   OPENROUTER_MODELS?: string;
   OLLAMA_URL?: string;
   OLLAMA_MODELS?: string;
-  /** Which providers go first, comma separated (default: gemini, anthropic, groq, openai, openrouter, ollama). */
+  /** Which providers go first, comma separated (default: openai, gemini, anthropic, groq, openrouter, ollama). */
   LLM_ORDER?: string;
   /** Requests a minute and a day for every non-Gemini lane (default 120 and 20000: paid tiers). */
   LLM_RPM?: string;

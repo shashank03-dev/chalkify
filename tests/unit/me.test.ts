@@ -82,12 +82,20 @@ describe("/api/me/export", () => {
 });
 
 describe("/api/health", () => {
-  it("is ok when the database answers, 503 when it doesn't", async () => {
+  const ENV = { OPENAI_API_KEY: "o", OPENAI_BASE_URL: "https://x.test/v1", OPENAI_MODELS: "m", DEEPGRAM_API_KEY: "d" };
+
+  it("is ok when the database answers and a model and voice are set, 503 when any is missing", async () => {
     const { db, pg } = await seeded();
-    const up = await healthHandler({ db });
-    expect([up.status, await up.json()]).toEqual([200, { ok: true, db: true }]);
+    const up = await healthHandler({ db, env: ENV });
+    expect([up.status, await up.json()]).toEqual([200, { ok: true, db: true, ai: true, voice: true, backup: false, search: false }]);
+    const full = await healthHandler({ db, env: { ...ENV, GEMINI_API_KEYS: "g1,g2", SEARCH_URL: "https://s.test", SEARCH_KEY: "k" } });
+    expect(await full.json()).toMatchObject({ ok: true, backup: true, search: true });
+    for (const env of [{ ...ENV, DEEPGRAM_API_KEY: " " }, { DEEPGRAM_API_KEY: "d" }]) {
+      const bad = await healthHandler({ db, env });
+      expect([bad.status, (await bad.json()).ok]).toEqual([503, false]);
+    }
     await pg.close();
-    const down = await healthHandler({ db });
-    expect([down.status, await down.json()]).toEqual([503, { ok: false, db: false }]);
+    const down = await healthHandler({ db, env: ENV });
+    expect([down.status, await down.json()]).toMatchObject([503, { ok: false, db: false }]);
   });
 });

@@ -61,4 +61,4 @@ for entry in "${VARS[@]}"; do
   echo "set      $name"
 done
 
-[[ $missing == 0 ]] && echo "Done. Next: npx vercel@68.0.0 deploy --prod" || { echo "Some required values are missing: nothing else changed for them."; exit 1; }
+[[ $missing == 0 ]] && echo "Done. Next: bash scripts/deploy.sh (a build only sees the variables it was built with)" || { echo "Some required values are missing: nothing else changed for them."; exit 1; }

@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import { Analytics } from "@vercel/analytics/next";
 import { Inter, JetBrains_Mono, Space_Grotesk } from "next/font/google";
 import { BRAND } from "@/config/brand";
 import { introScript } from "@/components/site/Intro";
@@ -37,6 +38,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           {en.nav.skip}
         </a>
         {children}
+        {/* Only on Vercel: elsewhere its script is not served, and in dev it loads a debug copy the CSP blocks. */}
+        {process.env.VERCEL === "1" && <Analytics />}
       </body>
     </html>
   );

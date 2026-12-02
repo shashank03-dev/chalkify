@@ -8,7 +8,7 @@ const contact = `Write to ${BRAND.contact}.`;
 
 export const PRIVACY: LegalDoc = {
   title: "Privacy",
-  updated: "30 November 2026",
+  updated: "2 December 2026",
   intro: `${BRAND.name} draws on a board while you talk. To do that it hears what you say and keeps what you make. This page says what that is, who else sees it, and how you take it back.`,
   sections: [
     { heading: "What we keep", body: [
@@ -23,6 +23,7 @@ export const PRIVACY: LegalDoc = {
       "An AI model provider (for example Google, an OpenAI-compatible provider such as DeepSeek, or Anthropic) reads the words you just said and what is on your board, and decides what to draw. It is sent only what that decision needs.",
       "Tavily, when a lesson topic is looked up: only the topic's name is sent. When Tavily is busy, the same name goes to a search service we run ourselves (SearXNG), which asks Google and DuckDuckGo.",
       "Vercel runs the app, Neon keeps the database, and Cloudflare keeps the files (boards and recordings).",
+      "Vercel Web Analytics counts page visits: the page, where the visit came from, and the country, browser and device type. It uses no cookies and is not tied to your account.",
       "If we turn on error tracking (Sentry), it gets the technical details of an error, not your talks.",
       "Anyone you send a share link to. Sharing a talk makes a link that shows that talk's board and recording (your voice) to whoever has it, with no sign-in. It shows nothing else: not your name, your other talks, or what you prepared. Links aren't listed or searchable, and Stop sharing kills the link at once.",
       "We don't sell your data, show ads, or use tracking or analytics cookies.",

@@ -66,7 +66,7 @@ describe("server start", () => {
 describe("privacy and terms", () => {
   it("name every service that sees data, how to delete and download, and who to write to", () => {
     const text = JSON.stringify(PRIVACY);
-    for (const word of ["Google", "Deepgram", "AI model provider", "Tavily", "Vercel", "Neon", "Cloudflare", "Sentry", "delete your account", "Download a copy", BRAND.contact]) expect(text, word).toContain(word);
+    for (const word of ["Google", "Deepgram", "AI model provider", "Tavily", "Vercel", "Vercel Web Analytics", "Neon", "Cloudflare", "Sentry", "delete your account", "Download a copy", BRAND.contact]) expect(text, word).toContain(word);
     expect(JSON.stringify(TERMS)).toContain(BRAND.contact);
     for (const d of [PRIVACY, TERMS]) {
       expect(d.updated).toMatch(/^\d{1,2} \w+ \d{4}$/);

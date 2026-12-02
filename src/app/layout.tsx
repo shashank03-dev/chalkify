@@ -38,8 +38,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           {en.nav.skip}
         </a>
         {children}
-        {/* Only on Vercel: elsewhere its script is not served, and in dev it loads a debug copy the CSP blocks. */}
-        {process.env.VERCEL === "1" && <Analytics />}
+        {/* Not in dev: there it loads a debug copy from Vercel's CDN, which the CSP blocks. */}
+        {process.env.NODE_ENV === "production" && <Analytics />}
       </body>
     </html>
   );

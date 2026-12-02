@@ -64,8 +64,14 @@ export function parsePrim(src: string, fill?: Accent): Ink | null {
     else if (w !== "fill" && w !== "filled") break;
     words.pop();
   }
-  const [op, ...rest] = words;
+  const [op, ...named] = words;
   const kind = op?.toLowerCase();
+  // Numbers named the SVG way ("circle cx 120 cy 280 r 60", "r=60"): the names go, the numbers stay in order.
+  // Seen live (2026-12-01): a bicycle's two wheels written like this were dropped, leaving a bike with no wheels.
+  const rest = kind === "path" || kind === "p" ? named : named.flatMap((x) => {
+    const m = /^(?:width|height|cx|cy|rx|ry|x1|y1|x2|y2|r|x|y|w|h)(?:[=:]?(-?[\d.]+))?$/i.exec(x);
+    return m ? (m[1] ? [m[1]] : []) : [x];
+  });
   const nums = (n: number): number[] | null => {
     if (rest.length !== n || !rest.every((x) => NUM.test(x))) return null;
     const v = rest.map(Number);
@@ -134,6 +140,30 @@ function placePrim(p: Ink, dx: number, dy: number, k: number): Ink {
 
 const slug = (s: string) => s.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 24);
 
+/** A part's plain name: a count or an article in front goes ("four sails" -> "sails"), the picture shows how many. */
+export function partName(label: string): string {
+  const COUNT = /^(?:a|an|the|one|two|three|four|five|six|seven|eight|nine|ten|\d+)\s+(?=\S)/i;
+  let s = label.trim();
+  while (COUNT.test(s)) s = s.replace(COUNT, "");
+  return s;
+}
+
+/** The box of some primitives. */
+function boxOf(ps: Ink[]) {
+  const pts = ps.flatMap(primPoints);
+  const x = Math.min(...pts.map((p) => p.x)), y = Math.min(...pts.map((p) => p.y));
+  return { x, y, w: Math.max(...pts.map((p) => p.x)) - x, h: Math.max(...pts.map((p) => p.y)) - y };
+}
+
+/** How much of `b` the box `a` covers, 0 to 1. */
+function covers(a: { x: number; y: number; w: number; h: number }, b: { x: number; y: number; w: number; h: number }): number {
+  const w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x), h = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+  return w > 0 && h > 0 ? (w * h) / Math.max(1, b.w * b.h) : 0;
+}
+
+/** A crayon fill that covers this much of a part drawn before it is left off: the part must stay visible. */
+export const HIDES = 0.5;
+
 /**
  * The model's sketch as doodle data, trimmed to its ink and scaled to SKETCH.size, or null when no part has a
  * primitive that checks out. Part ids are made unique and safe; labels are cut to SKETCH.maxLabel.
@@ -148,13 +178,27 @@ export function buildSketch(title: string, input: SketchPartInput[]): Doodle | n
       .map((s) => parsePrim(s, fill)).filter((p): p is Ink => !!p).slice(0, SKETCH.maxTotal - total);
     if (!draw.length) continue;
     total += draw.length;
+    const label = partName(String(raw.label ?? "").slice(0, SKETCH.maxLabel));
+    // Parts with the same name are one part with one label ("wheel" twice, four "propellers"), not the word repeated.
+    const twin = label && parts.find((p) => p.label.toLowerCase() === label.toLowerCase());
+    if (twin) { twin.draw.push(...draw); continue; }
     let id = slug(raw.id) || "part";
     for (let n = 2; ids.has(id); n++) id = `${slug(raw.id) || "part"}_${n}`;
     ids.add(id);
-    const label = String(raw.label ?? "").trim().slice(0, SKETCH.maxLabel);
     parts.push({ id, label: label || id.replace(/_/g, " "), draw });
   }
   if (!parts.length) return null;
+  // A later part's fill never hides an earlier part (seen live: Saturn's filled ring covered the planet): that
+  // shape is drawn as an outline.
+  parts.forEach((p, j) => {
+    const before = parts.slice(0, j).map((q) => boxOf(q.draw));
+    p.draw = p.draw.map((q) => {
+      const st = q[q.length - 1];
+      if (typeof st !== "object" || !st.f || !before.some((b) => covers(boxOf([q]), b) >= HIDES)) return q;
+      const { f: _f, ...rest } = st;
+      return (Object.keys(rest).length ? [...q.slice(0, -1), rest] : q.slice(0, -1)) as Ink;
+    });
+  });
   const pts = parts.flatMap((p) => p.draw.flatMap(primPoints));
   const x0 = Math.min(...pts.map((p) => p.x)), y0 = Math.min(...pts.map((p) => p.y));
   const bw = Math.max(...pts.map((p) => p.x)) - x0, bh = Math.max(...pts.map((p) => p.y)) - y0;

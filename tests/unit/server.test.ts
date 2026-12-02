@@ -167,6 +167,25 @@ describe("handlers", () => {
     expect((await bad({ roadmap: [{ id: "r1", title: "t", state: "maybe" }] })).status).toBe(400);
   });
 
+  it("decide: labels and the speaker's ink reach the model; an ink ref resolves to its stroke; a bad ink list is refused", async () => {
+    const board = [{ id: "shape:leaf", kind: "doodle", title: "Leaf", notes: ["veins"] }];
+    const ink = [{ id: "shape:ink", where: "top left", notes: ["sun"] }];
+    const calls = [{ name: "analyze", args: { to: "teaching", heard: "h", plan: "p", sure: 0.9 } }, { name: "annotate", args: { target: "i1", label: "rays", spot: "top" } }];
+    const f = vi.fn(async (_u: string, init?: RequestInit) => {
+      const body = String(init?.body);
+      expect(body).toContain('| labelled: \\"veins\\"');
+      expect(body).toContain("- i1 ink at the top left of the board | labelled: \\\"sun\\\"");
+      return gemini(calls);
+    });
+    const r = await decideHandler(req({ recent: "and these are the rays", fresh: "and these are the rays", board, ink }), deps({ GEMINI_API_KEY: "k" }, f));
+    expect((await r.json()).plan.steps).toEqual([{ do: "annotate", target: { id: "shape:ink" }, label: "rays", spot: "top" }]);
+    const bad = (more: object) => decideHandler(req({ recent: "x", fresh: "x", board: [], ...more }), deps({ GEMINI_API_KEY: "k" }, vi.fn()));
+    expect((await bad({ ink: [{ id: "a", where: "upstairs" }] })).status).toBe(400);
+    expect((await bad({ ink: Array.from({ length: 13 }, (_, i) => ({ id: `k${i}`, where: "top" })) })).status).toBe(400);
+    expect((await bad({ ink: [{ id: "a", where: "top", notes: Array.from({ length: 7 }, () => "x") }] })).status).toBe(400);
+    expect((await bad({ board: [{ id: "a", kind: "note", title: "t", notes: ["x".repeat(41)] }] })).status).toBe(400);
+  });
+
   it("token and decide are guarded", async () => {
     expect((await tokenHandler(req({}, { origin: "https://x.example" }), deps({ DEEPGRAM_API_KEY: "k" }, vi.fn()))).status).toBe(403);
     expect((await decideHandler(req(CTX, { origin: "https://x.example" }), deps({ GEMINI_API_KEY: "k" }, vi.fn()))).status).toBe(403);

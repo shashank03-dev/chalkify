@@ -9,8 +9,9 @@ import { CLOSING, closingSaid, pickRecap, topicSaid, type ClosingCues } from "@/
 import { INTERIM_SAFE, matchCommand, type FastCommand } from "./commands";
 import { CLEAN, fitsCallback, linkCheck } from "./place";
 import { addItem, cover, coveredBy, coverTitle, linesOf, type Roadmap } from "./roadmap";
-import { capGrowth, checkTake, fixSteps, grounded, isDestructive, SPELLINGS_MAX, type WordFix, type DiagramEdge, type DiagramNode, type Motion, type Plan, type PlanTarget, type Relation } from "./plan";
-import type { BoardItem, DecideContext, DecideResult, Item, Target } from "./types";
+import { capGrowth, checkTake, eraseOrdered, fixSteps, framed, grounded, isDestructive, NOTES, SPELLINGS_MAX, type WordFix, type DiagramEdge, type DiagramNode, type Motion, type Plan, type PlanTarget, type Relation } from "./plan";
+import type { Spot } from "./compose";
+import type { BoardItem, DecideContext, DecideResult, InkItem, Item, Target } from "./types";
 import { connectKey, itemKey, itemTitle, normText, notesText, SENT, type TopicNotes } from "./types";
  
 export const SESSION = {
@@ -106,6 +107,10 @@ export interface BoardPort {
   change(t: Target, c: PortChange): boolean;
   /** Motion that matches the meaning (point = the red ring). */
   animate(t: Target, motion: Motion): boolean;
+  /** A label with an arrow on a drawing, a part or a spot of it, or the speaker's own ink. Its id, or null. */
+  annotate(t: Target, label: string, spot?: Spot): string | null;
+  /** The speaker's own ink on screen, in pieces, oldest first (what annotate, point and zoom may use). */
+  ink(): InkItem[];
   /**
    * A demo's opening (or closing) step: drawn the first time (at `at`, else in reading order), then that drawing
    * morphs into each next step. Its id.
@@ -147,7 +152,7 @@ export type Notice = "ai_busy" | "ai_failed" | "ai_quota" | "undone" | "nothing_
  
 /** One thing the board did (or refused) for a line of speech, shown in the activity line. */
 export type Did =
-  | { k: "drew" | "added" | "connected" | "moved" | "resized" | "recoloured" | "relabelled" | "zoomed" | "erased" | "copied"; what: string }
+  | { k: "drew" | "added" | "connected" | "moved" | "resized" | "recoloured" | "relabelled" | "zoomed" | "erased" | "copied" | "labelled"; what: string }
   | { k: "animated"; what: string; motion: Motion }
   | { k: "cleared" | "undid" | "camera" | "unsure" | "missing" | "repeat" | "failed" | "whole_only" | "kept_clean" | "took_back" };
  
@@ -554,7 +559,8 @@ export class BoardSession {
     // Parts only for the newest drawings: older ones are listed by name (still a ref the model can use).
     const board = items.map((b, i) => (i < items.length - SESSION.partsFor ? (({ parts: _p, ...rest }) => rest)(b) : b));
     const roadmap = this.d.roadmap?.get();
-    return { recent, fresh: fresh.slice(-2000), board, ...(roadmap?.items.length ? { roadmap: linesOf(roadmap).slice(0, SENT.roadmap) } : {}), ...(earlier ? { earlier } : {}), ...(this.inline !== undefined ? { inlinePack: this.inline } : this.pack ? { pack: this.pack } : {}), ...(this.notes ? { notes: this.notes } : {}), ...(unfinished ? { unfinished: true } : {}), ...(older.length ? { older } : {}), ...(this.spellings.length ? { spellings: this.spellings } : {}) };
+    const ink = this.d.board.ink();
+    return { recent, fresh: fresh.slice(-2000), board, ...(ink.length ? { ink } : {}), ...(roadmap?.items.length ? { roadmap: linesOf(roadmap).slice(0, SENT.roadmap) } : {}), ...(earlier ? { earlier } : {}), ...(this.inline !== undefined ? { inlinePack: this.inline } : this.pack ? { pack: this.pack } : {}), ...(this.notes ? { notes: this.notes } : {}), ...(unfinished ? { unfinished: true } : {}), ...(older.length ? { older } : {}), ...(this.spellings.length ? { spellings: this.spellings } : {}) };
   }
  
   /**
@@ -663,6 +669,11 @@ export class BoardSession {
       const under: string | null = heading;
       heading = null;
       if (isDestructive(s) && plan.sure < SESSION.commitAt) { guessed = true; continue; } // erasing needs a clear, direct order
+      if (s.do === "erase") {
+        const t = s.target ? resolve(s.target) : null;
+        // and words that point at what goes (a target that is gone is reported as missing below)
+        if ((s.what !== "it" || t) && !eraseOrdered(s, said, t ? board.nameOf(t) : "")) { guessed = true; continue; }
+      }
       try {
         switch (s.do) {
           case "draw": {
@@ -744,6 +755,27 @@ export class BoardSession {
             if (!ok) { did.push({ k: "failed" }); break; }
             const what = board.nameOf(t);
             did.push({ k: s.at ? "moved" : s.size ? "resized" : s.color ? "recoloured" : "relabelled", what });
+            break;
+          }
+          case "annotate": {
+            const t = resolve(s.target);
+            if (!t) { did.push({ k: "missing" }); break; }
+            // Already labelled with these words (a part or a label): point at it instead of writing it twice.
+            const on = board.items().find((b) => b.id === t.id) ?? board.ink().find((x) => x.id === t.id);
+            const part = on && "parts" in on ? on.parts?.find((p) => norm(p.label) === norm(s.label)) : undefined;
+            if (part || on?.notes?.some((n) => norm(n) === norm(s.label))) {
+              const at = part ? { id: t.id, part: part.id } : t;
+              if (board.animate(at, "point")) { did.push({ k: "animated", what: board.nameOf(at), motion: "point" }); moved = true; }
+              else did.push({ k: "repeat" });
+              break;
+            }
+            if ((on?.notes?.length ?? 0) >= NOTES.perDrawing) { did.push({ k: "kept_clean" }); break; }
+            const id = tracked(() => board.annotate(t, s.label, s.spot), (x) => !!x);
+            if (!id) { did.push({ k: "failed" }); break; }
+            step.created.push(id);
+            if (!grown.includes(t.id)) grown.push(t.id); // framed with its label, never cut off by the camera
+            did.push({ k: "labelled", what: `${s.label} on ${board.nameOf(t) || "your drawing"}` });
+            asked = true;
             break;
           }
           case "animate": {
@@ -976,14 +1008,15 @@ export class BoardSession {
   /**
    * Corrections, checked here, not trusted to the model: never with a Demo Pack, only on a
    * sure answer, only of words actually said (FRESH or RECENT), at most one per SESSION.correctEveryMs and never the
-   * same fact twice, and never in an answer that erases or moves the camera. A failed check drops the correction only.
+   * same fact twice, never in an answer that erases or moves the camera, and never when the speech frames it as a
+   * misconception or a test (plan.ts framed). A failed check drops the correction only.
    */
   private checkCorrections(plan: Plan, said: string): Plan {
     const isCorrection = (s: Plan["steps"][number]): s is Extract<Plan["steps"][number], { do: "draw" }> & { item: Extract<Item, { kind: "correction" }> } => s.do === "draw" && s.item.kind === "correction";
     if (!plan.steps.some(isCorrection)) return plan;
     const heard = [said, ...this.finals.map((f) => f.text)].join(" ");
     const now = this.d.clock.now();
-    const allowed = !this.pack && plan.sure >= SESSION.correctSure && now - this.correctedAt >= SESSION.correctEveryMs && !plan.steps.some((s) => s.do === "camera" || s.do === "erase");
+    const allowed = !this.pack && plan.sure >= SESSION.correctSure && now - this.correctedAt >= SESSION.correctEveryMs && !plan.steps.some((s) => s.do === "camera" || s.do === "erase") && !framed(heard);
     let one = false;
     return {
       ...plan,

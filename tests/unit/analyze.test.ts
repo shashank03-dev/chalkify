@@ -71,9 +71,9 @@ describe("analyze covers", () => {
 });
 
 describe("the tools and the user prompt", () => {
-  it("still 14 tools; analyze declares the three fields, none required", () => {
+  it("15 tools; analyze declares the three fields, none required", () => {
     const t = agentTools();
-    expect(t).toHaveLength(14);
+    expect(t).toHaveLength(15);
     const a = t.find((x) => x.name === "analyze")!.parameters;
     expect(Object.keys(a.properties!)).toEqual(expect.arrayContaining(["retake_of", "recalls", "covers"]));
     expect(a.required).toEqual(["to", "heard", "plan", "sure"]);
@@ -103,5 +103,29 @@ describe("board lines for takes and copies", () => {
     expect(u).toContain("- s3 doodle: Pump (take 1 of s2)");
     expect(u).toContain("- s4 diagram: Cell (small copy of s1)");
     expect(u).toContain("- s5 doodle: Lost (newest)");
+  });
+});
+
+describe("labels and the speaker's ink in the user prompt (annotate)", () => {
+  it("a drawing lists its labels after its parts; INK lists their own ink as i1, i2 with where it is and its labels, after BOARD", () => {
+    const u = agentUserPrompt({
+      recent: "r", fresh: "f",
+      board: [{ id: "a", kind: "doodle", title: "Leaf", parts: [{ id: "blade", label: "leaf blade" }], notes: ["veins", "stomata"] }],
+      ink: [{ id: "k1", where: "top left" }, { id: "k2", where: "middle", notes: ["sun"] }],
+    });
+    expect(u).toContain('- s1 doodle: Leaf (newest) | parts: s1.blade "leaf blade" | labelled: "veins", "stomata"');
+    expect(u).toContain("BOARD:\n- s1 doodle: Leaf (newest) | parts: s1.blade \"leaf blade\" | labelled: \"veins\", \"stomata\"\n\nINK (the speaker's own hand drawings, oldest first; you may only annotate them, point at them or zoom to them):\n- i1 ink at the top left of the board\n- i2 ink at the middle of the board | labelled: \"sun\"\n\nRECENT:");
+  });
+  it("no INK section without ink; an empty ink list changes nothing", () => {
+    const ctx: DecideContext = { recent: "r", fresh: "f", board: [] };
+    expect(agentUserPrompt(ctx)).not.toContain("INK");
+    expect(agentUserPrompt({ ...ctx, ink: [] })).toBe(agentUserPrompt(ctx));
+  });
+  it("the annotate tool: target and label required, spot one of nine; the prompt tells the model when to use it", () => {
+    const a = agentTools().find((x) => x.name === "annotate")!.parameters;
+    expect(a.required).toEqual(["target", "label"]);
+    expect(a.properties!.spot!.enum).toHaveLength(9);
+    const d = agentTools().find((x) => x.name === "draw_diagram")!.parameters;
+    expect(d.required).toEqual(["title", "nodes", "edges"]); // arrows are not optional (audit 2026-12-01: 7 of 24 diagrams came with none)
   });
 });

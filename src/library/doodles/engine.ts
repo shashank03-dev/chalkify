@@ -35,7 +35,8 @@ export interface Doodle { id: string; title: string; tags: string[]; w: number; 
 export interface Box { x: number; y: number; w: number; h: number }
 export interface Pt { x: number; y: number }
 export interface RenderedPart { id: string; label: string; bbox: Box; anchor: Pt }
-export interface RenderedDoodle { svg: string; w: number; h: number; parts: RenderedPart[] }
+/** `labels`: the box of each part's written label (with labels on), so a later annotation can keep clear of them. */
+export interface RenderedDoodle { svg: string; w: number; h: number; parts: RenderedPart[]; labels: Box[] }
 export interface RenderOpts { seed: string; variant?: number; labels?: boolean; highlight?: string[] }
 
 export const LABEL_SIZE = DIAGRAM.labelSize;
@@ -183,13 +184,14 @@ export function renderDoodleData(d: Doodle, opts: RenderOpts): RenderedDoodle {
 
   let body = groups.join("") + rings.join("");
   let w = d.w, h = d.h, dx = 0, dy = 0;
+  let spots: LabelSpot[] = [];
   if (opts.labels) {
-    const spots = layoutLabels(geo, d.w);
+    spots = layoutLabels(geo, d.w);
     body += spots.map((s) => `<g data-label="${s.id}">${sketchLine(...s.leader, DIAGRAM.stroke.thin, { seed: seed() })}${label(s.x, s.y, s.text, LABEL_SIZE, s.align, lit.has(s.id) ? HIGHLIGHT : "currentColor")}</g>`).join("");
     const b = boxOf([{ x: 0, y: 0 }, { x: d.w, y: d.h }, ...spots.flatMap((s) => corners(s.box))]);
     dx = r1(-b.x); dy = r1(-b.y); w = Math.ceil(b.w); h = Math.ceil(b.h);
     body = `<g transform="translate(${dx} ${dy})">${body}</g>`;
   }
   const parts = geo.map((g) => ({ id: g.id, label: g.label, bbox: { ...g.bbox, x: r1(g.bbox.x + dx), y: r1(g.bbox.y + dy) }, anchor: { x: r1(g.anchor.x + dx), y: r1(g.anchor.y + dy) } }));
-  return { svg: body, w, h, parts };
+  return { svg: body, w, h, parts, labels: spots.map((s) => ({ ...s.box, x: r1(s.box.x + dx), y: r1(s.box.y + dy) })) };
 }

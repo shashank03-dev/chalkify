@@ -24,10 +24,10 @@ import { edgePart, layoutFreeform } from "@/library/miss";
 import { registry } from "@/library/registry";
 import { CAMERA, easeInOutCubic, type CameraFollow } from "./camera";
 import { CLEAN, nextSlot, takeScale } from "./place";
-import { arrowRoom, COMPOSE, connector, growDiagram, OR_LINK, orLink, placeRect } from "./compose";
+import { arrowRoom, COMPOSE, connector, growDiagram, noteMark, OR_LINK, orLink, placeRect, spotPoint, type Spot } from "./compose";
 import { PLAN, type DiagramEdge, type DiagramNode, type Motion } from "./plan";
 import type { BoardPort, PortChange, PortPlacement, Removed, ShapeMark } from "./session";
-import { connectKey, itemKey, itemTitle, LINKS_MAX, PARTS_MAX, type BoardItem, type Item, type Target } from "./types";
+import { connectKey, INK_WHERE, itemKey, itemTitle, LINKS_MAX, normText, PARTS_MAX, SENT, type BoardItem, type InkItem, type Item, type Target } from "./types";
 
 export const NOTE = { headingPx: 64, textPx: 36, maxWidth: 900 } as const;
 const FORMULA_FRAME = { x: 0, y: 0, w: 4000, h: 4000, minFontPx: 24 };
@@ -47,6 +47,8 @@ interface Built {
   parts?: BuiltPart[];
   /** Meaning colour of the whole drawing, kept in shape meta (the shapes read it for their ink). */
   tone?: Tone;
+  /** Its parts' written labels (doodles and sketches), at its own size: an annotation keeps clear of them. */
+  labels?: Rect[];
   /** What it was drawn from, so it can grow (add_to) or be relabelled later: diagrams and shapes. */
   source?: Source;
   /** Arrow paths in the shape's own coordinates at creation size (the flow motion travels them). */
@@ -135,7 +137,7 @@ export function buildShape(item: Item, seed: string): Built | null {
       const v = Array.from({ length: MOTION.boilVariants }, (_, i) => renderDoodleData(item.sketch, { seed, variant: i, labels: true }));
       const d = v[0]!;
       const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${d.w}" height="${d.h}" viewBox="0 0 ${d.w} ${d.h}" aria-label="${item.title.replace(/[<>&"]/g, "")}">${boilMarkup(v.map((x) => x.svg))}</svg>`;
-      return { type: SHAPE_TYPES.freeform, props: { svg, w: d.w, h: d.h, ai: true }, w: d.w, h: d.h, parts: d.parts.map(({ id, label, bbox }) => ({ id, label, bbox })) };
+      return { type: SHAPE_TYPES.freeform, props: { svg, w: d.w, h: d.h, ai: true }, w: d.w, h: d.h, parts: d.parts.map(({ id, label, bbox }) => ({ id, label, bbox })), labels: d.labels };
     }
     case "doodle": {
       // Labelled, with the 3 seeded boil variants; size and part boxes are the same in every variant.
@@ -143,7 +145,7 @@ export function buildShape(item: Item, seed: string): Built | null {
       const d = v[0];
       if (!d) return null;
       const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${d.w}" height="${d.h}" viewBox="0 0 ${d.w} ${d.h}" aria-label="${item.title.replace(/[<>&"]/g, "")}">${boilMarkup(v.map((x) => x!.svg))}</svg>`;
-      return { type: SHAPE_TYPES.freeform, props: { svg, w: d.w, h: d.h, ai: true }, w: d.w, h: d.h, parts: d.parts.map(({ id, label, bbox }) => ({ id, label, bbox })) };
+      return { type: SHAPE_TYPES.freeform, props: { svg, w: d.w, h: d.h, ai: true }, w: d.w, h: d.h, parts: d.parts.map(({ id, label, bbox }) => ({ id, label, bbox })), labels: d.labels };
     }
     case "team": {
       const t = teamSvg(item.team, seed);
@@ -173,6 +175,11 @@ export function buildShape(item: Item, seed: string): Built | null {
 const isAi = (s: TLShape) => (s.meta as Record<string, unknown>)?.origin === "ai";
 const isHighlight = (s: TLShape) => (s.meta as Record<string, unknown>)?.origin === "highlight";
 const isMotion = (s: TLShape) => (s.meta as Record<string, unknown>)?.origin === "motion";
+/** An annotation (annotate): what it labels, its words, where on it, and its label's box relative to the shape. */
+interface NoteMeta { on: Target; label: string; spot?: Spot; box: Rect }
+const noteOf = (s: TLShape) => (s.meta as Record<string, unknown>)?.note as NoteMeta | undefined;
+/** Repeat key of an annotation: the same words on the same drawing. */
+export const noteKey = (on: Target, label: string) => `note:${on.id}:${normText(label)}`;
 /** Board order: when it was first drawn (a relabelled note draws in again, but keeps its place). */
 const order = (s: TLShape) => Number(s.meta.order_at ?? s.meta.appear_at ?? 0);
 
@@ -279,7 +286,8 @@ export class TldrawBoardPort implements BoardPort {
    * erases one, the link is taken in the same step already (withJoined).
    */
   private onDelete(gone: TLShape) {
-    const links = this.aiShapes().filter((a) => a.meta.style === "or" && (a.meta.ends as Target[] | undefined)?.some((e) => e.id === gone.id));
+    // Its labels go too: a label pointing at nothing would be wrong.
+    const links = this.aiShapes().filter((a) => (a.meta.style === "or" && (a.meta.ends as Target[] | undefined)?.some((e) => e.id === gone.id)) || noteOf(a)?.on.id === gone.id);
     if (links.length) this.editor.deleteShapes(links.map((a) => a.id));
   }
 
@@ -327,7 +335,13 @@ export class TldrawBoardPort implements BoardPort {
    * take these along.
    */
   private onHandChange(prev: TLShape, next: TLShape) {
-    if (!isAi(next) || next.meta.ends || !(this.editor.isIn("select.translating") || this.editor.isIn("select.resizing"))) return;
+    if (!(this.editor.isIn("select.translating") || this.editor.isIn("select.resizing"))) return;
+    // Their own ink dragged or resized: its labels follow.
+    if (!isAi(next)) {
+      for (const n of this.aiShapes()) if (noteOf(n)?.on.id === next.id) this.route(n);
+      return;
+    }
+    if (next.meta.ends || noteOf(next)) return;
     const size = (s: TLShape) => [(s.props as { w?: number }).w, (s.props as { h?: number }).h];
     if (prev.x === next.x && prev.y === next.y && same(size(prev), size(next))) return;
     if (same(size(prev), size(next))) {
@@ -341,7 +355,7 @@ export class TldrawBoardPort implements BoardPort {
         if (m.x !== next.x + o.x || m.y !== next.y + o.y) this.editor.updateShape({ id: m.id, type: m.type, x: next.x + o.x, y: next.y + o.y } as TLShapePartial);
       }
     }
-    for (const a of this.aiShapes()) if ((a.meta.ends as Target[] | undefined)?.some((e) => e.id === next.id)) this.route(a);
+    for (const a of this.aiShapes()) if ((a.meta.ends as Target[] | undefined)?.some((e) => e.id === next.id) || (noteOf(a)?.on.id === next.id && !same(size(prev), size(next)))) this.route(a);
     // Dragged right out of the drawing it was placed in (and not along with it): a drawing of its own again.
     const anchor = this.isMember(next) ? this.editor.getShape(next.meta.joined as TLShapeId)! : null;
     if (anchor && !this.editor.getSelectedShapeIds().includes(anchor.id) && !overlaps(this.rect(next)!, this.rect(anchor)!)) {
@@ -386,8 +400,10 @@ export class TldrawBoardPort implements BoardPort {
    */
   items(): BoardItem[] {
     const view = this.view();
-    return this.aiShapes().map((s) => {
+    const all = this.aiShapes();
+    return all.filter((s) => !noteOf(s)).map((s) => {
       const parts = (s.meta.parts as BuiltPart[] | undefined)?.slice(0, PARTS_MAX).map(({ id, label }) => ({ id, label }));
+      const notes = this.labelsOn([s.id], all);
       const src = s.meta.source as Source | undefined;
       const links = src?.kind === "diagram" ? src.edges.slice(0, LINKS_MAX).map(({ from, to }) => ({ from, to })) : [];
       const r = this.rect(s);
@@ -400,8 +416,95 @@ export class TldrawBoardPort implements BoardPort {
         ...(parts?.length ? { parts } : {}), ...(links.length ? { links } : {}), inView: !!r && overlaps(r, { x: view.x, y: view.y, w: view.w, h: view.h }),
         ...(typeof s.meta.take_of === "string" ? { takeOf: s.meta.take_of, take: Number(s.meta.take) } : {}), ...(typeof s.meta.copy_of === "string" ? { copyOf: s.meta.copy_of } : {}),
         ...(r ? { box: r } : {}), ...(s.meta.ends ? { ends: (s.meta.ends as unknown as Target[]).map((e) => e.id) as [string, string] } : {}),
+        ...(notes.length ? { notes } : {}),
       };
     });
+  }
+
+  /** The words of the labels on these drawings (or strokes), oldest first. */
+  private labelsOn(ids: string[], all = this.aiShapes()): string[] {
+    const on = new Set(ids);
+    return all.flatMap((n) => { const m = noteOf(n); return m && on.has(m.on.id) ? [m.label] : []; }).slice(0, SENT.notes);
+  }
+
+  /**
+   * The speaker's own ink on screen, in pieces (strokes that touch), oldest first, the newest SENT.ink: each by one of
+   * its strokes, where it is on screen, and the labels on it. Only annotate, point and zoom use these.
+   */
+  ink(): InkItem[] {
+    const v = this.view(), all = this.editor.getCurrentPageShapes(), at = new Map(all.map((s, i) => [s.id as string, i]));
+    const first = (g: TLShape[]) => Math.min(...g.map((s) => at.get(s.id)!));
+    const third = (p: number, from: number, size: number) => (p < from + size / 3 ? 0 : p > from + (size * 2) / 3 ? 2 : 1);
+    return this.inkPieces()
+      .map((g) => ({ g, r: bounds(g.map((s) => this.rect(s)!)) }))
+      .filter(({ r }) => overlaps(r, v))
+      .sort((a, b) => first(a.g) - first(b.g))
+      .slice(-SENT.ink)
+      .map(({ g, r }) => {
+        const id = g.slice().sort((a, b) => at.get(a.id)! - at.get(b.id)!)[0]!.id as string;
+        const where = INK_WHERE[third(r.y + r.h / 2, v.y, v.h) * 3 + third(r.x + r.w / 2, v.x, v.w)]!;
+        const notes = this.labelsOn(g.map((s) => s.id));
+        return { id, where, ...(notes.length ? { notes } : {}) };
+      });
+  }
+
+  /** The piece of the speaker's ink a stroke belongs to; null when `id` is not their ink. */
+  private inkPiece(id: string): TLShape[] | null {
+    const s = this.editor.getShape(id as TLShapeId);
+    if (!s || !this.pushable(s)) return null;
+    return this.inkPieces().find((g) => g.some((x) => x.id === s.id))!; // every stroke of theirs is in a piece
+  }
+
+  /**
+   * Annotate: a short handwritten label outside a drawing (or the speaker's ink) and an arrow from it to the thing:
+   * a part, a spot on it, or its middle. The label moves, resizes and goes with what it labels, keeps clear of the
+   * other labels on it, and pushes aside what it lands on. Its id, or null when the target is gone.
+   */
+  annotate(t: Target, label: string, spot?: Spot): string | null {
+    if (!this.targetRect(t)) return null;
+    const ink = this.inkPiece(t.id), anchor = ink ? t.id : this.anchorOf(t.id);
+    const before = ink ? bounds(ink.map((s) => this.rect(s)!)) : this.groupRect(anchor);
+    const m = this.notePlace({ on: ink ? { id: t.id } : t, label, ...(spot ? { spot } : {}) }, null)!; // its target is there (checked above)
+    const id = createShapeId();
+    const meta = {
+      origin: "ai", ai_kind: "shape", title: `${label} on ${this.nameOf(t) || "your drawing"}`, ai_key: noteKey(t, label), appear_at: this.now(), base_w: m.w, base_h: m.h,
+      edges: [{ from: "a", to: "b", points: m.points }], joined: anchor, relation: "labels", note: { on: ink ? { id: t.id } : t, label, ...(spot ? { spot } : {}), box: m.box },
+    };
+    this.editor.createShape({ id, type: SHAPE_TYPES.freeform, x: m.x, y: m.y, props: { svg: m.svg, w: m.w, h: m.h, ai: true }, meta } as unknown as TLShapePartial);
+    this.makeRoom(anchor, before);
+    this.rewire();
+    return id;
+  }
+
+  /**
+   * Where an annotation goes now: beside what it labels (the drawing without its labels, or the ink piece), at the
+   * spot on its target, clear of the drawing's other labels (all but `self`). Null when its target is gone.
+   */
+  private notePlace(n: Omit<NoteMeta, "box">, self: string | null): (ReturnType<typeof noteMark> & { box: Rect }) | null {
+    const r = this.targetRect(n.on);
+    if (!r) return null;
+    const ink = this.inkPiece(n.on.id);
+    const anchor = ink ? n.on.id : this.anchorOf(n.on.id);
+    const body = ink ? bounds(ink.map((s) => this.rect(s)!)) : bounds([this.editor.getShape(anchor as TLShapeId)!, ...this.joinedTo(anchor).filter((x) => !noteOf(x))].map((x) => this.rect(x)!));
+    const piece = new Set(ink?.map((s) => s.id as string));
+    const mine = (o: NoteMeta) => (ink ? piece.has(o.on.id) : this.anchorOf(o.on.id) === anchor);
+    const taken = this.aiShapes().flatMap((x) => {
+      const o = noteOf(x);
+      return o && x.id !== self && mine(o) ? [{ ...o.box, x: x.x + o.box.x, y: x.y + o.box.y }] : [];
+    });
+    // A drawing with labelled parts: its own labels are kept clear too, and a spot on the whole drawing is a spot on
+    // its ink, not on its labels around it (seen in the audit: "ropes" pointed at the word "basket").
+    const shape = ink ? null : this.editor.getShape(n.on.id as TLShapeId)!, at = shape && this.rect(shape)!;
+    const k = shape ? at!.w / (Number(shape.meta.base_w) || at!.w) : 1;
+    const scaled = (b: Rect) => ({ x: at!.x + b.x * k, y: at!.y + b.y * k, w: b.w * k, h: b.h * k });
+    const own = ((shape?.meta.label_boxes as Rect[] | undefined) ?? []).map(scaled);
+    const boxed = ((shape?.meta.parts as BuiltPart[] | undefined) ?? []).flatMap((p) => (p.bbox ? [{ id: p.id, r: scaled(p.bbox) }] : []));
+    const point = spotPoint(!n.on.part && boxed.length ? bounds(boxed.map((p) => p.r)) : r, n.spot);
+    // The other parts, not the one it points into: its arrow should not run across them.
+    const inside = (b: Rect) => point.x >= b.x && point.x <= b.x + b.w && point.y >= b.y && point.y <= b.y + b.h;
+    const others = boxed.filter((p) => p.id !== n.on.part && !inside(p.r)).map((p) => p.r);
+    const m = noteMark(body, point, n.label, [...own, ...taken], others);
+    return { ...m, box: { x: m.label.x - m.x, y: m.label.y - m.y, w: m.label.w, h: m.label.h } };
   }
 
   private slot(w: number, h: number): Rect {
@@ -506,6 +609,7 @@ export class TldrawBoardPort implements BoardPort {
       origin: "ai", ai_kind: kind, title: itemTitle(item), ai_key: itemKey(item), appear_at: this.now(), base_w: b.w, base_h: b.h,
       ...(item.kind === "note" && item.style === "heading" ? { heading: true } : {}), ...(b.parts?.length ? { parts: b.parts } : {}), ...(b.tone ? { tone: b.tone } : {}),
       ...(b.source ? { source: b.source } : {}), ...(b.edges?.length ? { edges: b.edges } : {}), ...(joined ? { joined, relation: at!.relation } : {}),
+      ...(b.labels?.length ? { label_boxes: b.labels } : {}),
       ...(mark?.takeOf ? { take_of: mark.takeOf, take: mark.take } : {}), ...(mark?.copyOf ? { copy_of: mark.copyOf } : {}),
     };
     const k = box.w / b.w;
@@ -570,12 +674,14 @@ export class TldrawBoardPort implements BoardPort {
    * first, and each pushed drawing pushes the next, so nothing ends up on top of anything.
    */
   private makeRoom(id: string, old: Rect, away?: Away) {
-    const blockers = [this.groupRect(id)];
+    // Their own ink with its labels (an annotation on it), else the drawing with what is joined to it.
+    const ink = this.inkPiece(id);
+    const blockers = [ink ? bounds([...ink, ...this.aiShapes().filter((n) => ink.some((s) => s.id === noteOf(n)?.on.id))].map((s) => this.rect(s)!)) : this.groupRect(id)];
     const gapTo = (r: Rect) => Math.max(0, old.x - r.x - r.w, r.x - old.x - old.w) + Math.max(0, old.y - r.y - r.h, r.y - old.y - old.h);
     // Drawings with what is joined to them, and the teacher's ink in pieces; arrows are re-routed, not pushed.
     const others = [
       ...this.aiShapes().filter((o) => o.id !== id && !this.isMember(o) && !o.meta.ends).map((o) => ({ shapes: [o, ...this.joinedTo(o.id)], r: this.groupRect(o.id) })),
-      ...this.inkPieces().map((g) => ({ shapes: g, r: bounds(g.map((s) => this.rect(s)!)) })),
+      ...this.inkPieces().filter((g) => !g.some((s) => s.id === id)).map((g) => ({ shapes: [...g, ...this.aiShapes().filter((n) => g.some((s) => s.id === noteOf(n)?.on.id))], r: bounds(g.map((s) => this.rect(s)!)) })),
     ].sort((a, b) => gapTo(a.r) - gapTo(b.r));
     for (const { shapes, r } of others) {
       const dir = away ?? (r.y >= old.y + old.h - 1 ? "down" : r.y + r.h <= old.y + 1 ? "up" : r.x + r.w <= old.x + 1 ? "left" : "right");
@@ -647,6 +753,12 @@ export class TldrawBoardPort implements BoardPort {
 
   /** Draws an arrow from connect again between where its two ends are now. */
   private route(s: TLShape) {
+    const note = noteOf(s);
+    if (note) {
+      const m = this.notePlace(note, s.id);
+      if (m) this.editor.updateShape({ id: s.id, type: s.type, x: m.x, y: m.y, props: { svg: m.svg, w: m.w, h: m.h }, meta: { ...s.meta, base_w: m.w, base_h: m.h, edges: [{ from: "a", to: "b", points: m.points }], note: { ...note, box: m.box } } } as unknown as TLShapePartial);
+      return;
+    }
     const ends = s.meta.ends as [Target, Target] | undefined;
     const a = ends && this.targetRect(ends[0]), b = ends && this.targetRect(ends[1]);
     const c = a && b ? (s.meta.style === "or" ? orLink(a, b) : connector(a, b, s.meta.label as string | undefined)) : null;
@@ -826,7 +938,7 @@ export class TldrawBoardPort implements BoardPort {
     const src = shape?.meta.source as Source | undefined;
     if (!shape || src?.kind !== "diagram" || src.nodes.length < 2 || !src.nodes.some((n) => n.id === t.part)) return false;
     this.redraw(shape, src, src.nodes.filter((n) => n.id !== t.part), src.edges.filter((e) => e.from !== t.part && e.to !== t.part), []);
-    const dangling = this.aiShapes().filter((a) => (a.meta.ends as Target[] | undefined)?.some((e) => e.id === shape.id && e.part === t.part));
+    const dangling = this.aiShapes().filter((a) => (a.meta.ends as Target[] | undefined)?.some((e) => e.id === shape.id && e.part === t.part) || (noteOf(a)?.on.id === shape.id && noteOf(a)?.on.part === t.part));
     if (dangling.length) this.editor.deleteShapes(dangling.map((a) => a.id));
     this.rewire();
     return true;
@@ -1024,6 +1136,8 @@ export class TldrawBoardPort implements BoardPort {
     const shape = this.editor.getShape(t.id as TLShapeId);
     const b = shape && this.rect(shape);
     if (!shape || !b) return null;
+    const ink = this.inkPiece(t.id);
+    if (ink) return bounds(ink.map((s) => this.rect(s)!)); // their ink: the whole piece it is part of
     if (!t.part) return b;
     const part = (shape.meta.parts as BuiltPart[] | undefined)?.find((p) => p.id === t.part);
     if (part?.bbox) {
@@ -1071,7 +1185,7 @@ export class TldrawBoardPort implements BoardPort {
     const b = shape && this.rect(shape);
     if (!shape || !b) return false;
     const o = { x: b.x + b.w / 2, y: b.y + b.h / 2 };
-    for (const s of [shape, ...this.joinedTo(shape.id)]) {
+    for (const s of [shape, ...this.joinedTo(shape.id)].filter((x) => !noteOf(x))) {
       const r = this.rect(s)!; // our own drawings always have a box
       if (s.type === SHAPE_TYPES.hand) {
         // A box resize only re-wraps handwriting; "bigger" means bigger letters, so scale the pen size too.
@@ -1080,6 +1194,7 @@ export class TldrawBoardPort implements BoardPort {
         this.editor.updateShape({ id: s.id, type: s.type, x: cx - w / 2, y: cy - h / 2, props: { fontPx: p.fontPx * factor, w, h } } as TLShapePartial);
       } else this.editor.resizeShape(s.id, { x: factor, y: factor }, { scaleOrigin: o });
     }
+    for (const n of this.joinedTo(shape.id).filter((x) => noteOf(x))) this.route(this.editor.getShape(n.id)!);
     return true;
   }
 }

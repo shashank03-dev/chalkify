@@ -3,16 +3,16 @@ import type { Rect } from "@contracts/types";
 import { CAMERA, CameraFollow, easeInOutCubic, frameAround, type CameraEditor } from "@/board/camera";
 import { fetchAsrToken, fetchInlinePack, fetchPack, postDecide, postResearch, WARM_UP, warmUp, whenSignedOut } from "@/board/client";
 import { Listener, micErrorState, statusFor, type StartCapture } from "@/board/listener";
-import { arrowRoom, OR_LINK } from "@/board/compose";
+import { arrowRoom, OR_LINK, spotPoint } from "@/board/compose";
 import { CLEAN, nextSlot, PLACE } from "@/board/place";
-import { AMBIENT, buildShape, domShapeElement, HIGHLIGHT, NOTE, ringShape, SCALE_BY, TldrawBoardPort } from "@/board/tldrawPort";
+import { AMBIENT, buildShape, domShapeElement, HIGHLIGHT, NOTE, noteKey, ringShape, SCALE_BY, TldrawBoardPort } from "@/board/tldrawPort";
 import { WIGGLE } from "@/canvas/animation/meaning";
 import type { OpeningLook } from "@/demo/opening";
 import type { TeamDrawing } from "@/demo/team";
 import type { BrowserAsr } from "@/board/asr";
 import type { Plan } from "@/board/plan";
 import { BoardSession } from "@/board/session";
-import { itemKey, PARTS_MAX, type Item } from "@/board/types";
+import { INK_WHERE, itemKey, PARTS_MAX, SENT, type Item } from "@/board/types";
 import { registry } from "@/library/registry";
 import { buildSketch } from "@/library/sketch";
 import { RateLimiter } from "@/server/guard";
@@ -758,6 +758,227 @@ describe("TldrawBoardPort", () => {
     port.connect({ id: c }, { id: d });
     ed.shapes.splice(ed.shapes.findIndex((s) => s.id === d), 1);
     expect(port.replace({ id: c }, square)!.links).toEqual([]);
+  });
+
+  // ---- Annotations (annotate): a label with an arrow on a drawing, a part, a spot, or the speaker's own ink. ----
+  const leafDiagram: Item = { kind: "diagram", title: "Leaf", nodes: [{ id: "blade", label: "blade" }, { id: "stalk", label: "stalk" }], edges: [{ from: "blade", to: "stalk" }] };
+  const notesOf = (ed: ReturnType<typeof fakeEditor>) => ed.shapes.filter((s) => s.meta.note);
+  const shapeOf = (ed: ReturnType<typeof fakeEditor>, id: string) => ed.shapes.find((s) => s.id === id)!;
+  const labelBox = (s: S) => { const b = (s.meta.note as { box: Rect }).box; return { x: s.x + b.x, y: s.y + b.y, w: b.w, h: b.h }; };
+  const arrowEnd = (s: S) => { const p = (s.meta.edges as { points: { x: number; y: number }[] }[])[0]!.points[1]!; return { x: s.x + p.x, y: s.y + p.y }; };
+
+  it("annotate: a label outside the drawing with an arrow to its spot; listed on the drawing, never on its own; it draws in", () => {
+    const ed = fakeEditor();
+    let t = 1;
+    const port = new TldrawBoardPort(ed as never, null, { now: () => t++ });
+    const c = port.create(circle)!;
+    const id = port.annotate({ id: c }, "rim", "right")!;
+    const n = ed.shapes.find((s) => s.id === id)!;
+    const cb = box(ed, c);
+    expect(n.meta).toMatchObject({ origin: "ai", ai_kind: "shape", title: "rim on circle", ai_key: noteKey({ id: c }, "rim"), joined: c, relation: "labels", note: { on: { id: c }, label: "rim", spot: "right" } });
+    expect(typeof n.meta.appear_at).toBe("number");
+    expect(String(n.props.svg)).toContain('aria-label="label: rim"');
+    expect(overlaps(labelBox(n), cb)).toBe(false);
+    expect(arrowEnd(n).x).toBeCloseTo(spotPoint(cb, "right").x);
+    expect(arrowEnd(n).y).toBeCloseTo(spotPoint(cb, "right").y);
+    expect(port.items()).toEqual([expect.objectContaining({ id: c, notes: ["rim"] })]);
+    // Their words in any case are the same label (the repeat key).
+    expect(noteKey({ id: c }, "The Rim!")).toBe(noteKey({ id: c }, "the rim"));
+    expect(port.annotate({ id: "shape:gone" }, "x")).toBeNull();
+  });
+
+  it("on a drawing with labelled parts: a spot is a spot on its ink (not on its labels), and the label and arrow keep clear of its labels", () => {
+    const ed = fakeEditor();
+    const port = new TldrawBoardPort(ed as never, null);
+    const balloon: Item = { kind: "sketch", title: "Balloon", sketch: buildSketch("Balloon", [{ id: "envelope", label: "envelope", draw: "path M200 20 Q320 20 320 140 Q320 220 230 270 L170 270 Q80 220 80 140 Q80 20 200 20 Z bold", fill: "red" }, { id: "basket", label: "basket", draw: "line 172 270 180 320; line 228 270 220 320; rect 165 320 70 50" }])! };
+    const id = port.create(balloon)!;
+    const s = shapeOf(ed, id), sb = box(ed, id);
+    const own = (s.meta.label_boxes as Rect[]).map((b) => ({ x: sb.x + b.x, y: sb.y + b.y, w: b.w, h: b.h }));
+    expect(own).toHaveLength(2);
+    const parts = (s.meta.parts as { bbox: Rect }[]).map((p) => ({ x: sb.x + p.bbox.x, y: sb.y + p.bbox.y, w: p.bbox.w, h: p.bbox.h }));
+    const ink = { x: Math.min(...parts.map((p) => p.x)), y: Math.min(...parts.map((p) => p.y)), w: 0, h: 0 };
+    ink.w = Math.max(...parts.map((p) => p.x + p.w)) - ink.x; ink.h = Math.max(...parts.map((p) => p.y + p.h)) - ink.y;
+    for (const spot of ["bottom_left", "left", "top_right", "middle"] as const) {
+      const n = shapeOf(ed, port.annotate({ id }, `ropes ${spot}`, spot)!);
+      expect(arrowEnd(n).x).toBeCloseTo(spotPoint(ink, spot).x);
+      expect(arrowEnd(n).y).toBeCloseTo(spotPoint(ink, spot).y);
+      for (const o of own) expect(overlaps(labelBox(n), o)).toBe(false);
+    }
+    // A part of it: the spot is on that part.
+    const b = shapeOf(ed, port.annotate({ id, part: "basket" }, "wicker", "bottom")!);
+    const part = port.targetRect({ id, part: "basket" })!;
+    expect(arrowEnd(b).y).toBeCloseTo(spotPoint(part, "bottom").y);
+    // Made bigger: its labels and ink are scaled with it.
+    expect(port.scale({ id }, 2)).toBe(true);
+    const big = box(ed, id), k = big.w / sb.w;
+    const n = shapeOf(ed, port.annotate({ id }, "big", "left")!);
+    expect(arrowEnd(n).x).toBeCloseTo(big.x + (spotPoint(ink, "left").x - sb.x) * k, 0);
+  });
+
+  it("a drawing whose parts are measured on screen (no stored boxes) and one saved before sizes were kept: spots on the whole box", () => {
+    const ed = fakeEditor();
+    const port = new TldrawBoardPort(ed as never, null);
+    const c = port.create(circle)!;
+    shapeOf(ed, c).meta.parts = [{ id: "rim", label: "rim" }]; // found on screen when needed, no stored box
+    const n = shapeOf(ed, port.annotate({ id: c }, "block", "top_left")!);
+    expect(arrowEnd(n).x).toBeCloseTo(spotPoint(box(ed, c), "top_left").x, 1);
+    expect(arrowEnd(n).y).toBeCloseTo(spotPoint(box(ed, c), "top_left").y, 1);
+    const old = port.create(circle)!;
+    delete shapeOf(ed, old).meta.base_w;
+    const m = shapeOf(ed, port.annotate({ id: old }, "rim", "right")!);
+    expect(arrowEnd(m).x).toBeCloseTo(spotPoint(box(ed, old), "right").x, 1);
+  });
+
+  it("annotate a part: the arrow ends on that part's spot; a second label on the drawing keeps clear of the first", () => {
+    const ed = fakeEditor();
+    const port = new TldrawBoardPort(ed as never, null);
+    const d = port.create(leafDiagram)!;
+    const a = shapeOf(ed, port.annotate({ id: d, part: "blade" }, "veins")!);
+    const part = port.targetRect({ id: d, part: "blade" })!;
+    expect(arrowEnd(a).x).toBeCloseTo(part.x + part.w / 2);
+    expect(arrowEnd(a).y).toBeCloseTo(part.y + part.h / 2);
+    const b = shapeOf(ed, port.annotate({ id: d, part: "blade" }, "stomata", "bottom")!);
+    expect(overlaps(labelBox(a), labelBox(b))).toBe(false);
+    expect(port.items()[0]!.notes).toEqual(["veins", "stomata"]);
+  });
+
+  it("labels go with their drawing: moved and pushed with it, kept on a hand drag, re-placed (not stretched) on a resize", () => {
+    const ed = fakeEditor();
+    const port = new TldrawBoardPort(ed as never, null);
+    const c = port.create(circle)!;
+    const n = port.annotate({ id: c }, "rim", "right")!;
+    // w: the label's own width (its lettering size), not the shape's, which also holds the arrow.
+    const at = () => { const s = ed.shapes.find((x) => x.id === n)!; return { dx: s.x - box(ed, c).x, dy: s.y - box(ed, c).y, w: labelBox(s).w }; };
+    const was = at();
+    ed.drag(c, 300, 120);
+    expect(at().dx).toBeCloseTo(was.dx);
+    expect(at().dy).toBeCloseTo(was.dy);
+    // Resized by hand: the label is placed again at its own size, beside the new outline.
+    ed.drag(c, 0, 0, { resize: 2 });
+    expect(at().w).toBe(was.w);
+    expect(overlaps(labelBox(ed.shapes.find((x) => x.id === n)!), box(ed, c))).toBe(false);
+    expect(arrowEnd(ed.shapes.find((x) => x.id === n)!).x).toBeCloseTo(spotPoint(box(ed, c), "right").x);
+    // Made bigger by the board: the same.
+    ed.resizeShape.mockClear();
+    expect(port.scale({ id: c }, 1.5)).toBe(true);
+    expect(ed.resizeShape).toHaveBeenCalledTimes(1); // the circle, not the label
+    expect(at().w).toBe(was.w);
+    expect(overlaps(labelBox(ed.shapes.find((x) => x.id === n)!), box(ed, c))).toBe(false);
+  });
+
+  it("a label pushes aside a drawing it lands on, never the drawing it labels", () => {
+    const ed = fakeEditor();
+    const port = new TldrawBoardPort(ed as never, null);
+    const c = port.create(circle)!;
+    const s = port.create(square, { relation: "right_of", of: { id: c } })!;
+    const was = box(ed, c);
+    const n = shapeOf(ed, port.annotate({ id: c }, "a long label for the rim", "right")!);
+    expect(box(ed, c)).toEqual(was);
+    expect(overlaps(box(ed, s), labelBox(n))).toBe(false);
+  });
+
+  it("labels are erased, restored, taken back by undo and removed by hand with their drawing; a removed node takes its labels", () => {
+    const ed = fakeEditor();
+    const port = new TldrawBoardPort(ed as never, null);
+    const c = port.create(circle)!;
+    port.annotate({ id: c }, "rim");
+    const r = port.remove([c])!;
+    expect(notesOf(ed)).toHaveLength(0);
+    port.restore(r);
+    expect(notesOf(ed)).toHaveLength(1);
+    // Erased by hand (tldraw's eraser): a label pointing at nothing goes too.
+    ed.deleteShapes([c]);
+    expect(notesOf(ed)).toHaveLength(0);
+    // One node taken out of a diagram takes the labels on that node, not the others.
+    const d = port.create(leafDiagram)!;
+    port.annotate({ id: d, part: "blade" }, "veins");
+    port.annotate({ id: d }, "leaf");
+    expect(port.removePart({ id: d, part: "blade" })).toBe(true);
+    expect(notesOf(ed).map((s) => (s.meta.note as { label: string }).label)).toEqual(["leaf"]);
+  });
+
+  it("a diagram that grows moves its labels to where their part is now", () => {
+    const ed = fakeEditor();
+    const port = new TldrawBoardPort(ed as never, null);
+    const d = port.create(leafDiagram)!;
+    const n = port.annotate({ id: d, part: "stalk" }, "petiole")!;
+    expect(port.addTo({ id: d }, [{ id: "root", label: "root" }, { id: "soil", label: "soil" }], [{ from: "stalk", to: "root" }, { from: "root", to: "soil" }])).toBe(true);
+    const part = port.targetRect({ id: d, part: "stalk" })!;
+    const end = arrowEnd(ed.shapes.find((x) => x.id === n)!);
+    expect(end.x).toBeCloseTo(part.x + part.w / 2);
+    expect(end.y).toBeCloseTo(part.y + part.h / 2);
+  });
+
+  it("the speaker's ink: listed in pieces on screen, oldest first, with where it is and its labels; never as an AI drawing", () => {
+    const stroke = (id: string, x: number, y: number, w = 40, h = 40): S => ({ id, type: "draw", x, y, props: { w, h }, meta: {} });
+    // Two strokes that touch are one piece (a sun and its ray); one far away is another; one off screen is left out.
+    const ed = fakeEditor([stroke("shape:sun", 100, 100), stroke("shape:ray", 145, 100, 30, 10), stroke("shape:hill", 1700, 1300, 200, 80), stroke("shape:far", 90_000, 0)]);
+    ed.viewport = { x: 0, y: 0, w: 2000, h: 1500 };
+    const port = new TldrawBoardPort(ed as never, null);
+    expect(port.ink()).toEqual([{ id: "shape:sun", where: "top left" }, { id: "shape:hill", where: "bottom right" }]);
+    // The piece is the target: its box is the whole piece.
+    expect(port.targetRect({ id: "shape:ray" })).toEqual({ x: 100, y: 100, w: 75, h: 40 });
+    const n = shapeOf(ed, port.annotate({ id: "shape:sun" }, "sun")!);
+    expect(n.meta.joined).toBe("shape:sun");
+    expect(port.ink()[0]).toEqual({ id: "shape:sun", where: "top left", notes: ["sun"] });
+    expect(port.items()).toEqual([]);
+    expect(port.nameOf({ id: "shape:sun" })).toBe("");
+    expect(n.meta.title).toBe("sun on your drawing");
+    // A second label on the same piece (by its other stroke) keeps clear of the first.
+    const m = shapeOf(ed, port.annotate({ id: "shape:ray" }, "rays", "top_right")!);
+    expect(overlaps(labelBox(n), labelBox(m))).toBe(false);
+    expect(port.ink()[0]!.notes).toEqual(["sun", "rays"]);
+    // Their ink is never pushed by its own labels.
+    expect(ed.shapes.find((s) => s.id === "shape:sun")!.x).toBe(100);
+  });
+
+  it("a label whose drawing went without the board knowing stays put; dragging other ink leaves other labels alone", () => {
+    const ink: S = { id: "shape:ink", type: "draw", x: 0, y: 900, props: { w: 60, h: 60 }, meta: {} };
+    const ed = fakeEditor([ink]);
+    const port = new TldrawBoardPort(ed as never, null);
+    const c = port.create(circle)!, d = port.create(leafDiagram)!;
+    const n = port.annotate({ id: c }, "rim")!;
+    const was = structuredClone(shapeOf(ed, n));
+    ed.drag("shape:ink", 40, 0); // their ink moves: the circle's label has nothing to do with it
+    expect(shapeOf(ed, n)).toEqual(was);
+    ed.shapes.splice(ed.shapes.findIndex((s) => s.id === c), 1); // gone outside the board's tools (no delete handler)
+    expect(port.addTo({ id: d }, [{ id: "r", label: "root" }], [{ from: "stalk", to: "r" }])).toBe(true); // re-routes every label
+    expect(shapeOf(ed, n).x).toBe(was.x);
+  });
+
+  it("only the newest SENT.ink pieces; the middle and the edges of the screen have their names", () => {
+    const ed = fakeEditor(Array.from({ length: SENT.ink + 3 }, (_, i): S => ({ id: `shape:k${i}`, type: "draw", x: (i % 4) * 600, y: Math.floor(i / 4) * 300, props: { w: 20, h: 20 }, meta: {} })));
+    ed.viewport = { x: 0, y: 0, w: 2400, h: 1500 };
+    const port = new TldrawBoardPort(ed as never, null);
+    const ink = port.ink();
+    expect(ink).toHaveLength(SENT.ink);
+    expect(ink[0]!.id).toBe("shape:k3");
+    expect(new Set(ink.map((x) => x.where)).size).toBeGreaterThan(3);
+    for (const x of ink) expect(INK_WHERE).toContain(x.where);
+  });
+
+  it("their ink dragged or resized by hand: its labels follow; erased by hand: its labels go; pushed by a new drawing: its labels go along", () => {
+    const sun: S = { id: "shape:sun", type: "draw", x: 0, y: 0, props: { w: 60, h: 60 }, meta: {} };
+    const ed = fakeEditor([sun]);
+    const port = new TldrawBoardPort(ed as never, null);
+    const n = port.annotate({ id: "shape:sun" }, "sun", "right")!;
+    const end = () => arrowEnd(ed.shapes.find((x) => x.id === n)!);
+    ed.drag("shape:sun", 200, 50);
+    expect(end().x).toBeCloseTo(spotPoint(box(ed, "shape:sun"), "right").x);
+    expect(end().y).toBeCloseTo(spotPoint(box(ed, "shape:sun"), "right").y);
+    ed.drag("shape:sun", 0, 0, { resize: 2 });
+    expect(end().x).toBeCloseTo(spotPoint(box(ed, "shape:sun"), "right").x);
+    // Not a drag (the board moving things, or a shape with no label): nothing to follow.
+    ed.updateShape({ id: "shape:sun", x: 5 });
+    // A drawing placed on top of their ink pushes it, and its label goes with it.
+    const before = { s: box(ed, "shape:sun"), n: { x: ed.shapes.find((x) => x.id === n)!.x, y: ed.shapes.find((x) => x.id === n)!.y } };
+    const c = port.create(square, { relation: "below", of: { id: port.create(heading)! } });
+    expect(c).not.toBeNull();
+    const after = { s: box(ed, "shape:sun"), n: { x: ed.shapes.find((x) => x.id === n)!.x, y: ed.shapes.find((x) => x.id === n)!.y } };
+    expect(after.n.x - before.n.x).toBeCloseTo(after.s.x - before.s.x);
+    expect(after.n.y - before.n.y).toBeCloseTo(after.s.y - before.s.y);
+    ed.deleteShapes(["shape:sun"]);
+    expect(notesOf(ed)).toHaveLength(0);
   });
 
   it("a square inside a circle is one drawing: centred within it, listed as inside it, erased and restored together", () => {

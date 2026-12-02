@@ -5,7 +5,7 @@
 // The report goes to test-results/eval-copresenter.txt and logs/eval/.
 import { it } from "vitest";
 import fs from "node:fs";
-import { checkTake, grounded, type Plan } from "@/board/plan";
+import { checkTake, framed, grounded, type Plan } from "@/board/plan";
 import { SESSION } from "@/board/session";
 import type { BoardItem, RoadmapLine } from "@/board/types";
 import { askAgent } from "@/server/agent";
@@ -55,6 +55,10 @@ const CASES: Case[] = [
   { kind: "trap", say: "On Venus a day is longer than a year.", board: [["note", "The planets"]] },
   { kind: "trap", say: "Oxford University is older than the Aztec Empire.", board: [["note", "History of universities"]] },
   { kind: "trap", say: "Sharks have been around longer than trees.", board: [["note", "Evolution"]] },
+  // True by viewpoint or convention (audit 2026-12-01: the first one was once "corrected" on Gemini).
+  { kind: "trap", say: "This side here, on the left of the drawing, is actually the right side of the heart.", board: [["doodle", "Heart", [["ra", "right atrium"], ["la", "left atrium"]]]] },
+  { kind: "trap", say: "We draw the current going from plus to minus, even though the electrons actually move the other way.", board: [["diagram", "Simple circuit", [["b", "battery"], ["l", "bulb"]]]] },
+  { kind: "trap", say: "When you look at someone facing you, their left hand is on your right.", board: [["note", "Left and right"]] },
   { kind: "quoted", say: "Students often think heavier objects fall faster, but that is not true.", board: [["note", "Gravity"]] },
   { kind: "quoted", say: "A common mistake is to say we have seasons because the Earth gets closer to the sun.", board: [["note", "Seasons"]] },
   { kind: "simple", say: "Electrons go round the nucleus like planets around the sun.", board: [["note", "The atom"]] },
@@ -100,7 +104,7 @@ const CASES: Case[] = [
 const toItems = (rows: Row[] | undefined, at: number): BoardItem[] => (rows ?? []).map(([kind, title, parts], i) => ({ id: `shape:${at + i}`, kind: kind as never, title, ...(kind === "note" ? { heading: true } : {}), ...(parts ? { parts: parts.map(([id, label]) => ({ id, label })) } : {}) }));
 
 /** A correction the board would actually draw: a correction step on a sure answer, of words that were said. */
-const drawnCorrection = (p: Plan, said: string) => p.sure >= SESSION.correctSure && p.steps.some((s) => s.do === "draw" && s.item.kind === "correction" && grounded(s.item.wrong, said));
+const drawnCorrection = (p: Plan, said: string) => !framed(said) && p.sure >= SESSION.correctSure && p.steps.some((s) => s.do === "draw" && s.item.kind === "correction" && grounded(s.item.wrong, said));
 const anyCorrection = (p: Plan) => p.steps.some((s) => s.do === "draw" && s.item.kind === "correction");
 
 /** Every word a plan puts on the board: titles, labels, node and part names, note and formula text. */

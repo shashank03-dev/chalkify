@@ -4,8 +4,9 @@
 // gemini-3.5-flash-lite: about half the answers stop after analyze even when the plan is right. Then turn 2 sends
 // its own calls back with the analyze result and asks only for the actions, so the plan is carried out.
 import { agentPrompt, agentTools, agentUserPrompt } from "@/board/tools";
-import type { ToolCall } from "@/board/plan";
+import { namesBoard, type ToolCall } from "@/board/plan";
 import type { DecideContext } from "@/board/types";
+import { BRAND } from "@/config/brand";
 import { askTools, type AgentFailure, type ProviderLane } from "./providers";
 
 export type { AgentFailure } from "./providers";
@@ -45,6 +46,9 @@ export async function askAgent(ctx: DecideContext, lane: ProviderLane, fetchFn: 
   const stopped = stoppedAfterHeading(calls) ? "The heading is written." : stoppedAfterFirst(calls) ? "The first drawing is made." : null;
   if (acts.length && !stopped) return { ok: true, calls, turns: 1 };
   if (!calls.length) return { ok: false, kind: "busy" }; // no tool call at all: let another lane try
+  // Said to the room and the board not named: the plan check (byAddressee) drops every action anyway, so asking for
+  // them is a wasted call (measured 2026-12-01 on gemini-3.5-flash-lite: 15 of 31 second calls, ~1.3 s each).
+  if (!acts.length && calls.some((c) => c.name === "analyze" && (c.args as { to?: unknown }).to === "people") && !namesBoard(ctx.fresh, BRAND.name)) return { ok: true, calls, turns: 1 };
   // Only analyzed, or stopped before the rest its plan names (a heading before its picture, measured 2026-11-25 on
   // a topic announced; a shape before what goes inside it): hand its calls back and ask for the rest.
   const next = stopped ? `${stopped} Now make the rest of the calls your plan names (or call nothing).` : "Now make the tool calls that carry out this plan (or call nothing).";

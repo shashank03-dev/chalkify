@@ -3,7 +3,7 @@ import { checkInline } from "@/setup/demo";
 // Logic behind /api/asr/token and /api/board/decide, with injectable deps so it is testable outside Next.
 import { z } from "zod";
 import { FIXES, SPELLINGS_MAX } from "@/board/plan";
-import { ITEM_KINDS, LINKS_MAX, PARTS_MAX, SENT } from "@/board/types";
+import { INK_WHERE, ITEM_KINDS, LINKS_MAX, PARTS_MAX, SENT } from "@/board/types";
 import { decideWithPool } from "./gemini";
 import type { LaneEnv, Pool } from "./pool";
 import { PACK_NAME, type PackStore } from "./packs";
@@ -91,7 +91,9 @@ const Ctx = z.object({
   board: z.array(z.object({ id: z.string().max(SENT.id), kind: z.enum(ITEM_KINDS), title: z.string().max(SENT.title), heading: z.boolean().optional(), inView: z.boolean().optional(),
     takeOf: z.string().max(SENT.id).optional(), take: z.number().int().min(1).max(2).optional(), copyOf: z.string().max(SENT.id).optional(),
     parts: z.array(z.object({ id: z.string().max(SENT.partId), label: z.string().max(SENT.partLabel) })).max(PARTS_MAX).optional(),
-    links: z.array(z.object({ from: z.string().max(SENT.partId), to: z.string().max(SENT.partId) })).max(LINKS_MAX).optional() })).max(20),
+    links: z.array(z.object({ from: z.string().max(SENT.partId), to: z.string().max(SENT.partId) })).max(LINKS_MAX).optional(),
+    notes: z.array(z.string().max(SENT.note)).max(SENT.notes).optional() })).max(20),
+  ink: z.array(z.object({ id: z.string().max(SENT.id), where: z.enum(INK_WHERE), notes: z.array(z.string().max(SENT.note)).max(SENT.notes).optional() })).max(SENT.ink).optional(),
   older: z.array(z.object({ id: z.string().max(SENT.id), kind: z.enum(ITEM_KINDS), title: z.string().max(SENT.olderTitle), heading: z.boolean().optional() })).max(SENT.older).optional(),
   roadmap: z.array(z.object({ id: z.string().regex(/^r\d{1,2}$/), title: z.string().max(60), state: z.enum(["todo", "now", "done"]) })).max(SENT.roadmap).optional(),
   spellings: z.array(z.object({ wrong: z.string().trim().min(1).max(FIXES.chars), right: z.string().trim().min(1).max(FIXES.chars) })).max(SPELLINGS_MAX).optional(),

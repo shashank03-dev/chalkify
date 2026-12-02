@@ -2,16 +2,17 @@
 // Long id lists (doodles, icons, library components) are in the prompt, not enums: Gemini rejects a schema with
 // that much branching (400 "too much branching for serving", 2026-11-25). parsePlan drops any id not in them.
 // Calls come back as one answer and are checked by parsePlan (plan.ts).
-// Kept to 14 tools: small models pick tools worse as the list grows.
+// Kept to 15 tools: small models pick tools worse as the list grows.
 import { TONE_NAMES } from "@/library/design";
 import { doodleCatalog } from "@/library/doodles";
 import { ICONS } from "@/library/icons";
 import { SHAPE_KINDS } from "@/library/shapes";
 import { SKETCH, SKETCH_FILLS } from "@/library/sketch";
 import { catalog } from "./catalog";
+import { SPOTS } from "./compose";
 import { RULE_BLOCKS } from "./rules";
 import { BRAND } from "@/config/brand";
-import { ADDRESSEES, CAMERA_OPS, ERASE, MOTIONS, namesBoard, RELATIONS, SIZES } from "./plan";
+import { ADDRESSEES, CAMERA_OPS, ERASE, MOTIONS, namesBoard, NOTES, RELATIONS, SIZES } from "./plan";
 import type { BoardItem, DecideContext } from "./types";
 
 type Schema = { type: string; description?: string; enum?: readonly string[]; properties?: Record<string, Schema>; required?: string[]; items?: Schema };
@@ -40,13 +41,14 @@ function build() {
     { name: "nothing", description: "Nothing to draw or do (greetings, filler, admin, questions to the audience, anything you would have to guess).", parameters: O({ why: S("At most 8 words.") }, ["why"]) },
     { name: "draw_shape", description: "A plain shape asked for by name. No label unless they said words for it.", parameters: O({ ref, shape: E(SHAPE_KINDS, "The shape."), label: S("Words written under it, only if they said them."), color, at }, ["shape"]) },
     { name: "draw_picture", description: "One thing as a labelled picture: a DOODLE (with named parts) or an ICON.", parameters: O({ ref, picture: S("A DOODLES id, else an ICONS id."), label: S("Name under an icon picture, 1 to 3 words."), title: S("At most 6 words."), at }, ["picture"]) },
-    { name: "draw_diagram", description: "Several things and how they connect: a flow, system, cycle, cause and effect. Nodes with icons, arrows between.", parameters: O({ ref, title: S("What THIS diagram shows, at most 6 words."), nodes: A(node, "1 to 8 nodes, in the order they were said."), edges: A(edge, "Arrows: what causes, sends, becomes or flows into what."), color, at }, ["title", "nodes"]) },
+    { name: "draw_diagram", description: "Several things and how they connect: a flow, system, cycle, cause and effect. Nodes with icons, arrows between.", parameters: O({ ref, title: S("What THIS diagram shows, at most 6 words."), nodes: A(node, "1 to 8 nodes, in the order they were said."), edges: A(edge, "Arrows: what causes, sends, becomes or flows into what. Every node of a flow has at least one arrow; never leave this empty when there are 2 or more nodes."), color, at }, ["title", "nodes", "edges"]) },
     { name: "write", description: "Handwritten text: a topic heading, a short note (a definition no picture can show), a formula, or (rarely, see CORRECTIONS) a correction.", parameters: O({ ref, style: E(["heading", "note", "formula", "correction"], "heading = topic name; note = at most 8 words; formula = TeX; correction = see CORRECTIONS."), text: S("The heading, the note, or the TeX (not for a correction)."), variables: A(O({ symbol: S("Exactly as in the TeX."), meaning: S("At most 4 words.") }, ["symbol", "meaning"]), "Formula only: up to 4 symbols."), wrong: S("Correction only: their wrong words, at most 6."), right: S("Correction only: the fact, at most 8 words."), color, at }, ["style"]) },
     { name: "draw_sketch", description: `Your own line drawing of ONE thing that no DOODLE, LIBRARY drawing or ICON shows (a hot-air balloon, a guitar, a printing press, a product's device). A simple, recognisable outline on a ${SKETCH.canvas}x${SKETCH.canvas} canvas (x right, y down), in named parts, like a teacher's quick sketch.`, parameters: O({ ref, title: S("What it shows, at most 6 words."), parts: A(O({ id: S("Short part id (body, wing)."), label: S("1 to 3 words, written beside it."), draw: S("Primitives separated by ';': circle cx cy r | ellipse cx cy rx ry | rect x y w h | line x1 y1 x2 y2 | path <SVG d, absolute M L Q C Z only>. Optional 'bold' or 'thin' at the end of one. At most 12."), fill: E(SKETCH_FILLS, "Crayon fill for its closed shapes. Leave out for none.") }, ["id", "label", "draw"]), `1 to ${SKETCH.maxParts} parts, drawn in order.`), at }, ["title", "parts"]) },
     { name: "draw_component", description: "A ready-made LIBRARY drawing (an incline, a circuit, a binary tree...).", parameters: O({ ref, component: S("A LIBRARY id."), params_json: S("JSON object of its params from what they said, or {}."), title: S("At most 6 words."), at }, ["component"]) },
     { name: "add_to", description: "Grow a diagram already on BOARD: new nodes and the arrows that join them (arrows may use the diagram's existing part ids).", parameters: O({ target: target("the diagram"), nodes: A(node, "New nodes, at most 6."), edges: A(edge, "New arrows.") }, ["target"]) },
     { name: "connect", description: "An arrow between two separate drawings.", parameters: O({ from: target("from"), to: target("to"), label: S("Optional, at most 2 words.") }, ["from", "to"]) },
     { name: "change", description: "Change a drawing: move it next to/inside another, make it bigger or smaller, recolour it, or rewrite its words.", parameters: O({ target: target(), move: at, size: E(SIZES, "Make it bigger or smaller."), color, label: S("New words for a note, heading, shape label or diagram node.") }, ["target"]) },
+    { name: "annotate", description: "Label something on a drawing already on BOARD (or their own INK) with an arrow and a short handwritten name: a part they name or point out that has no label yet (\"these lines are the veins\", \"label this as the burner\", \"mark the stomata\").", parameters: O({ target: S("The drawing (s3), the part (s3.<part id>) when the thing is that part, or their ink (i2)."), label: S(`The name they gave it, 1 to ${NOTES.words} words.`), spot: E(SPOTS, "Where on the target the thing is, when it is not one of its parts (the stomata are on the bottom of a leaf). Leave out to point at the middle of the target.") }, ["target", "label"]) },
     { name: "animate", description: "Make the meaning move: point = circle it to point it out; flow = a dot travels its arrows; spin = turns or cycles; pulse = beats or matters; shake = conflict, error, vibration; grow = grows or increases.", parameters: O({ target: target(), motion: E(MOTIONS, "The motion.") }, ["target", "motion"]) },
     { name: "camera", description: "Move the view: zoom_to a drawing or part, zoom in/out, fit everything, or back to the previous view.", parameters: O({ op: E(CAMERA_OPS, "The move."), target: target("for zoom_to") }, ["op"]) },
     { name: "erase", description: "it = remove one drawing, or one node of a diagram (its part ref); all = clear the board; last = undo the last thing done.", parameters: O({ what: E(ERASE, "What to erase."), target: target("for it") }, ["what"]) },
@@ -70,7 +72,7 @@ WHAT TO DRAW
 - NEVER INVENT. Draw only what FRESH (with RECENT and EARLIER) says. Never make up steps, parts, names or numbers they did not say. The one exception: they ask the board itself for it (see ASKED BY NAME).
 - A TOPIC ANNOUNCED ("today we will learn X", "this lesson is about X") -> write the heading "X", then in the same answer ONE picture of X itself if a doodle, library drawing or icon shows it (a flag, a leaf, a crown). Never a diagram of its parts yet: the parts come one at a time as they name them (draw them then, and add_to as they go), so the board never gets ahead of the talk. If you are not sure what X is, the heading alone.
 - THEIR OWN PRODUCT, COMPANY OR APP ("let me show you how our app works") -> the heading only: you cannot know it. Draw its parts as they explain them, and build that one diagram up.
-- DRAW ONLY WHAT IS NEW: nothing when every thing FRESH names is already on BOARD (a title or a part label); if FRESH names even one new person, thing, step or result, draw it (usually add_to the diagram it belongs to).
+- DRAW ONLY WHAT IS NEW: nothing when every thing FRESH names is already on BOARD (a title, a part label or a label); if FRESH names even one new person, thing, step or result, draw it (usually add_to the diagram it belongs to). A new name for a piece of a drawing already on BOARD is a label on it (annotate), not a new drawing.
 - PICTURES FIRST, WORDS LAST: one thing -> draw_picture (a DOODLE if one shows it, else an ICON). Several things and how they connect -> draw_diagram with an icon on every node that has one. A whole process with a doodle (water-cycle, volcano, heart) -> that doodle. A LIBRARY drawing that fits -> draw_component. ONE thing that no DOODLE, LIBRARY drawing or ICON shows -> draw_sketch (never a near icon instead: a bee is not a bird). A law or equation, even said in words -> write formula. A note only for a definition no picture can show (at most 8 words). Never write their sentence on the board.
 - REAL THINGS AS PICTURES: food, animals, plants, objects, tools, buildings and places are drawn as pictures (a DOODLE, an ICON, else draw_sketch), never as a word in a diagram node with no icon. Several separate things with no flow between them (ingredients, tools, parts of a kit) -> one picture each in a row: the first, then each next with at {relation:"right_of", of:<the previous ref>}. At most 6.
 - BUILD UP, DON'T SCATTER: when they keep explaining something already on BOARD (a flow, a system, a cycle; usually the newest), add_to that diagram with the new nodes and arrows (join new nodes to its existing part ids). Do not start a new drawing for the next step of the same explanation.
@@ -113,12 +115,21 @@ BOARD lists drawings oldest first as s1, s2, ...; parts as s3.<part id>. "this /
 A line like "square inside circle" is a drawing placed inside (or around) another: it moves with that one, and can be changed or erased on its own by its own ref.
 A part (s3.<part id>) can get new words or a colour, be pointed at or zoomed to, or (a diagram node) be removed: erase it with the part ref. Moving and resizing act on whole drawings. Never erase a whole drawing when they asked to remove one part of it.
 
-SKETCHES (draw_sketch): draw it the way a good teacher draws it fast: the outline first, then the parts that matter. It must be recognisable at a glance: give it the 2 or 3 details everyone knows it by (its windows, stripes, light beams, wheels, handles), 10 to 30 primitives in all, using most of the canvas. Label only the parts they named or that the explanation needs. Closed shapes may get a crayon fill by meaning. Never text inside a sketch, never a scene with many things (that is a diagram).
+SKETCHES (draw_sketch): draw it the way a good teacher draws it fast: the outline first, then the parts that matter. It must be recognisable at a glance with no labels: always draw the shape everyone knows it by, even when they did not name it (a bicycle's two big wheels joined by a frame, a windmill's four blades in an X, a guitar's head and frets, Saturn's ball with a ring across it), 10 to 30 primitives in all, using most of the canvas. Every part they name is its own part. Big shapes first, details on top; a crayon fill never covers another part (draw a ring or a strap across something as an outline, not a filled shape). Label only the parts they named or that the explanation needs, each by its plain name ("sails", never "four sails" or "tall tower"). Never text inside a sketch, never a scene with many things (that is a diagram).
+
+LABELS ON WHAT IS ALREADY DRAWN (annotate)
+- When they name, label or point out a piece of a drawing on BOARD, or of their own INK, that has no label yet ("these lines through the leaf are the veins", "label this as the burner", "down here are the roots", "call this bit the nucleus"), annotate it. Never draw that piece again on its own, never a note beside it.
+- target: the part it is in or on (s3.<part id>) when one of its listed parts holds it, else the whole drawing; spot = where on that target it is, from their words or what everyone knows of it (roots: bottom, a lamp room: top, a tail rotor: right). Leave spot out only when it is the middle.
+- label: the name as they said it, 1 to ${NOTES.words} words. Never a name they did not say, unless they ask the board to label it (ASKED BY NAME).
+- Already labelled (a part label or LABELLED on BOARD, or on INK): animate point on it instead. A label is only for a NEW name: never a second label that describes or explains a part that already shows its name ("the root is the topmost node": point at the root).
+- "this / here / that" with no noun = the newest drawing, or the newest INK if they just drew it.
+- Several names at once ("label the roots, the stem and the leaves") -> one annotate each, at most ${NOTES.perAnswer}.
+- Only for drawings already on BOARD or INK. Words asked for on something you draw now ("a triangle with the word roof under it") are its own label (draw_shape label, a node label), in the same call.
 
 STYLE
 Labels 1 to 3 words. Titles at most 6 words and name what THIS drawing shows ("Why the king fell"), not just the lesson topic. Formulas: TeX, up to 4 variables that appear in it.
 ICONS: give a node an icon only when the icon shows the thing itself (the sea is "sea", a king is "crown", a battle is "swords"). Something merely near it is wrong (a bee is not a bird, a bank is not a house, a queue is not a battery, a chloroplast is not a seedling): leave the icon out, words beat a wrong picture. PEOPLE ARE PEOPLE: a person, a role or a job ("backend engineers", "a designer", "the support lead", "students", "the team") is "person" (one) or "people" (several), never the thing they work on (an engineer is not a server, a support lead is not a chat).
-Arrows show what causes, sends, becomes or flows into what; an edge label only when the arrow needs a verb. A cycle closes its loop (last node -> first).
+Arrows show what causes, sends, becomes or flows into what; an edge label only when the arrow needs a verb. A cycle closes its loop (last node -> first). A diagram of 2 or more nodes always has its arrows (inputs -> process -> outputs, step -> next step): a diagram with none is wrong. Separate things with no flow between them are not a diagram: draw them as REAL THINGS AS PICTURES.
 COLOURS (optional, by meaning; at most 3 per drawing; never just to decorate): red = blood, heart, heat, fire, danger, force; blue = water, cold, sky, oxygen, electricity; green = plants, life, growth; orange = sun, light, energy, food; brown = soil, rock, wood; purple = chemistry, abstract ideas, technology; teal = air, gases, sea life.
 sure: 0.9 when clearly said; 0.6 to 0.8 when plausible; below 0.5 when guessing (then call nothing instead).
 
@@ -157,6 +168,12 @@ draw_picture{picture:"leaf", label:"curry leaves", at:{relation:"right_of", of:"
 FRESH "No, that's not polyogre, it's a tamarind rice from temples. Fix the word." BOARD "- s1 heading: How to make polyogre" ->
 analyze{to:"board", heard:"corrects the dish name: tamarind temple rice", plan:"the dish is Puliyogare: fix the heading", sure:0.85, fixes:[{wrong:"polyogre", right:"Puliyogare"}]}
 change{target:"s1", label:"How to make Puliyogare"}
+FRESH "and these lines running through it are the veins, they carry water" BOARD "- s1 doodle: Leaf (newest) | parts: s1.blade "leaf blade", s1.petiole "petiole"" ->
+analyze{to:"teaching", heard:"names the veins of the leaf on the board", plan:"label the veins on the leaf, no new drawing", sure:0.9}
+annotate{target:"s1", label:"veins", spot:"middle"}
+FRESH "On the underside of the leaf blade there are tiny holes called stomata." BOARD "- s1 doodle: Leaf (newest) | parts: s1.blade "leaf blade", s1.petiole "petiole"" ->
+analyze{to:"teaching", heard:"stomata under the leaf blade", plan:"label the stomata at the bottom of the blade", sure:0.9}
+annotate{target:"s1.blade", label:"stomata", spot:"bottom"}
 FRESH "Priya, can you read the first step out for everyone?" ->
 analyze{to:"people", heard:"asks a student to read", plan:"talk to a student, nothing to draw", sure:0.9}
 nothing{why:"asking a student"}
@@ -195,6 +212,9 @@ export function agentPrompt(): string {
   return (cached ??= build()).prompt;
 }
 
+/** The labels already on a drawing (annotate), so the model points at them instead of labelling again. */
+const labelled = (notes: string[] | undefined) => (notes?.length ? ` | labelled: ${notes.map((x) => `"${x}"`).join(", ")}` : "");
+
 const what = (b: BoardItem) => (b.heading ? `heading: ${b.title}` : `${b.kind}: ${b.title}`);
 
 /**
@@ -204,12 +224,13 @@ const what = (b: BoardItem) => (b.heading ? `heading: ${b.title}` : `${b.kind}: 
 function boardLine(b: BoardItem, i: number, all: BoardItem[], from: number, ref: Map<string, number>): string {
   const n = from + i;
   const parts = b.parts?.length ? ` | parts: ${b.parts.map((p) => `s${n}.${p.id} "${p.label}"`).join(", ")}` : "";
+  const notes = labelled(b.notes);
   const of = (id: string | undefined) => (id && ref.has(id) ? `s${ref.get(id)}` : "");
   const tags = [
     i === all.length - 1 ? "newest" : "", b.inView === false ? "off screen" : "",
     of(b.takeOf) && `take ${b.take} of ${of(b.takeOf)}`, of(b.copyOf) && `small copy of ${of(b.copyOf)}`,
   ].filter(Boolean).join(", ");
-  return `- s${n} ${what(b)}${tags ? ` (${tags})` : ""}${parts}`;
+  return `- s${n} ${what(b)}${tags ? ` (${tags})` : ""}${parts}${notes}`;
 }
 
 export function agentUserPrompt(ctx: DecideContext): string {
@@ -221,6 +242,7 @@ export function agentUserPrompt(ctx: DecideContext): string {
   const earlier = ctx.earlier ? `EARLIER (said before RECENT, this session):\n${ctx.earlier}\n\n` : "";
   const spellings = ctx.spellings?.length ? `SPELLINGS (words the speech service heard wrong this talk; FRESH may still have the wrong one: always draw the right one):\n${ctx.spellings.map((f) => `- "${f.wrong}" means "${f.right}"`).join("\n")}\n\n` : "";
   const notes = ctx.notes ? `TOPIC NOTES (looked up on the web when the topic was announced; reference only: when they talk about these things, use these names, icons and links. Never draw anything from here before FRESH says it):\n${ctx.notes}\n\n` : "";
+  const ink = ctx.ink?.length ? `INK (the speaker's own hand drawings, oldest first; you may only annotate them, point at them or zoom to them):\n${ctx.ink.map((x, i) => `- i${i + 1} ink at the ${x.where} of the board${labelled(x.notes)}`).join("\n")}\n\n` : "";
   const tags = [ctx.unfinished ? "UNFINISHED: they are still mid-sentence" : "", namesBoard(ctx.fresh, BRAND.name) ? `they said "${BRAND.name}": if it is said to you, it is an order` : ""].filter(Boolean).join("; ");
-  return `${earlier}${notes}${spellings}${roadmap}${olderText}BOARD:\n${board}\n\nRECENT:\n${ctx.recent}\n\nFRESH${tags ? ` (${tags})` : ""}:\n${ctx.fresh}`;
+  return `${earlier}${notes}${spellings}${roadmap}${olderText}BOARD:\n${board}\n\n${ink}RECENT:\n${ctx.recent}\n\nFRESH${tags ? ` (${tags})` : ""}:\n${ctx.fresh}`;
 }

@@ -1,12 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
-import { NOTHING, type Plan, type Step } from "@/board/plan";
+import { eraseOrdered, framed, NOTES, NOTHING, type Plan, type Step } from "@/board/plan";
 import { BoardSession, SESSION, type BoardPort, type Clock, type DemoLook, type PortChange, type PortPlacement, type Removed, type SessionState, type ShapeMark } from "@/board/session";
 import type { OpeningCues, OpeningLook } from "@/demo/opening";
 import type { TeamCues, TeamDrawing } from "@/demo/team";
 import { CLOSING, type ClosingCues } from "@/demo/closing";
 import { OPENING } from "@/demo/opening";
 import { MOTION } from "@/canvas/animation/motion";
-import { itemKey, itemTitle, type BoardItem, type DecideContext, type DecideResult, type Item, type Target } from "@/board/types";
+import { itemKey, itemTitle, type BoardItem, type DecideContext, type DecideResult, type InkItem, type Item, type Target } from "@/board/types";
 import { addedItems, EMPTY, fromOutline, fromTopics, type Roadmap } from "@/board/roadmap";
 
 const note = (text: string, style: "heading" | "text" = "text"): Item => ({ kind: "note", style, text });
@@ -41,7 +41,8 @@ function fakeClock() {
 const settle = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
 
 class FakeBoard implements BoardPort {
-  list: (BoardItem & { item: Item })[] = [];
+  /** Rows; an annotation is a row with `noteOn` (listed as `notes` on what it labels, never on its own). */
+  list: (BoardItem & { item: Item; noteOn?: string; label?: string })[] = [];
   failNext = false;
   focused: unknown[] = [];
   revealed: string[][] = [];
@@ -51,7 +52,21 @@ class FakeBoard implements BoardPort {
   reveal(ids: string[], force?: boolean) { this.revealed.push(force ? [...ids, "forced"] : ids); }
   /** Drawings listed as topic headings. */
   headings = new Set<string>();
-  items() { return this.list.map(({ id, kind, title, item, parts, inView, takeOf, take, copyOf, box, ends }) => ({ id, kind, title, key: itemKey(item), ...(this.headings.has(id) ? { heading: true } : {}), ...(parts ? { parts } : {}), ...(inView !== undefined ? { inView } : {}), ...(takeOf ? { takeOf, take } : {}), ...(copyOf ? { copyOf } : {}), ...(box ? { box } : {}), ...(ends ? { ends } : {}) })); }
+  items() {
+    const notesOn = (id: string) => this.list.filter((x) => x.noteOn === id).map((x) => x.label!);
+    return this.list.filter((x) => !x.noteOn).map(({ id, kind, title, item, parts, inView, takeOf, take, copyOf, box, ends }) => ({ id, kind, title, key: itemKey(item), ...(this.headings.has(id) ? { heading: true } : {}), ...(parts ? { parts } : {}), ...(inView !== undefined ? { inView } : {}), ...(takeOf ? { takeOf, take } : {}), ...(copyOf ? { copyOf } : {}), ...(box ? { box } : {}), ...(ends ? { ends } : {}), ...(notesOn(id).length ? { notes: notesOn(id) } : {}) }));
+  }
+  /** The speaker's own ink on screen (set by a test). */
+  inkList: InkItem[] = [];
+  ink() { return this.inkList.map((x) => { const notes = this.list.filter((r) => r.noteOn === x.id).map((r) => r.label!); return notes.length ? { ...x, notes } : x; }); }
+  /** A label on a drawing or on the speaker's ink: a row that labels it; null when neither is there. */
+  annotate(t: Target, label: string, spot?: string) {
+    if (!this.inkList.some((x) => x.id === t.id) && !this.found(t)) return null;
+    const id = `s${++this.n}`;
+    this.list.push({ id, kind: "shape", title: `${label} on ${t.id}`, item: { kind: "shape", shape: "arrow", title: `note ${label}` }, noteOn: t.id, label });
+    this.ops.push(`annotate ${t.id}${t.part ? "." + t.part : ""} ${label}${spot ? ` @${spot}` : ""}`);
+    return id;
+  }
   /** The visible board (for the callback's 25% rule). */
   viewRect = { x: 0, y: 0, w: 1000, h: 800 };
   view() { return this.viewRect; }
@@ -844,7 +859,7 @@ describe("BoardSession: orders to the board", () => {
   it("steps that miss their target say so, and never stop the others", async () => {
     const gone: Target = { id: "gone" };
     const r = rig([ok(cmd(0.9, { do: "animate", target: gone, motion: "point" }, { do: "change", target: gone, size: "bigger" }, { do: "erase", what: "it", target: gone }, { do: "camera", op: "zoom_to", target: gone }, { do: "camera", op: "zoom_in" }))]);
-    r.s.onFinal("a.", true);
+    r.s.onFinal("Point at it, make it bigger, remove it, then zoom in.", true);
     await settle();
     expect(r.s.state.activity?.did).toEqual([{ k: "missing" }, { k: "failed" }, { k: "missing" }, { k: "missing" }, { k: "camera" }]);
   });
@@ -859,6 +874,33 @@ describe("BoardSession: orders to the board", () => {
     // The activity line says why the board was left alone, once, after what did run.
     expect(r.s.state.activity?.did).toEqual([{ k: "camera" }, { k: "unsure" }]);
   });
+  it("a sure erase the words never point at does not run (teaching speech read as an order); one they point at does", async () => {
+    const r = rig([
+      ok(draw(0.9, formula("F = ma"))),
+      ok(cmd(0.95, { do: "erase", what: "it", target: { id: "s1" } }, { do: "erase", what: "all" }, { do: "erase", what: "last" })),
+      ok(cmd(0.95, { do: "erase", what: "it", target: { id: "s1" } })),
+    ]);
+    r.s.onFinal("force.", true);
+    await settle();
+    r.s.onFinal("Now we erase the error term from both sides of the equation.", true);
+    await settle();
+    expect(r.board.titles()).toEqual(["F = ma"]);
+    expect(r.s.state.activity?.did).toEqual([{ k: "unsure" }]);
+    r.s.onFinal("Remove that formula, please.", true);
+    await settle();
+    expect(r.board.titles()).toEqual([]);
+  });
+
+  it.each([
+    ["last", "take away what you just drew", true], ["last", "scratch that", true], ["last", "oops, not that", true], ["last", "we erase the error term", false],
+    ["all", "wipe the board", true], ["all", "clear everything", true], ["all", "we erase the error term", false],
+    ["it", "remove that", true], ["it", "delete the diagram", true], ["it", "remove the server from the diagram", true], ["it", "get rid of the big server box", true],
+    ["it", "we erase the error term from both sides of the equation", false], ["it", "the server removes old rows", false], ["all", "we remove it from the whole equation", false],
+    ["all", "let me clean the whole board off", true], ["last", "the last term cancels", false],
+  ] as const)("erase %s on '%s': %s", (what, said, want) => {
+    expect(eraseOrdered(what === "it" ? { do: "erase", what, target: { id: "x" } } : { do: "erase", what }, said, what === "it" ? "Server" : "")).toBe(want);
+  });
+
   it("a plan whose only step is a guessed erase says it was not sure, instead of saying nothing", async () => {
     const r = rig([ok(draw(0.9, note("A"))), ok(cmd(0.7, { do: "erase", what: "all" }))]);
     r.s.onFinal("a.", true);
@@ -2091,6 +2133,24 @@ describe("BoardSession: corrections (lessons only)", () => {
     expect(r.board.titles()).toEqual(["acceleration → F = m a", "1945 → 1947"]);
   });
 
+  it("never when the speech frames it as a misconception or a test (now or in RECENT); the rest runs", async () => {
+    const seasons = "we have seasons because the Earth gets closer to the Sun";
+    const r = rig([ok(plan(0.95, fix("Earth gets closer", "the tilt makes seasons"), { do: "draw", item: note("Seasons") })), ok(plan(0.95, fix("Earth gets closer", "the tilt makes seasons")))]);
+    r.s.onFinal(`A common mistake is to say ${seasons}.`, true);
+    await settle();
+    expect(r.board.titles()).toEqual(["Seasons"]);
+    r.s.onFinal(`So ${seasons}.`, true); // RECENT still has the framing
+    await settle();
+    expect(r.board.titles()).toEqual(["Seasons"]);
+  });
+
+  it.each([
+    "Students often think heavier things fall faster.", "Many people believe it.", "That is a myth.", "A big misconception here.",
+    "It's wrong to say the sun goes round us.", "Spot my mistake in this one.", "Is that right, class?", "True or false: bats are blind.",
+  ])("framed: %s", (s) => expect(framed(s)).toBe(true));
+
+  it.each(["The heart has four chambers.", "Force is mass over acceleration.", "People walked here in 1900."])("not framed: %s", (s) => expect(framed(s)).toBe(false));
+
   it("never in the same answer as an erase or a camera step: the correction goes, the rest runs", async () => {
     const r = rig([ok(plan(0.95, fix("acceleration", "F = m a"), { do: "camera", op: "zoom_in" })), ok(plan(0.95, fix("acceleration", "F = m a"), { do: "erase", what: "all" }))]);
     r.board.create(note("x"));
@@ -2315,5 +2375,79 @@ describe("BoardSession: misheard words", () => {
     expect(r.s.state.words).toEqual(["Puliyogare rice", "tamarind"]);
     // The first call of a talk has no spellings at all.
     expect(r.calls[0]!.spellings).toBeUndefined();
+  });
+});
+
+describe("BoardSession: annotate (a label on what is already drawn)", () => {
+  const leafRow = (b: FakeBoard) => { b.list.push({ id: "leaf", kind: "doodle", title: "Leaf", item: { kind: "doodle", doodle: "leaf", title: "Leaf" }, parts: [{ id: "blade", label: "leaf blade" }] }); };
+  const note = (target: Step extends infer _ ? { id: string; part?: string } : never, label: string, spot?: "bottom"): Step => ({ do: "annotate", target, label, ...(spot ? { spot } : {}) });
+
+  it("labels the drawing, a part or the speaker's ink; one undo takes the labels back; the log says what was labelled", async () => {
+    const r = rig([ok(plan(0.9, note({ id: "leaf" }, "veins"), note({ id: "leaf", part: "blade" }, "stomata", "bottom"), note({ id: "ink1" }, "sun")))]);
+    leafRow(r.board);
+    r.board.inkList = [{ id: "ink1", where: "top left" }];
+    r.s.onFinal("these are the veins, the stomata, and my sun.", true);
+    await settle();
+    expect(r.board.ops).toEqual(["annotate leaf veins", "annotate leaf.blade stomata @bottom", "annotate ink1 sun"]);
+    expect(r.board.items()).toEqual([expect.objectContaining({ id: "leaf", notes: ["veins", "stomata"] })]);
+    expect(r.board.ink()).toEqual([{ id: "ink1", where: "top left", notes: ["sun"] }]);
+    expect(r.s.state.activity?.did).toEqual([{ k: "labelled", what: "veins on Leaf" }, { k: "labelled", what: "stomata on blade" }, { k: "labelled", what: "sun on your drawing" }]);
+    // The camera frames each label with what it labels, so the drawing is never cut off.
+    expect(r.board.revealed.at(-1)).toEqual(expect.arrayContaining(["leaf", "ink1"]));
+    expect(r.s.undo()).toBe(true);
+    expect(r.board.items()[0]!.notes).toBeUndefined();
+    expect(r.board.ink()[0]!.notes).toBeUndefined();
+  });
+
+  it("the ink on screen and the labels are sent with every call", async () => {
+    const r = rig();
+    leafRow(r.board);
+    r.board.list.push({ id: "n", kind: "shape", title: "veins on leaf", item: { kind: "shape", shape: "arrow", title: "note veins" }, noteOn: "leaf", label: "veins" });
+    r.board.inkList = [{ id: "ink1", where: "middle" }];
+    r.s.onFinal("and here is the stem.", true);
+    await settle();
+    expect(r.calls[0]!.ink).toEqual([{ id: "ink1", where: "middle" }]);
+    expect(r.calls[0]!.board).toEqual([expect.objectContaining({ id: "leaf", notes: ["veins"] })]);
+    // No ink: no ink list.
+    r.board.inkList = [];
+    r.s.onFinal("and the roots.", true);
+    await settle();
+    expect(r.calls[1]).not.toHaveProperty("ink");
+  });
+
+  it("already labelled (a part with those words, or a label): it points at it instead of writing it twice", async () => {
+    const r = rig([ok(plan(0.9, note({ id: "leaf" }, "Leaf Blade"), note({ id: "leaf" }, "veins"))), ok(plan(0.9, note({ id: "leaf" }, "VEINS!"))), ok(plan(0.9, note({ id: "ink1" }, "sun"))), ok(plan(0.9, note({ id: "ink1" }, "sun")))]);
+    leafRow(r.board);
+    r.board.inkList = [{ id: "ink1", where: "middle" }];
+    r.s.onFinal("this is the leaf blade, with its veins.", true);
+    await settle();
+    expect(r.board.ops).toEqual(["highlight leaf.blade", "annotate leaf veins"]);
+    r.s.onFinal("the veins again.", true);
+    await settle();
+    expect(r.board.ops.at(-1)).toBe("highlight leaf");
+    expect(r.s.state.activity?.did).toEqual([{ k: "animated", what: "Leaf", motion: "point" }]);
+    r.s.onFinal("my sun.", true);
+    await settle();
+    r.s.onFinal("my sun again.", true);
+    await settle();
+    // Their ink can't be ringed by this fake: said plainly instead.
+    expect(r.board.ops.slice(-2)).toEqual(["annotate ink1 sun", "highlight ink1"]);
+    expect(r.s.state.activity?.did).toEqual([{ k: "repeat" }]);
+  });
+
+  it("a drawing with NOTES.perDrawing labels takes no more (kept clean); a gone target is missing; a refused one failed", async () => {
+    const many = Array.from({ length: NOTES.perDrawing + 1 }, (_, i) => note({ id: "leaf" }, `part ${i}`));
+    const r = rig([ok(plan(0.9, ...many)), ok(plan(0.9, note({ id: "gone" }, "x"))), ok(plan(0.9, { do: "annotate", target: { ref: "nope" }, label: "x" }))]);
+    leafRow(r.board);
+    r.s.onFinal("part 0 part 1 part 2 part 3 part 4 part 5 part 6.", true);
+    await settle();
+    expect(r.board.items()[0]!.notes).toHaveLength(NOTES.perDrawing);
+    expect(r.s.state.activity?.did.at(-1)).toEqual({ k: "kept_clean" });
+    r.s.onFinal("label x.", true);
+    await settle();
+    expect(r.s.state.activity?.did).toEqual([{ k: "failed" }]);
+    r.s.onFinal("label x again.", true);
+    await settle();
+    expect(r.s.state.activity?.did).toEqual([{ k: "missing" }]);
   });
 });

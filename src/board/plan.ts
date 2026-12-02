@@ -9,8 +9,9 @@ import { ICON_IDS } from "@/library/icons";
 import { SHAPE_KINDS } from "@/library/shapes";
 import { buildSketch, SKETCH } from "@/library/sketch";
 import { resolveComponent } from "./catalog";
+import { SPOTS, type Spot } from "./compose";
 import { LIMITS, resolveRef } from "./decision";
-import type { BoardItem, Item, Target } from "./types";
+import type { BoardItem, InkItem, Item, Target } from "./types";
 import type { Tone } from "@/library/design";
 
 export const RELATIONS = ["inside", "around", "left_of", "right_of", "above", "below"] as const;
@@ -34,6 +35,8 @@ export type Addressee = (typeof ADDRESSEES)[number];
  * skipped analyze: enough to draw (SESSION.minSure), never enough to erase (SESSION.commitAt).
  */
 export const PLAN = { maxSteps: 8, maxAddNodes: 6, maxNodes: 8, unanalyzed: 0.7 } as const;
+/** Annotations: kept per answer, on one drawing at most, and the longest label in words. */
+export const NOTES = { perAnswer: 4, perDrawing: 6, words: 4 } as const;
 
 /** A drawing already on the board ({ id, part? }) or one made earlier in the same plan ({ ref, part? }). */
 export type PlanTarget = Target | { ref: string; part?: string };
@@ -48,6 +51,8 @@ export type Step =
   | { do: "connect"; from: PlanTarget; to: PlanTarget; label?: string }
   | { do: "change"; target: PlanTarget; at?: Placement; size?: (typeof SIZES)[number]; color?: Tone; label?: string }
   | { do: "animate"; target: PlanTarget; motion: Motion }
+  /** A label with an arrow to a drawing already on the board, a part of it, a spot on it, or the speaker's own ink. */
+  | { do: "annotate"; target: PlanTarget; label: string; spot?: Spot }
   | { do: "camera"; op: CameraOp; target?: PlanTarget }
   | { do: "erase"; what: (typeof ERASE)[number]; target?: PlanTarget };
 
@@ -122,6 +127,10 @@ const AddTo = z.object({ target: z.string(), nodes: z.array(node).max(PLAN.maxAd
 const Connect = z.object({ from: z.string(), to: z.string(), label: opt(LIMITS.label) });
 const Change = z.object({ target: z.string(), move: at, size: z.enum(SIZES).optional().catch(undefined), color, label: opt(LIMITS.note) });
 const Animate = z.object({ target: z.string(), motion: z.enum(MOTIONS) });
+const Annotate = z.object({
+  target: z.string(), spot: z.enum(SPOTS).optional().catch(undefined),
+  label: z.string().trim().min(1).max(LIMITS.label).refine((s) => s.split(/\s+/).length <= NOTES.words),
+});
 const Camera = z.object({ op: z.enum(CAMERA_OPS), target: z.string().optional().catch(undefined) });
 const Erase = z.object({ what: z.enum(ERASE), target: z.string().optional().catch(undefined) });
 
@@ -136,6 +145,14 @@ export function grounded(label: string, said: string): boolean {
   const heard = new Set(words(said).map((w) => w.slice(0, 4)));
   return words(label).some((w) => heard.has(w.slice(0, 4)));
 }
+
+/**
+ * Speech that frames a claim as someone's mistake or a test for the class ("a common mistake is...", "students often
+ * think...", "spot my mistake"): never corrected, whatever the model says (seen 2026-12-01 on gemini-3.5-flash-lite:
+ * "a common mistake is to say we have seasons because..." corrected 6 runs in 7).
+ */
+const FRAMED = /\b(?:common (?:mistake|misconception|myth|error)|misconceptions?|myths?|(?:people|students|kids|children|many|some|most|they) (?:often |usually |sometimes |wrongly |still )?(?:think|say|believe|assume)|(?:it'?s|it is) (?:wrong|a mistake) to (?:say|think)|spot (?:my|the) (?:mistake|error)|is that (?:right|correct)|true or false)\b/i;
+export const framed = (said: string) => FRAMED.test(said);
 
 /** Diagram from nodes and edges: duplicate node ids dropped (first wins), edges only between real, different nodes. */
 function diagramItem(title: string, rawNodes: z.infer<typeof node>[], rawEdges: z.infer<typeof edge>[], c: Tone | undefined): Item {
@@ -182,7 +199,7 @@ function componentItem(c: { component: string; params_json?: string; title?: str
  * drawings. New drawings may name themselves (`ref`) so later steps in the same answer can use them
  * ("a square inside the circle": draw circle ref c1, then draw square at inside c1).
  */
-export function parsePlan(calls: ToolCall[], board: BoardItem[], said?: { text: string; unfinished?: boolean }, roadmap: readonly string[] = []): Plan {
+export function parsePlan(calls: ToolCall[], board: BoardItem[], said?: { text: string; unfinished?: boolean }, roadmap: readonly string[] = [], ink: readonly InkItem[] = []): Plan {
   const plan: Plan = { heard: "", plan: "", sure: PLAN.unanalyzed, steps: [] };
   let marks: z.infer<typeof Analyze> | null = null;
   /**
@@ -212,6 +229,13 @@ export function parsePlan(calls: ToolCall[], board: BoardItem[], said?: { text: 
     if (!m || !refs.has(m[1]!)) return null;
     return m[2] ? { ref: m[1]!, part: m[2] } : { ref: m[1]! };
   };
+  /** The speaker's own ink by its ref (i2): only annotate, point and zoom take it. */
+  const inkRef = (s: string): Target | null => {
+    const m = /^i(\d+)$/i.exec(s.trim());
+    const piece = m ? ink[Number(m[1]) - 1] : undefined;
+    return piece ? { id: piece.id } : null;
+  };
+  let notes = 0;
   const place = (a: { relation: Relation; of: string } | undefined): Placement | undefined | null => {
     if (!a) return undefined;
     const of = target(a.of);
@@ -329,7 +353,8 @@ export function parsePlan(calls: ToolCall[], board: BoardItem[], said?: { text: 
       }
       case "animate": {
         const p = Animate.safeParse(a);
-        const t = p.success ? target(p.data.target) : null;
+        // Their own ink can be pointed at, never moved by the board.
+        const t = p.success ? target(p.data.target) ?? (p.data.motion === "point" ? inkRef(p.data.target) : null) : null;
         if (p.success && t) step = { do: "animate", target: t, motion: p.data.motion };
         break;
       }
@@ -337,9 +362,18 @@ export function parsePlan(calls: ToolCall[], board: BoardItem[], said?: { text: 
         const p = Camera.safeParse(a);
         if (!p.success) break;
         if (p.data.op === "zoom_to") {
-          const t = target(p.data.target);
+          const t = p.data.target ? target(p.data.target) ?? inkRef(p.data.target) : null;
           if (t) step = { do: "camera", op: "zoom_to", target: t };
         } else step = { do: "camera", op: p.data.op };
+        break;
+      }
+      case "annotate": {
+        const p = Annotate.safeParse(a);
+        const t = p.success ? target(p.data.target) ?? inkRef(p.data.target) : null;
+        // A label is a name they said (or asked the board for), never one made up; a few per answer.
+        if (!p.success || !t || notes >= NOTES.perAnswer || !keepSaid([{ label: p.data.label }], true).length) break;
+        notes++;
+        step = { do: "annotate", target: t, label: p.data.label, ...(p.data.spot ? { spot: p.data.spot } : {}) };
         break;
       }
       case "erase": {
@@ -419,6 +453,26 @@ export function fixSteps(fixes: readonly WordFix[], board: readonly BoardItem[],
 
 /** Steps that can lose work: only on a confident, direct order. */
 export const isDestructive = (s: Step) => s.do === "erase" && s.what !== "last";
+
+const UNDO_SAID = /\b(?:undo|scratch that|take (?:that|it) back|go back|not that|wrong one|oops|the last (?:one|thing|drawing)|just now|you (?:just )?(?:drew|drawn|made|put|wrote|did)|(?:remove|erase|delete|clear|get rid of|take away|undo) (?:that|it|this))\b/i;
+const ALL_SAID = /\b(?:clear|wipe|clean|erase|remove|delete|rub out)\b[^.?!]*\b(?:board|everything|all of it|it all|whole thing|screen)\b|\b(?:start over|fresh start)\b/i;
+const ERASE_VERB = /\b(?:remove|erase|delete|get rid of|take away|take out|take off|cross out|rub out|wipe|clear)\s+([^.?!,;]*)/gi;
+const IT_WORD = /\b(?:it|that|this|these|those|them|drawing|picture|diagram|formula|heading|title|note|label|arrow|shape|sketch|doodle|icon|box|node|part)\b/i;
+
+/**
+ * An erase the words actually point at: undo words or "what you just drew" for "last", the board or everything for
+ * "all", and for "it" an erase word whose object names the thing or a word for it ("remove that", "delete the
+ * diagram", "erase the server"). A model can still read teaching speech as an order (seen 2026-12-01 on
+ * gemini-3.5-flash-lite: "now we erase the error term from both sides of the equation" erased the newest formula 3
+ * runs in 6, with the prompt naming that very line as not an order); erasing what nobody pointed at is never kept.
+ */
+export function eraseOrdered(s: Extract<Step, { do: "erase" }>, said: string, name: string): boolean {
+  if (s.what === "last") return UNDO_SAID.test(said);
+  if (s.what === "all") return ALL_SAID.test(said);
+  // The object ends where its place starts ("remove the server from the diagram": the server).
+  const objects = [...said.matchAll(ERASE_VERB)].map((m) => m[1]!.split(/\b(?:from|of|in|on|off|at|to|out of|because|so|and then)\b/i)[0]!);
+  return objects.some((o) => IT_WORD.test(o) || (!!name && grounded(name, o)));
+}
 
 /** The board's name said in these words ("Chalkify, zoom in"): they are speaking to the board. */
 export function namesBoard(text: string, name: string): boolean {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { arrowRoom, COMPOSE, connector, exitPoint, growDiagram, OR_LINK, orLink, placeRect } from "@/board/compose";
+import { arrowRoom, COMPOSE, connector, exitPoint, growDiagram, NOTE_MARK, noteMark, OR_LINK, orLink, placeRect, spotPoint, SPOTS } from "@/board/compose";
 import { dashPaths } from "@/library/design";
 import { text } from "@/library/svg";
 import { handStrokes } from "@/canvas/handwriting/handwriting";
@@ -164,5 +164,100 @@ describe("dashPaths", () => {
     expect(dashPaths([{ x: 0, y: 0 }, { x: 100, y: 0 }], 20, 10)).toEqual(["M0.0 0.0 L20.0 0.0", "M30.0 0.0 L50.0 0.0", "M60.0 0.0 L80.0 0.0", "M90.0 0.0 L100.0 0.0"]);
     expect(dashPaths([], 20, 10)).toEqual([]);
     expect(dashPaths([{ x: 0, y: 0 }, { x: 5, y: 0 }], 20, 10)).toEqual(["M0.0 0.0 L5.0 0.0"]);
+  });
+});
+
+describe("annotations (annotate)", () => {
+  const D = { x: 100, y: 100, w: 300, h: 200 };
+  const inside = (p: { x: number; y: number }, r: { x: number; y: number; w: number; h: number }) => p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h;
+  const hit = (a: { x: number; y: number; w: number; h: number }, b: typeof a) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+
+  it("spotPoint: nine spots, a fixed share in from the sides (never the empty corner of a round drawing's box); middle by default", () => {
+    const i = NOTE_MARK.inset;
+    expect(SPOTS).toHaveLength(9);
+    expect(spotPoint(D)).toEqual({ x: 250, y: 200 });
+    expect(spotPoint(D, "top_left")).toEqual({ x: 100 + 300 * i, y: 100 + 200 * i });
+    expect(spotPoint(D, "bottom_right")).toEqual({ x: 100 + 300 * (1 - i), y: 100 + 200 * (1 - i) });
+    expect(spotPoint(D, "top")).toEqual({ x: 250, y: 100 + 200 * i });
+    expect(spotPoint(D, "left")).toEqual({ x: 100 + 300 * i, y: 200 });
+    for (const s of SPOTS) expect(inside(spotPoint(D, s), D)).toBe(true);
+  });
+
+  it("the label sits outside the drawing on the point's side (right for the middle), level with it; the arrow ends on the point", () => {
+    const right = noteMark(D, spotPoint(D, "right"), "burner");
+    expect(right.label.x).toBe(D.x + D.w + NOTE_MARK.gap);
+    expect(hit(right.label, D)).toBe(false);
+    expect(right.label.y + right.label.h / 2).toBeCloseTo(200);
+    expect(right.points[1]).toEqual({ x: spotPoint(D, "right").x - right.x, y: 200 - right.y });
+    const left = noteMark(D, spotPoint(D, "top_left"), "envelope");
+    expect(left.label.x + left.label.w).toBe(D.x - NOTE_MARK.gap);
+    expect(hit(left.label, D)).toBe(false);
+    expect(noteMark(D, spotPoint(D), "x").label.x).toBe(D.x + D.w + NOTE_MARK.gap); // the middle: right
+    // The svg holds the label and the arrow's whole path, in the house hand; the same every time.
+    expect(right.svg).toContain('aria-label="label: burner"');
+    expect(right.svg).toContain("data-stroke");
+    expect(right.svg).not.toContain("NaN");
+    expect(noteMark(D, spotPoint(D, "right"), "burner")).toEqual(right);
+    for (const p of right.points) expect(inside(p, { x: 0, y: 0, w: right.w, h: right.h })).toBe(true);
+    expect(inside({ x: right.label.x - right.x, y: right.label.y - right.y }, { x: 0, y: 0, w: right.w, h: right.h })).toBe(true);
+  });
+
+  it("a point above or below the drawing still gets a label level with the drawing, never past its top or bottom", () => {
+    const high = noteMark(D, { x: 380, y: 20 }, "top");
+    expect(high.label.y).toBe(D.y);
+    const low = noteMark(D, { x: 380, y: 900 }, "low");
+    expect(low.label.y + low.label.h).toBe(D.y + D.h);
+  });
+
+  it("keeps clear of the other labels on the drawing: the next row down, then up, then further", () => {
+    const p = spotPoint(D, "right");
+    const a = noteMark(D, p, "one");
+    const b = noteMark(D, p, "two", [a.label]);
+    expect(hit(a.label, b.label)).toBe(false);
+    expect(b.label.y).toBeCloseTo(a.label.y + a.label.h + NOTE_MARK.stack);
+    const c = noteMark(D, p, "three", [a.label, b.label]);
+    expect(c.label.y).toBeCloseTo(a.label.y - a.label.h - NOTE_MARK.stack);
+    // Words with "<" or "&" can't break the svg.
+    expect(noteMark(D, p, "a<b & c").svg).toContain('aria-label="label: a&lt;b &amp; c"');
+  });
+
+  it("a row whose arrow would run through a taken box (a drawing's own label) is skipped too", () => {
+    const p = { x: 300, y: 200 }; // right of middle: the label goes right
+    // A word sitting between the point and where the label would go, level with the point.
+    const word = { x: 330, y: 190, w: 60, h: 20 };
+    const m = noteMark(D, p, "gallery", [word]);
+    expect(hit(m.label, word)).toBe(false);
+    const from = { x: m.x + m.points[0]!.x, y: m.y + m.points[0]!.y };
+    for (let i = 0; i <= 50; i++) {
+      const x = from.x + ((p.x - from.x) * i) / 50, y = from.y + ((p.y - from.y) * i) / 50;
+      expect(x > word.x && x < word.x + word.w && y > word.y && y < word.y + word.h).toBe(false);
+    }
+    expect(m.label.y).not.toBeCloseTo(noteMark(D, p, "gallery").label.y);
+  });
+
+  it("where it can, the arrow misses the drawing's other parts (avoid); where it can't, it still keeps clear of labels", () => {
+    const p = { x: 300, y: 200 };
+    const part = { x: 330, y: 150, w: 40, h: 100 }; // another part between the point and the label, rows 0 and +-1 cross it
+    const plain = noteMark(D, p, "x");
+    const m = noteMark(D, p, "x", [], [part]);
+    expect(m.label.y).not.toBeCloseTo(plain.label.y);
+    const from = { x: m.x + m.points[0]!.x, y: m.y + m.points[0]!.y };
+    for (let i = 0; i <= 50; i++) {
+      const x = from.x + ((p.x - from.x) * i) / 50, y = from.y + ((p.y - from.y) * i) / 50;
+      expect(x > part.x && x < part.x + part.w && y > part.y && y < part.y + part.h).toBe(false);
+    }
+    // A wall of parts no row can miss: the first row clear of the labels, as without them.
+    const wall = { x: 310, y: -10_000, w: 20, h: 20_000 };
+    expect(noteMark(D, p, "x", [], [wall]).label).toEqual(plain.label);
+    const word = { x: plain.label.x, y: plain.label.y, w: 5, h: 5 };
+    expect(noteMark(D, p, "x", [word], [wall]).label).toEqual(noteMark(D, p, "x", [word]).label);
+  });
+
+  it("when every row is taken it stops after NOTE_MARK.tries and stays where it landed", () => {
+    const p = spotPoint(D, "right");
+    const wall = { x: D.x + D.w, y: -10_000, w: 2000, h: 20_000 };
+    const m = noteMark(D, p, "x", [wall]);
+    const rows = Math.ceil(NOTE_MARK.tries / 2) * (NOTE_MARK.tries % 2 ? 1 : -1);
+    expect(m.label.y).toBeCloseTo(noteMark(D, p, "x").label.y + rows * (m.label.h + NOTE_MARK.stack));
   });
 });

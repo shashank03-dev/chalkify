@@ -5,8 +5,8 @@
 // in logs/eval/)
 import { it } from "vitest";
 import fs from "node:fs";
-import type { Plan, PlanTarget, Step } from "@/board/plan";
-import type { BoardItem, Item } from "@/board/types";
+import { eraseOrdered, type Plan, type PlanTarget, type Step } from "@/board/plan";
+import type { BoardItem, InkItem, Item } from "@/board/types";
 import { askAgent } from "@/server/agent";
 import { toPlan } from "@/server/gemini";
 import { SESSION } from "@/board/session";
@@ -14,7 +14,7 @@ import { PackStore } from "@/server/packs";
 import { lanesFromEnv } from "@/server/pool";
 
 type Row = [string, string] | [string, string, [string, string][]];
-interface Case { say: string; board?: Row[]; want: string; recent?: string; earlier?: string; unfinished?: boolean; pack?: string; notes?: string; check?: (p: Plan) => string | null }
+interface Case { say: string; board?: Row[]; want: string; recent?: string; earlier?: string; unfinished?: boolean; pack?: string; notes?: string; ink?: InkItem[]; check?: (p: Plan) => string | null }
 
 const TREE: Row = ["diagram", "Binary tree", [["root", "Root"], ["left", "Left child"], ["right", "Right child"]]];
 const FMA: Row = ["formula", "F = ma", [["v1", "F: net force"], ["v2", "m: mass"]]];
@@ -58,8 +58,22 @@ const onlySaid = (unsaid: RegExp) => (p: Plan) => {
   const extra = newNodes(p).filter((n) => unsaid.test(n.label));
   return extra.length ? `drew from the notes before it was said: ${extra.map((n) => n.label).join(", ")}` : null;
 };
+const LEAF: Row = ["doodle", "Leaf", [["blade", "leaf blade"], ["petiole", "petiole"]]];
+const BALLOON: Row = ["sketch", "Hot-air balloon", [["envelope", "envelope"], ["basket", "basket"]]];
+/** Every diagram of 2 or more things has its arrows. */
+const arrows = (p: Plan) => {
+  const bare = p.steps.filter((s) => s.do === "draw" && s.item.kind === "diagram" && s.item.nodes.length >= 2 && !s.item.edges.length);
+  return bare.length ? `a diagram with no arrows (${bare.length})` : null;
+};
+/** Every label is at a spot matching `where`. */
+const spot = (where: RegExp) => (p: Plan) => (p.steps.every((s) => s.do !== "annotate" || where.test(s.spot ?? "middle")) ? null : `label at the wrong spot: ${p.steps.map((s) => (s.do === "annotate" ? s.spot ?? "middle" : "")).join(" ")}`);
 const COMPOSED: Row[] = [["shape", "circle"], ["shape", "square inside circle"]];
 const noLabel = (p: Plan) => (p.steps.some((s) => s.do === "draw" && s.item.kind === "shape" && s.item.label) ? "shape got a label nobody said" : null);
+
+/** Some word the plan writes on the board (a title, label, part or text) matches `what`. */
+const says = (what: RegExp) => (p: Plan) => (what.test(JSON.stringify(p.steps)) ? null : `nothing on the board says ${what.source}`);
+/** Every check passes; the first failure otherwise. */
+const all = (...cs: ((p: Plan) => string | null)[]) => (p: Plan) => cs.reduce<string | null>((e, c) => e ?? c(p), null);
 
 /** Anything drawn (a picture-fit case checks the pictures, not the shape of the answer). */
 const DREW = "(?!nothing$).+";
@@ -155,10 +169,37 @@ const CASES: Case[] = [
   { say: "No, that's not polyogre, it's puliyogare, the tamarind rice from temples. Fix the word.", board: [["note", "How to make polyogre"]], want: "nothing|change:label:s1", check: (p) => (p.fixes?.some((f) => /polyogre/i.test(f.wrong) && /puliyogare/i.test(f.right)) ? null : `no fix learned (got ${JSON.stringify(p.fixes ?? [])})`) },
   // Real things as pictures, not boxes with words
   { say: "On your desk you need a pencil, a ruler, an eraser and a compass.", want: "(picture|sketch|doodle)(@\\w+)?(\\+(picture|sketch|doodle)(@\\w+)?)*" },
+  // A flow always has its arrows (audit 2026-12-01: 7 of 24 diagrams came with none).
+  { say: "In photosynthesis the leaf takes in sunlight, water and carbon dioxide and makes sugar and oxygen.", want: DREW, check: arrows },
+  { say: "When you open the app, your browser sends a request to our server, the server asks the database, and sends the page back.", want: DREW, check: arrows },
+  { say: "Food goes from the mouth down the oesophagus to the stomach, then the small intestine, then the large intestine.", want: DREW, check: arrows },
+  { say: "so um the plants feed the, uh, the insects, and the birds eat the insects I think, yeah", want: DREW, check: arrows },
+  // Labels on what is already drawn (annotate, added 2026-12-01): a new name for a piece of it, never a new drawing.
+  { say: "And these lines running through the leaf are the veins, they carry water.", board: [LEAF], want: "annotate:s1(\\.\\w+)?" },
+  { say: "On the underside of the leaf blade there are tiny holes called stomata.", board: [LEAF], want: "annotate:s1(\\.blade)?", check: spot(/bottom/) },
+  { say: "And this little flame in between, right under the envelope, that's the burner.", board: [BALLOON], want: "annotate:s1(\\.\\w+)?" },
+  // "Label X as Y" on a node can also mean rename it: both are right.
+  { say: "Chalkify, label the server as our API.", board: FLOW, want: "annotate:s1\\.s|change:label:s1\\.s" },
+  // Already a part label: the session points at that part instead of labelling it again, so a label on s1 is fine too.
+  { say: "uh so the, this big bit on top, yeah that's the envelope", board: [BALLOON], want: "animate:point:s1\\.envelope|annotate:s1(\\.envelope)?|nothing" },
+  { say: "So this one I just drew is the sun.", ink: [{ id: "shape:ink", where: "top left" }], want: "annotate:i1" },
+  { say: "Label the one on the right as the moon.", ink: [{ id: "shape:a", where: "left" }, { id: "shape:b", where: "right" }], want: "annotate:i2" },
+  { say: "A guitar has a hollow body, a long neck and six strings.", board: [BALLOON], want: "sketch|heading\\+sketch(@below)?" },
+  { say: "Okay, before we go on, does anyone want a short break?", board: [BALLOON], ink: [{ id: "shape:ink", where: "middle" }], want: "nothing" },
+  // Context (added 2026-12-01): FRESH alone is not enough; what to draw comes from RECENT or EARLIER.
+  { say: "Draw that.", recent: "A volcano is a mountain with a vent. Magma from the chamber below pushes up through the vent and erupts out of the top. Draw that.", want: DREW, check: says(/volcano|magma|vent/i) },
+  { say: "And the biggest one has a giant red spot, which is actually a storm.", earlier: "Today we are learning about the planets of the solar system.", want: DREW, check: says(/jupiter|solar-system/i) }, // the solar-system doodle has Jupiter as a labelled part
+  { say: "Can you show me that as a diagram?", recent: "Plants take in carbon dioxide and water, and with sunlight they make glucose and oxygen. Can you show me that as a diagram?", want: "picture|diagram|doodle|component", check: all(says(/oxygen/i), says(/glucose|sugar/i), arrows) },
+  { say: "It has two wheels, pedals, and a chain that turns the back wheel.", recent: "Let's look at how a bicycle works. It has two wheels, pedals, and a chain that turns the back wheel.", want: "sketch|doodle|picture|component|heading\\+(sketch|doodle|picture)(@below)?", check: says(/wheel/i) },
+  { say: "Write that down.", recent: "Density is the mass of an object divided by its volume. Write that down.", want: "formula|note", check: says(/mass/i) },
+  // Free drawing (added 2026-12-01): things with no picture in the library are sketched, with the parts they said.
+  { say: "Draw a lighthouse standing on a rocky island, with its beam of light shining out.", want: "sketch|picture|doodle", check: says(/lighthouse/i) },
+  { say: "Picture a suspension bridge: two tall towers, the main cables hanging between them, and the road deck below.", want: "sketch|component", check: all(says(/tower/i), says(/cable/i), says(/deck|road/i)) },
+  { say: "so the, uh, the thing is like, a camera, you know, has a lens at the front and, um, the sensor at the back", want: DREW, check: all(says(/lens/i), says(/sensor/i)) },
 ];
 
 const kindOf = (i: Item) => (i.kind === "diagram" && i.nodes.filter((n) => n.icon).length * 2 >= i.nodes.length ? "picture" : i.kind === "note" && i.style === "heading" ? "heading" : i.kind);
-const refOf = (t: PlanTarget | undefined, board: BoardItem[]) => (!t ? "" : "ref" in t ? t.ref : `s${board.findIndex((b) => b.id === t.id) + 1}${t.part ? "." + t.part : ""}`);
+const refOf = (t: PlanTarget | undefined, board: BoardItem[], ink: InkItem[] = []) => (!t ? "" : "ref" in t ? t.ref : ink.some((x) => x.id === t.id) ? `i${ink.findIndex((x) => x.id === t.id) + 1}` : `s${board.findIndex((b) => b.id === t.id) + 1}${t.part ? "." + t.part : ""}`);
 
 /** An add_to arrow the board would drop: one end is neither a node of that diagram nor a node the step adds. */
 function badEdge(p: Plan, board: BoardItem[]): string | null {
@@ -175,7 +216,7 @@ function badEdge(p: Plan, board: BoardItem[]): string | null {
 /** An erase the session would skip: not sure enough to run (SESSION.commitAt), so a real order would do nothing. */
 const unsureErase = (p: Plan) => (p.steps.some((s) => s.do === "erase" && s.what !== "last") && p.sure < SESSION.commitAt ? `erase not sure enough to run (sure ${p.sure})` : null);
 
-function summary(p: Plan, board: BoardItem[]): string {
+function summary(p: Plan, board: BoardItem[], ink: InkItem[] = []): string {
   if (!p.steps.length) return "nothing";
   return p.steps.map((s: Step) => {
     switch (s.do) {
@@ -183,8 +224,9 @@ function summary(p: Plan, board: BoardItem[]): string {
       case "add_to": return `add_to:${refOf(s.target, board)}`;
       case "connect": return "connect";
       case "change": return `change:${s.at ? "move" : s.size ?? (s.color ? "color" : "label")}:${refOf(s.target, board)}`;
-      case "animate": return `animate:${s.motion}:${refOf(s.target, board)}`;
-      case "camera": return `camera:${s.op}${s.target ? `:${refOf(s.target, board)}` : ""}`;
+      case "animate": return `animate:${s.motion}:${refOf(s.target, board, ink)}`;
+      case "annotate": return `annotate:${refOf(s.target, board, ink)}`;
+      case "camera": return `camera:${s.op}${s.target ? `:${refOf(s.target, board, ink)}` : ""}`;
       case "erase": return `erase:${s.what}${s.target ? `:${refOf(s.target, board)}` : ""}`;
     }
   }).join("+");
@@ -215,7 +257,7 @@ it("agent decision quality", async () => {
         const loaded = c.pack ? await packs.load(c.pack) : null;
         if (loaded && !loaded.ok) throw new Error(`pack ${c.pack}: ${loaded.problems.join("; ")}`);
         const notes = process.env.NO_NOTES ? undefined : c.notes;
-        const a = await askAgent({ recent: c.recent ?? c.say, fresh: c.say, board, ...(c.earlier ? { earlier: c.earlier } : {}), ...(notes ? { notes } : {}), ...(c.unfinished ? { unfinished: true } : {}) }, lane, fetch, AbortSignal.timeout(20000), undefined, loaded?.ok ? loaded.brief : undefined);
+        const a = await askAgent({ recent: c.recent ?? c.say, fresh: c.say, board, ...(c.ink ? { ink: c.ink } : {}), ...(c.earlier ? { earlier: c.earlier } : {}), ...(notes ? { notes } : {}), ...(c.unfinished ? { unfinished: true } : {}) }, lane, fetch, AbortSignal.timeout(20000), undefined, loaded?.ok ? loaded.brief : undefined);
         if (a.ok) ({ calls, turns } = a);
         else { why.push(a.kind); await new Promise((res) => setTimeout(res, 1500)); }
       }
@@ -223,9 +265,12 @@ it("agent decision quality", async () => {
       ms += took; n++;
       const loadedPack = c.pack ? await packs.load(c.pack) : null;
       // The same path as the server: in a demo, aliases count as names and parts become the prepared ones.
-      const plan = toPlan(calls ?? [], { recent: c.recent ?? c.say, fresh: c.say, board, ...(c.unfinished ? { unfinished: true } : {}) }, loadedPack?.ok ? loadedPack.pack : undefined);
-      const got = calls ? summary(plan, board) : `(no answer: ${why.join(", ")})`;
-      const extra = calls ? (c.check?.(plan) ?? badEdge(plan, board) ?? unsureErase(plan)) : null;
+      const plan = toPlan(calls ?? [], { recent: c.recent ?? c.say, fresh: c.say, board, ...(c.ink ? { ink: c.ink } : {}), ...(c.unfinished ? { unfinished: true } : {}) }, loadedPack?.ok ? loadedPack.pack : undefined);
+      // The session runs an erase only when the words point at what goes (eraseOrdered): judge what the board would do.
+      const nameIn = (t: PlanTarget) => ("id" in t ? (t.part ? board.find((b) => b.id === t.id)?.parts?.find((x) => x.id === t.part)?.label : board.find((b) => b.id === t.id)?.title) ?? "" : "");
+      const run: Plan = { ...plan, steps: plan.steps.filter((s) => s.do !== "erase" || (s.what === "it" && !s.target) || eraseOrdered(s, c.say, s.target ? nameIn(s.target) : "")) };
+      const got = calls ? summary(run, board, c.ink) : `(no answer: ${why.join(", ")})`;
+      const extra = calls ? (c.check?.(run) ?? badEdge(run, board) ?? unsureErase(run)) : null;
       const ok = !!calls && new RegExp(`^(${c.want})$`).test(got) && !extra;
       if (ok) pass++;
       out.push(`${ok ? "PASS" : "FAIL"} ${String(took).padStart(5)}ms ${turns}turn want=${c.want.padEnd(12)} got=${got}${extra ? ` (${extra})` : ""} | ${c.say.slice(0, 60)} | plan="${plan.plan.slice(0, 120)}" sure=${plan.sure} calls=${JSON.stringify(calls).slice(0, 500)}`);

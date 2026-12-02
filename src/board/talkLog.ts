@@ -11,7 +11,7 @@ export const LOG = { entries: 300, said: 240, what: 60 } as const;
 export interface LogEntry { at: number; said: string; drew: string[] }
 
 /** What counts as teaching on the board: drawing, adding to, linking or animating something (not camera moves or undos). */
-const TAUGHT = new Set(["drew", "added", "connected", "animated", "relabelled"]);
+const TAUGHT = new Set(["drew", "added", "connected", "animated", "relabelled", "labelled"]);
 
 interface Store { getItem(k: string): string | null; setItem(k: string, v: string): void }
 

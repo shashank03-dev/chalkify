@@ -19,9 +19,9 @@ function nodes(s: FunctionDeclaration["parameters"], out: FunctionDeclaration["p
 }
 
 describe("board tools", () => {
-  it("14 tools, analyze first, every one with a description and an OBJECT schema whose required keys exist", () => {
+  it("15 tools, analyze first, every one with a description and an OBJECT schema whose required keys exist", () => {
     const t = agentTools();
-    expect(t.map((x) => x.name)).toEqual(["analyze", "nothing", "draw_shape", "draw_picture", "draw_diagram", "write", "draw_sketch", "draw_component", "add_to", "connect", "change", "animate", "camera", "erase"]);
+    expect(t.map((x) => x.name)).toEqual(["analyze", "nothing", "draw_shape", "draw_picture", "draw_diagram", "write", "draw_sketch", "draw_component", "add_to", "connect", "change", "annotate", "animate", "camera", "erase"]);
     for (const x of t) {
       expect(x.description.length).toBeGreaterThan(10);
       expect(x.parameters.type).toBe("OBJECT");
@@ -92,7 +92,7 @@ describe("askAgent", () => {
       const body = JSON.parse(String(init!.body));
       expect(body.toolConfig).toEqual({ functionCallingConfig: { mode: "ANY" } });
       expect(body.generationConfig).toEqual(AGENT_GENERATION);
-      expect(body.tools[0].functionDeclarations).toHaveLength(14);
+      expect(body.tools[0].functionDeclarations).toHaveLength(15);
       expect(body.systemInstruction.parts).toEqual([{ text: agentPrompt() }]); // no pack: the shared prompt alone, unchanged
       return answer([fc("analyze", { heard: "x", plan: "y", sure: 1 }), fc("draw_shape", { shape: "circle" }), { text: "ignored" }]);
     });
@@ -122,6 +122,21 @@ describe("askAgent", () => {
         return answer([{ functionCall: { name: "draw_shape" } }]);
       });
     expect(await askAgent(CTX, LANE, f as unknown as typeof fetch, signal())).toEqual({ ok: true, turns: 2, calls: [{ name: "analyze", args: { plan: "draw a circle" } }, { name: "draw_shape", args: {} }] });
+  });
+
+  it("only analyze, said to the room: no second turn (the plan check would drop its actions), unless the board is named", async () => {
+    const people = answer([fc("analyze", { to: "people", plan: "a question to the class" })]);
+    const f = vi.fn().mockResolvedValueOnce(people);
+    const ctx = { recent: "Rahul, what comes next?", fresh: "Rahul, what comes next?", board: [] };
+    expect(await askAgent(ctx, LANE, f as unknown as typeof fetch, signal())).toEqual({ ok: true, turns: 1, calls: [{ name: "analyze", args: { to: "people", plan: "a question to the class" } }] });
+    expect(f).toHaveBeenCalledTimes(1);
+    // The board's name makes it an order (byAddressee keeps the actions), so the second turn still runs.
+    const g = vi.fn().mockResolvedValueOnce(answer([fc("analyze", { to: "people", plan: "p" })])).mockResolvedValueOnce(answer([fc("draw_shape", { shape: "circle" })]));
+    const named = { recent: "Chalkify, draw a circle for the class.", fresh: "Chalkify, draw a circle for the class.", board: [] };
+    expect(await askAgent(named, LANE, g as unknown as typeof fetch, signal())).toMatchObject({ ok: true, turns: 2 });
+    // Said while teaching: still asked for the actions.
+    const h = vi.fn().mockResolvedValueOnce(answer([fc("analyze", { to: "teaching", plan: "p" })])).mockResolvedValueOnce(answer([fc("nothing", { why: "w" })]));
+    expect(await askAgent(CTX, LANE, h as unknown as typeof fetch, signal())).toMatchObject({ ok: true, turns: 2 });
   });
 
   it("a heading alone when the plan also names a picture: a second turn asks for the rest, and a repeated heading is dropped", async () => {

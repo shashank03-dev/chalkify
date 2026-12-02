@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { byAddressee, FIXES, fixSteps, grounded, isDestructive, namesBoard, NOTHING, parsePlan, PLAN, respell, type Step, type ToolCall } from "@/board/plan";
+import { byAddressee, FIXES, fixSteps, grounded, isDestructive, namesBoard, NOTES, NOTHING, parsePlan, PLAN, respell, type Step, type ToolCall } from "@/board/plan";
 import type { BoardItem } from "@/board/types";
 import { SESSION } from "@/board/session";
 
@@ -348,5 +348,54 @@ describe("parsePlan: asked by name, word fixes", () => {
     expect(fixSteps([{ wrong: "polyogre", right: "P" }], [{ id: "e", kind: "diagram", title: "x" }], [])).toEqual([]); // a diagram with no parts sent
     // Two fixes in one label, applied in turn.
     expect(fixSteps([{ wrong: "boil", right: "cook" }, { wrong: "rice", right: "ponni rice" }], [items[1]!], [])).toEqual([{ do: "change", target: { id: "d", part: "a" }, label: "cook ponni rice" }]);
+  });
+});
+
+describe("parsePlan: annotate (a label with an arrow on what is already drawn)", () => {
+  const INK = [{ id: "shape:ink1", where: "top left" as const }, { id: "shape:ink2", where: "middle" as const }];
+  const said = { text: "and these lines here are the veins, and down at the bottom the stomata, the roots" };
+  const notes = (calls: ToolCall[], s: { text: string } | undefined = said) => parsePlan([call("analyze", { to: "teaching", sure: 0.9 }), ...calls], BOARD, s, [], INK).steps;
+
+  it("on a drawing, a part, a spot, or the speaker's ink (i1, i2); words trimmed", () => {
+    expect(notes([
+      call("annotate", { target: "s1", label: " veins " }),
+      call("annotate", { target: "s1.u", label: "stomata", spot: "bottom" }),
+      call("annotate", { target: "i2", label: "roots", spot: "bottom_left" }),
+    ])).toEqual([
+      { do: "annotate", target: { id: "shape:a" }, label: "veins" },
+      { do: "annotate", target: { id: "shape:a", part: "u" }, label: "stomata", spot: "bottom" },
+      { do: "annotate", target: { id: "shape:ink2" }, label: "roots", spot: "bottom_left" },
+    ]);
+  });
+
+  it("a ref made earlier in the same answer works; an unknown spot is left out (the middle), not the label", () => {
+    expect(notes([call("draw_shape", { ref: "c1", shape: "circle" }), call("annotate", { target: "c1", label: "veins", spot: "upside" })])[1]).toEqual({ do: "annotate", target: { ref: "c1" }, label: "veins" });
+  });
+
+  it("dropped: no such drawing or ink, no label, too many words, a label nobody said", () => {
+    expect(notes([
+      call("annotate", { target: "s9", label: "veins" }), call("annotate", { target: "i3", label: "veins" }), call("annotate", { target: "x", label: "veins" }),
+      call("annotate", { target: "s1", label: "" }), call("annotate", { target: "s1" }), call("annotate", { target: "s1", label: "the many veins of this leaf" }),
+      call("annotate", { target: "s1", label: "chloroplast" }), call("annotate", null),
+    ])).toEqual([]);
+  });
+
+  it("a name nobody said is kept only when they asked the board itself to label it (asked by name)", () => {
+    const asked = parsePlan([call("analyze", { to: "board", sure: 0.9 }), call("annotate", { target: "s1", label: "chloroplast" })], BOARD, { text: "can you label the parts" }).steps;
+    expect(asked).toEqual([{ do: "annotate", target: { id: "shape:a" }, label: "chloroplast" }]);
+    // No speech to check against (a replay of calls): kept.
+    expect(parsePlan([call("annotate", { target: "s1", label: "chloroplast" })], BOARD).steps).toHaveLength(1);
+  });
+
+  it("at most NOTES.perAnswer labels per answer", () => {
+    expect(notes(Array.from({ length: NOTES.perAnswer + 2 }, () => call("annotate", { target: "s1", label: "veins" })))).toHaveLength(NOTES.perAnswer);
+  });
+
+  it("their ink may be pointed at and zoomed to, never moved, changed, erased, grown or linked by the board", () => {
+    expect(notes([call("animate", { target: "i1", motion: "point" }), call("camera", { op: "zoom_to", target: "i1" })])).toEqual([
+      { do: "animate", target: { id: "shape:ink1" }, motion: "point" },
+      { do: "camera", op: "zoom_to", target: { id: "shape:ink1" } },
+    ]);
+    expect(parsePlan([call("analyze", { to: "board", sure: 1 }), call("animate", { target: "i1", motion: "shake" }), call("erase", { what: "it", target: "i1" }), call("change", { target: "i1", size: "bigger" }), call("connect", { from: "i1", to: "s1" }), call("add_to", { target: "i1", nodes: [{ id: "a", label: "veins" }] }), call("camera", { op: "zoom_to" })], BOARD, said, [], INK).steps).toEqual([]);
   });
 });

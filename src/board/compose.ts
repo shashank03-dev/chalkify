@@ -155,3 +155,69 @@ export function orLink(a: Rect, b: Rect): ReturnType<typeof connector> {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-label="or">${boiled(body)}</svg>`;
   return { x: left, y: top, w, h, svg, points: [{ x: f1(p.x - left), y: f1(p.y - top) }, { x: f1(q.x - left), y: f1(q.y - top) }] };
 }
+
+/** Where on a drawing (or one part of it) an annotation points, when no named part is the thing. */
+export const SPOTS = ["top_left", "top", "top_right", "left", "middle", "right", "bottom_left", "bottom", "bottom_right"] as const;
+export type Spot = (typeof SPOTS)[number];
+
+/**
+ * Annotations: the label's lettering, how far it sits outside the drawing, the gap between two labels stacked on one
+ * side, the arrow's pen and head, and how far in from the edge a spot is (a spot at the very corner of a round
+ * drawing's box points at nothing).
+ */
+export const NOTE_MARK = { px: 22, gap: 44, stack: 10, pen: DIAGRAM.stroke.normal, head: 14, inset: 0.22, tries: 12 } as const;
+
+/** The point `spot` names inside `r`: a third of the way in from its sides, or its middle. */
+export function spotPoint(r: Rect, spot: Spot = "middle"): { x: number; y: number } {
+  const fx = spot.endsWith("left") ? NOTE_MARK.inset : spot.endsWith("right") ? 1 - NOTE_MARK.inset : 0.5;
+  const fy = spot.startsWith("top") ? NOTE_MARK.inset : spot.startsWith("bottom") ? 1 - NOTE_MARK.inset : 0.5;
+  return { x: r.x + r.w * fx, y: r.y + r.h * fy };
+}
+
+const hits = (a: Rect, b: Rect) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+/** Whether the straight line from `p` to `q` passes through the inside of `r` (clipped against its four sides). */
+const crosses = (p: { x: number; y: number }, q: { x: number; y: number }, r: Rect) => {
+  const dx = q.x - p.x, dy = q.y - p.y;
+  let t0 = 0, t1 = 1;
+  for (const [d, gap] of [[-dx, p.x - r.x], [dx, r.x + r.w - p.x], [-dy, p.y - r.y], [dy, r.y + r.h - p.y]] as const) {
+    if (d === 0) { if (gap <= 0) return false; continue; } // parallel to this side, and outside it (or on it)
+    const t = gap / d;
+    if (d < 0) t0 = Math.max(t0, t);
+    else t1 = Math.min(t1, t);
+  }
+  return t0 < t1;
+};
+
+/**
+ * An annotation on a drawing (whose box, with what is joined to it, is `drawing`): a short handwritten label outside
+ * it, on the side the point is on (right when it is in the middle), level with the point, and an arrow from the
+ * label to the point. When the label would sit on one of the `taken` boxes (the drawing's own labels and its other
+ * annotations), or its arrow would run through one, it moves a row down, then up, until it is clear. `label` is the
+ * label's own box, so the next one can keep clear of it. Where it can, the arrow also misses the `avoid` boxes (the
+ * drawing's other parts: an arrow across them reads as pointing at them). Page coordinates.
+ */
+export function noteMark(drawing: Rect, point: { x: number; y: number }, words: string, taken: readonly Rect[] = [], avoid: readonly Rect[] = []): { x: number; y: number; w: number; h: number; svg: string; label: Rect; points: { x: number; y: number }[] } {
+  const px = NOTE_MARK.px, label = words.trim();
+  const lw = handStrokes(label, { fontPx: px, seed: "w" }).width + HAND.padLeft * px * 2, lh = px * 1.5;
+  const left = point.x < drawing.x + drawing.w * 0.4;
+  const x = left ? drawing.x - NOTE_MARK.gap - lw : drawing.x + drawing.w + NOTE_MARK.gap;
+  const y0 = Math.min(Math.max(point.y - lh / 2, drawing.y), drawing.y + drawing.h - lh);
+  // The arrow leaves the label's inner edge, level with its words, and ends on the point.
+  const start = (b: Rect) => ({ x: left ? b.x + b.w + 6 : b.x - 6, y: b.y + lh / 2 });
+  const blocked = (b: Rect, also: readonly Rect[]) => taken.some((t) => hits(t, b) || crosses(start(b), point, t)) || also.some((t) => crosses(start(b), point, t));
+  const row = (i: number): Rect => ({ x, y: y0 + Math.ceil(i / 2) * (i % 2 ? 1 : -1) * (lh + NOTE_MARK.stack), w: lw, h: lh });
+  // 0, +1, -1, +2, -2 ... rows away: first a row whose arrow also misses the drawing's other parts (`avoid`), else
+  // one clear of the labels only; the last try stays where it lands.
+  const rows = Array.from({ length: NOTE_MARK.tries + 1 }, (_, i) => row(i));
+  const box = rows.find((b) => !blocked(b, avoid)) ?? rows.find((b) => !blocked(b, [])) ?? rows.at(-1)!;
+  const from = start(box);
+  const pad = NOTE_MARK.head + 8;
+  const ox = Math.min(box.x, point.x) - pad, oy = Math.min(box.y, point.y) - pad;
+  const w = Math.ceil(Math.max(box.x + box.w, point.x) + pad - ox), h = Math.ceil(Math.max(box.y + box.h, point.y) + pad - oy);
+  const s = { x: f1(from.x - ox), y: f1(from.y - oy) }, e = { x: f1(point.x - ox), y: f1(point.y - oy) };
+  const at = { x: f1((left ? box.x + box.w - HAND.padLeft * px : box.x + HAND.padLeft * px) - ox), y: f1(box.y + lh / 2 + px * 0.35 - oy) };
+  // The arrow first, then the words: the draw-in writes the label once the arrow has reached its point.
+  const body = () => arrow(s.x, s.y, e.x, e.y, NOTE_MARK.pen, NOTE_MARK.head) + text(at.x, at.y, label, px, left ? "end" : "start");
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-label="${esc(`label: ${label}`)}">${boiled(body)}</svg>`;
+  return { x: ox, y: oy, w, h, svg, label: box, points: [s, e] };
+}

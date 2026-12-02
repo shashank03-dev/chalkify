@@ -497,6 +497,7 @@ export const en = {
       kept_clean: "Left an arrow out to keep the board clean",
       took_back: "Took the correction back",
       copied: (w: string) => `Brought a small copy of ${w}`,
+      labelled: (w: string) => `Labelled ${w}`,
     },
   },
 } as const;

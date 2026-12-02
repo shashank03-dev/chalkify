@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildSketch, parsePrim, SKETCH } from "@/library/sketch";
+import { buildSketch, HIDES, parsePrim, partName, SKETCH } from "@/library/sketch";
 import { renderDoodleData } from "@/library/doodles/engine";
 import { parsePlan } from "@/board/plan";
 import { itemKey, ITEM_KINDS } from "@/board/types";
@@ -30,7 +30,56 @@ describe("parsePrim", () => {
     expect(parsePrim("circle 5 5 3 sparkly")).toBeNull();
   });
   it("drops anything off-spec: unknown op, wrong count, not a number, out of the canvas, zero size, relative or arc paths", () => {
-    for (const bad of ["star 1 2 3", "circle 1 2", "circle 1 2 x", "circle 1 2 0", `circle ${SKETCH.canvas + SKETCH.slack + 1} 2 3`, "rect 0 0 0 10", "rect 400 400 80 80", "line 5 5 5 5", "path m0 0 l10 10", "path M0 0 A5 5 0 0 1 10 10", "path L0 0", "path M0", "path M0 0 Z 1", "", "bold", `path M0 0 ${"L1 1 ".repeat(200)}`, "path M0 0 L1e3 2"]) expect(parsePrim(bad), bad).toBeNull();
+    for (const bad of ["star 1 2 3", "circle 1 2", "circle 1 2 x", "circle cx 1 cy 2", "circle q 1 2 3", "rect wide 0 0 10 10", "circle 1 2 0", `circle ${SKETCH.canvas + SKETCH.slack + 1} 2 3`, "rect 0 0 0 10", "rect 400 400 80 80", "line 5 5 5 5", "path m0 0 l10 10", "path M0 0 A5 5 0 0 1 10 10", "path L0 0", "path M0", "path M0 0 Z 1", "", "bold", `path M0 0 ${"L1 1 ".repeat(200)}`, "path M0 0 L1e3 2"]) expect(parsePrim(bad), bad).toBeNull();
+  });
+});
+
+describe("numbers named the SVG way (seen live 2026-12-01: a bicycle's wheels as 'circle cx 120 cy 280 r 60' were dropped)", () => {
+  it("drops the names, keeps the numbers in order, any case, with = or :", () => {
+    expect(parsePrim("circle cx 120 cy 280 r 60 bold")).toEqual(["c", 120, 280, 60, { w: "bold" }]);
+    expect(parsePrim("circle cx=120 cy=280 r=60")).toEqual(["c", 120, 280, 60]);
+    expect(parsePrim("ellipse CX:200 CY:200 RX:100 RY:50")).toEqual(["e", 200, 200, 100, 50]);
+    expect(parsePrim("rect x 10 y 20 width 30 height 40")).toEqual(["r", 10, 20, 30, 40]);
+    expect(parsePrim("rect x=10 y=20 w=30 h=40")).toEqual(["r", 10, 20, 30, 40]);
+    expect(parsePrim("line x1 0 y1 0 x2 10 y2 10")).toEqual(["l", 0, 0, 10, 10]);
+    expect(parsePrim("rect x 0 0 10 10")).toEqual(["r", 0, 0, 10, 10]); // a bare name with its number after it
+    // A path's letters are its commands: never stripped.
+    expect(parsePrim("path M0 0 L10 10")).toEqual(["p", "M0 0 L10 10"]);
+  });
+  it("the bicycle the model sent now has both wheels", () => {
+    const d = buildSketch("Bicycle", [{ id: "wheel1", label: "two wheels", draw: "circle cx 120 cy 280 r 60 bold" }, { id: "wheel2", label: "two wheels", draw: "circle cx 280 cy 280 r 60 bold" }, { id: "frame", label: "frame", draw: "path M120 280 L200 200 L280 280 Z bold" }])!;
+    expect(d.parts.map((p) => [p.id, p.label, p.draw.length])).toEqual([["wheel1", "wheels", 2], ["frame", "frame", 1]]);
+  });
+});
+
+describe("part names and repeated parts", () => {
+  it("a count or an article in front goes; the rest of the name stays", () => {
+    expect(["four sails", "Two wheels", "the six strings", "a lid", "3 pedals", "tall tower", "two", "One-way valve", "  four  sails "].map(partName)).toEqual(["sails", "wheels", "strings", "lid", "pedals", "tall tower", "two", "One-way valve", "sails"]);
+  });
+  it("parts with the same name (any case) are one part: drawn together, labelled once, under the first id", () => {
+    const d = buildSketch("Drone", [
+      { id: "p1", label: "Propellers", draw: "circle 50 50 20" }, { id: "body", label: "body", draw: "rect 150 150 100 100" },
+      { id: "p2", label: "propellers", draw: "circle 350 50 20" }, { id: "p3", label: "four propellers", draw: "circle 50 350 20" },
+    ])!;
+    expect(d.parts.map((p) => [p.id, p.label, p.draw.length])).toEqual([["p1", "Propellers", 3], ["body", "body", 1]]);
+    expect(renderDoodleData(d, { seed: "x", labels: true }).svg.match(/data-label="[^"]*propellers"/gi)).toHaveLength(1); // the word written once
+  });
+});
+
+describe("a fill never hides an earlier part (seen live 2026-12-01: Saturn's filled ring covered the planet)", () => {
+  it("a later shape whose fill would cover half or more of an earlier part is drawn as an outline; its weight stays", () => {
+    const d = buildSketch("Saturn", [{ id: "body", label: "Saturn", draw: "circle 200 200 80 bold", fill: "amber" }, { id: "rings", label: "rings", draw: "ellipse 200 200 160 50 bold", fill: "amber" }])!;
+    expect(d.parts[0]!.draw[0]).toEqual(["c", expect.any(Number), expect.any(Number), expect.any(Number), { w: "bold", f: "amber" }]);
+    expect(d.parts[1]!.draw[0]).toEqual(["e", expect.any(Number), expect.any(Number), expect.any(Number), expect.any(Number), { w: "bold" }]);
+    // No weight: no style left at all.
+    const plain = buildSketch("x", [{ id: "a", label: "a", draw: "rect 100 100 100 100" }, { id: "b", label: "b", draw: "rect 90 90 120 120", fill: "red" }])!;
+    expect(plain.parts[1]!.draw[0]).toHaveLength(5);
+  });
+  it("a fill that covers less than HIDES of every earlier part keeps its colour (a basket under ropes, a lamp on a tower)", () => {
+    const d = buildSketch("Lighthouse", [{ id: "tower", label: "tower", draw: "rect 160 100 80 280" }, { id: "lamp", label: "lamp", draw: "rect 170 60 60 50", fill: "amber" }, { id: "basket", label: "basket", draw: "rect 0 0 10 10 thin", fill: "red" }])!;
+    expect(HIDES).toBe(0.5);
+    expect(d.parts[1]!.draw[0]!.at(-1)).toEqual({ f: "amber" });
+    expect(d.parts[2]!.draw[0]!.at(-1)).toEqual({ w: "thin", f: "red" });
   });
 });
 
@@ -53,7 +102,7 @@ describe("buildSketch", () => {
     expect(d.parts[0]!.label).toBe("a part");
     expect(d.parts[0]!.draw).toHaveLength(2);
     expect(d.parts[1]!.label).toHaveLength(SKETCH.maxLabel);
-    const many = buildSketch("m", Array.from({ length: 12 }, (_, i) => ({ id: `p${i}`, label: "l", draw: Array.from({ length: 20 }, () => "circle 50 50 10").join(";") })))!;
+    const many = buildSketch("m", Array.from({ length: 12 }, (_, i) => ({ id: `p${i}`, label: `l${i}`, draw: Array.from({ length: 20 }, () => "circle 50 50 10").join(";") })))!;
     expect(many.parts).toHaveLength(Math.min(SKETCH.maxParts, Math.ceil(SKETCH.maxTotal / SKETCH.maxPrims)));
     expect(many.parts.every((p) => p.draw.length <= SKETCH.maxPrims)).toBe(true);
     expect(many.parts.reduce((n, p) => n + p.draw.length, 0)).toBeLessThanOrEqual(SKETCH.maxTotal);

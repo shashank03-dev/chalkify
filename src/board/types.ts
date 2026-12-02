@@ -68,7 +68,22 @@ export const PARTS_MAX = 12;
 /** Arrows sent per diagram (a demo adds a prepared arrow only when the diagram doesn't have it). */
 export const LINKS_MAX = 40;
 /** What the decide route accepts for each board line (handlers.ts); the session cuts the board to fit. */
-export const SENT = { id: 80, title: 200, partId: 40, partLabel: 60, older: 60, olderTitle: 80, roadmap: 16 } as const;
+export const SENT = { id: 80, title: 200, partId: 40, partLabel: 60, older: 60, olderTitle: 80, roadmap: 16, notes: 6, note: 40, ink: 12 } as const;
+
+/** Where a piece of the speaker's own ink is on the board, in words the model can match ("the drawing on the left"). */
+export const INK_WHERE = ["top left", "top", "top right", "left", "middle", "right", "bottom left", "bottom", "bottom right"] as const;
+
+/**
+ * A piece of the speaker's own ink (strokes that touch: a sketch, a word), as the model sees it: i1, i2, ... oldest
+ * first. Only annotate, point and zoom may use it: it is theirs, the board never changes or erases it.
+ */
+export interface InkItem {
+  /** One stroke of the piece (the piece is found again from it). */
+  id: string;
+  where: (typeof INK_WHERE)[number];
+  /** The words of the annotations on it. */
+  notes?: string[];
+}
 
 /** A named part of a drawing, with its box relative to the shape's top-left when known. */
 export interface Part {
@@ -96,6 +111,8 @@ export interface BoardItem {
   take?: number;
   /** A small copy brought for a callback: the drawing it copies. */
   copyOf?: string;
+  /** The words of the annotations on it (annotate), so the model sees what is labelled already. */
+  notes?: string[];
   /** Board only (never sent): its page box, and for an arrow drawn by connect, the two drawings it joins. */
   box?: { x: number; y: number; w: number; h: number };
   ends?: [string, string];
@@ -127,6 +144,8 @@ export interface DecideContext {
   roadmap?: RoadmapLine[];
   /** Words the speech service heard wrong this talk, as the speaker meant them (analyze fixes), newest last. */
   spellings?: WordFix[];
+  /** The speaker's own ink on screen, oldest first (at most SENT.ink): annotate, point and zoom may use it. */
+  ink?: InkItem[];
   /** A warm-up when the mic starts: answered like any call (so the model is ready), never logged, never drawn. */
   warm?: true;
 }

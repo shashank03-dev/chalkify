@@ -17,6 +17,8 @@ import { renderDoodle } from "@/library/doodles";
 import { renderDoodleData } from "@/library/doodles/engine";
 import { renderShape, type ShapeKind } from "@/library/shapes";
 import { correctionSvg } from "@/library/correction";
+import { codeLayout, codeParts } from "@/library/code";
+import { cleanTrace, controlRun, readCode, readRun, type CodeData, type RunControl, type Trace } from "./trace";
 import { openingLookOf, openingProps, openingSvg, type OpeningLook } from "@/demo/opening";
 import { teamSvg, type TeamDrawing } from "@/demo/team";
 import { recapPicPart, recapSvg } from "@/demo/closing";
@@ -163,6 +165,12 @@ export function buildShape(item: Item, seed: string): Built | null {
     case "correction": {
       const c = correctionSvg(item.wrong, item.right);
       return { type: SHAPE_TYPES.freeform, props: { svg: c.svg, w: c.w, h: c.h, ai: true }, w: c.w, h: c.h };
+    }
+    case "code": {
+      // The program as data: the shape draws each frame of it (a run steps through it), see ChalkShapes.
+      const data: CodeData = { title: item.title, language: item.language, lines: item.lines, notes: item.notes };
+      const l = codeLayout(data);
+      return { type: SHAPE_TYPES.code, props: { payload: JSON.stringify(data), w: l.w, h: l.h, ai: true }, w: l.w, h: l.h, parts: codeParts(data) };
     }
     case "shape": {
       const s = renderShape(item.shape, item.label);
@@ -416,7 +424,7 @@ export class TldrawBoardPort implements BoardPort {
         ...(parts?.length ? { parts } : {}), ...(links.length ? { links } : {}), inView: !!r && overlaps(r, { x: view.x, y: view.y, w: view.w, h: view.h }),
         ...(typeof s.meta.take_of === "string" ? { takeOf: s.meta.take_of, take: Number(s.meta.take) } : {}), ...(typeof s.meta.copy_of === "string" ? { copyOf: s.meta.copy_of } : {}),
         ...(r ? { box: r } : {}), ...(s.meta.ends ? { ends: (s.meta.ends as unknown as Target[]).map((e) => e.id) as [string, string] } : {}),
-        ...(notes.length ? { notes } : {}),
+        ...(notes.length ? { notes } : {}), ...(s.type === SHAPE_TYPES.code && this.codeOf({ id: s.id })?.trace ? { runs: true } : {}),
       };
     });
   }
@@ -948,7 +956,8 @@ export class TldrawBoardPort implements BoardPort {
     const shape = this.editor.getShape(t.id as TLShapeId);
     if (!shape) return false;
     // Pointing, and every motion under reduced motion: the still red ring says "look here" without movement.
-    if (motion === "point" || this.d.reducedMotion?.()) return this.highlight(t);
+    // A run needs its steps first (the session asks for them, then calls run): pointed at meanwhile.
+    if (motion === "point" || motion === "run" || this.d.reducedMotion?.()) return this.highlight(t);
     if (motion === "flow") return this.flow(shape) || this.animate(t, "pulse");
     const el = (this.d.shapeElement ?? domShapeElement)(shape.id);
     if (!el || typeof el.animate !== "function") return this.highlight(t); // not rendered right now: point instead
@@ -956,6 +965,47 @@ export class TldrawBoardPort implements BoardPort {
     el.animate(MOVES[motion].keyframes, moveTiming(motion));
     this.d.onMotion?.({ id: shape.id, motion });
     this.zoomTo({ id: shape.id });
+    return true;
+  }
+
+  /** The program of a code drawing (its whole drawing, whatever part is named); null when it is not one. */
+  codeOf(t: Target): CodeData | null {
+    const s = this.editor.getShape(t.id as TLShapeId);
+    return s?.type === SHAPE_TYPES.code ? readCode(String((s.props as { payload: unknown }).payload)) : null;
+  }
+
+  /**
+   * Starts a run of a code drawing with these steps (checked again against its lines): the drawing grows to hold the
+   * data beside the code and the caption below, at its current scale, pushing aside what it now covers. The steps
+   * then play from the run's start time alone (trace.ts runAt). False when it is not a code drawing or the steps
+   * don't fit its code.
+   */
+  run(t: Target, trace: Trace): boolean {
+    const shape = this.editor.getShape(t.id as TLShapeId);
+    const code = shape && this.codeOf(t);
+    const checked = code && cleanTrace(trace, code.lines);
+    if (!shape || !code || !checked) return false;
+    const data: CodeData = { title: code.title, language: code.language, lines: code.lines, notes: code.notes, trace: checked };
+    const l = codeLayout(data);
+    // Its scale now: against its size when drawn (base_w), else what its code (and any earlier run) lays out to.
+    const k = Number((shape.props as { w: number }).w) / (Number(shape.meta.base_w) || codeLayout(code).w);
+    const anchor = this.anchorOf(shape.id), old = this.groupRect(anchor);
+    this.editor.updateShape({ id: shape.id, type: shape.type, props: { payload: JSON.stringify(data), w: l.w * k, h: l.h * k }, meta: { ...shape.meta, base_w: l.w, base_h: l.h, run: { at: this.now(), from: 0 } } } as unknown as TLShapePartial);
+    this.makeRoom(anchor, old);
+    this.rewire();
+    return true;
+  }
+
+  /**
+   * A voice control of a code drawing's run (next step, back, pause, play, again): a new run state from now, kept out
+   * of undo (it is where the run is, not what is drawn). False when it changes nothing or there is no run.
+   */
+  control(t: Target, c: RunControl): boolean {
+    const shape = this.editor.getShape(t.id as TLShapeId);
+    const trace = shape && this.codeOf(t)?.trace;
+    const next = trace ? controlRun(trace, readRun(shape.meta.run) ?? undefined, c, this.now()) : null;
+    if (!shape || !next) return false;
+    this.editor.run(() => this.editor.updateShape({ id: shape.id, type: shape.type, meta: { ...shape.meta, run: { ...next } } } as unknown as TLShapePartial), { history: "ignore" });
     return true;
   }
 

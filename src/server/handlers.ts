@@ -8,6 +8,8 @@ import { decideWithPool } from "./gemini";
 import type { LaneEnv, Pool } from "./pool";
 import { PACK_NAME, type PackStore } from "./packs";
 import { researchTopic, searchFrom } from "./research";
+import { traceCode } from "./trace";
+import { CODE, TRACE } from "@/board/trace";
 import type { TopicNotes } from "@/board/types";
 import { guard, RateLimiter, readJson, GUARD } from "./guard";
 
@@ -165,6 +167,28 @@ export async function researchHandler(req: Request, d: Pick<Deps, "env" | "fetch
   const notes = await (d.research ?? researchTopic)(t.data.topic, { ...search, fetchFn: d.fetchFn, pool: d.pool });
   d.cache.set(t.data.topic, notes);
   return json(200, { notes });
+}
+
+const TraceBody = z.object({
+  language: z.string().max(CODE.language),
+  lines: z.array(z.string().max(CODE.maxCols)).min(1).max(CODE.maxLines).refine((ls) => ls.some((l) => l.trim())),
+  said: z.string().max(TRACE.said),
+});
+
+/**
+ * POST /api/board/trace {language, lines, said}: how a code drawing runs, step by step (src/server/trace.ts). 502 when
+ * no lane gave a run that checks out (today's count is given back), 503 when no model is set up.
+ */
+export async function traceHandler(req: Request, d: Pick<Deps, "limiter" | "fetchFn" | "pool"> & { trace?: typeof traceCode }): Promise<Response> {
+  const blocked = guard(req, d.limiter);
+  if (blocked) return blocked;
+  const body = await readJson(req);
+  if (!body.ok) return body.res;
+  const t = TraceBody.safeParse(body.value);
+  if (!t.success) return json(400, { error: "bad_request" });
+  if (!d.pool?.lanes.length) return json(503, { error: "ai_not_configured" });
+  const trace = await (d.trace ?? traceCode)(t.data, { fetchFn: d.fetchFn, pool: d.pool });
+  return trace ? json(200, { trace }) : json(502, { error: "no_trace" });
 }
 
 /** GET /api/demo/pack?name=: loads and checks a Demo Pack for the board, with every problem listed when it fails. */

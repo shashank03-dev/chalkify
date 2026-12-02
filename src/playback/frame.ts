@@ -7,7 +7,8 @@ import { moveAt, morphAt, wiggleAt } from "@/canvas/animation/frameAt";
 import { MOTION } from "@/canvas/animation/motion";
 import type { Move } from "@/canvas/animation/meaning";
 import { DRAW_IN } from "@/canvas/animation/drawIn";
-import { LookCache, lookAt, lookSvg, markupOf, planOf, rasterise, type LookKey, type Markup } from "./looks";
+import { codeFrameAt, LookCache, lookAt, lookSvg, markupOf, planOf, rasterise, type LookKey, type Markup } from "./looks";
+import { framePartsIn } from "@/library/code";
 import { fitScreen, type Rec, type Scene } from "./replay";
 
 /** Shapes Chalkify doesn't draw itself (the teacher's own ink, tldraw text and arrows): tldraw's own SVG of them. */
@@ -98,6 +99,14 @@ export class FrameRenderer {
 
   /** Which look a drawing has at t: a morph frame, a grow-in or draw-in step, flow dots, or a boil variant (with a wiggle). */
   private lookOf(m: Markup & { frames: number }, meta: Record<string, unknown>, t: number, since: number, s: Scene): LookKey {
+    // A code drawing that is running: the step at this moment (trace.ts runAt), its new parts drawing in as on the board.
+    const run = m.code ? codeFrameAt(m.code, this.o.startedAt + t) : null;
+    if (run) {
+      const code = run.frame, in_ = this.o.startedAt + t - run.since;
+      if (this.o.reduced) return { variant: 0, code };
+      if (in_ < MOTION.maxRevealMs) return { reveal: Math.floor(in_ / MOTION.frameMs), parts: framePartsIn(m.code!.data, code), code };
+      return { ...lookAt(t, null, m.frames), code };
+    }
     if (this.o.reduced) return m.dots ? { dots: -1 } : { variant: 0 };
     const rel = (at: unknown) => (typeof at === "number" ? at - this.o.startedAt : null);
     const morph = meta.morph as { at?: number } | undefined, mAt = rel(morph?.at);

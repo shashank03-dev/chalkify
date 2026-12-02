@@ -9,6 +9,7 @@ export const CHALK_SHAPE_PROPS = {
   [SHAPE_TYPES.formula]: { payload: T.string, w: T.number, h: T.number, ai: T.boolean },
   [SHAPE_TYPES.hand]: { text: T.string, w: T.number, h: T.number, fontPx: T.number, fontUrl: T.string, ai: T.boolean, seed: T.string },
   [SHAPE_TYPES.freeform]: { svg: T.string, w: T.number, h: T.number, ai: T.boolean },
+  [SHAPE_TYPES.code]: { payload: T.string, w: T.number, h: T.number, ai: T.boolean },
   [SHAPE_TYPES.opening]: { stage: T.string, text: T.string, fontPx: T.number, ink: T.string, underline: T.boolean, logo: T.string, w: T.number, h: T.number, seed: T.string },
 } as const;
 

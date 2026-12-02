@@ -14,6 +14,8 @@ export const METERED = {
   research: 200,
   understand: 60,
   revise: 300,
+  // One per "run it" on a code drawing.
+  trace: 300,
 } as const;
 
 export type Metered = keyof typeof METERED;

@@ -122,3 +122,55 @@ test("no recording yet: Playback says how to make one", async ({ page }) => {
   await page.goto("/playback");
   await expect(page.getByTestId("playback-empty")).toBeVisible({ timeout: 20_000 });
 });
+
+test("a code run plays back step by step, and the MP4 shows each step as the board did", async ({ page, browserName }) => {
+  test.skip(browserName !== "chromium", "the export frames are checked once; the export itself runs in every browser above");
+  test.setTimeout(180_000);
+  const lines = ["s = []", "s.append(3)", "s.append(5)", "s.pop()"];
+  const item = { kind: "code", title: "A small stack", language: "Python", lines, notes: [] };
+  const v = (items: string[]) => [{ view: "s", items }];
+  const trace = { input: "push 3, push 5, pop", result: "3 is left.", views: [{ id: "s", kind: "stack", label: "s" }], steps: [
+    { line: 1, say: "s starts empty.", set: v([]) }, { line: 2, say: "3 goes on top.", set: v(["3"]) }, { line: 3, say: "5 goes on top.", set: v(["3", "5"]) }, { line: 4, say: "5 comes off.", set: v(["3"]) },
+  ] };
+  await page.addInitScript(() => { sessionStorage.setItem("chalkify:talk", "code-e2e"); });
+  await fakeDeepgram(page);
+  await page.route("**/api/board/trace", (r) => r.fulfill({ json: { trace } }));
+  await mockRoutes(page, [plan(0.95, draw(item, { ref: "c" }), { do: "animate", target: { ref: "c" }, motion: "run" })]);
+  await startListening(page);
+  await say(page, "Write a small stack in Python and run it.");
+  // The whole run plays (about 2.7 s a step), then the mic stops.
+  await expect.poll(() => page.evaluate(() => {
+    const ed = (window as unknown as { __chalkEditor: { getCurrentPageShapes(): { type: string; meta: Record<string, unknown> }[] } }).__chalkEditor;
+    return (ed.getCurrentPageShapes().find((s) => s.type === "chalk-code")?.meta.run as { at: number } | undefined)?.at ?? null;
+  }), { timeout: 10_000 }).not.toBeNull();
+  const runAt = await page.evaluate(() => ((window as unknown as { __chalkEditor: { getCurrentPageShapes(): { type: string; meta: Record<string, unknown> }[] } }).__chalkEditor.getCurrentPageShapes().find((s) => s.type === "chalk-code")!.meta.run as { at: number }).at);
+  await page.waitForTimeout(13_000);
+  await page.getByTestId("mic-toggle").click();
+  await page.waitForTimeout(800);
+  const head = await page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((ok) => { const r = indexedDB.open("chalkify-playback", 1); r.onsuccess = () => ok(r.result); });
+    return await new Promise<{ startedAt: number; durationMs: number }>((ok) => { const r = db.transaction("headers").objectStore("headers").get("code-e2e"); r.onsuccess = () => ok(r.result); });
+  });
+  // Mid step 2 and mid step 3 (each step shows at least 2.2 s; its new parts have drawn in by 1.6 s).
+  const at = (step: number) => runAt - head.startedAt + step * 2600 + 1900;
+  await page.goto("/playback?s=code-e2e");
+  await expect(page.getByTestId("playback-board")).toBeVisible({ timeout: 20_000 });
+  for (const step of [1, 2]) {
+    await page.getByTestId("playback-seek").fill(String(Math.round(at(step))));
+    await page.waitForTimeout(1200);
+    await page.getByTestId("playback-board").screenshot({ path: `test-results/playback-code-step${step + 1}.png` });
+  }
+  const dl = page.waitForEvent("download");
+  await page.getByTestId("playback-download").click();
+  const file = "test-results/playback-code.mp4";
+  await (await dl).saveAs(file);
+  const frames = [1, 2].map((step) => {
+    const out = `test-results/playback-code-video-step${step + 1}.png`;
+    execFileSync("ffmpeg", ["-y", "-v", "error", "-ss", (at(step) / 1000).toFixed(3), "-i", file, "-frames:v", "1", out]);
+    return fs.readFileSync(out);
+  });
+  // The two steps look different in the video (the stack and the marked line changed).
+  expect(frames[0]!.equals(frames[1]!)).toBe(false);
+  const p = JSON.parse(execFileSync("ffprobe", ["-v", "error", "-show_format", "-of", "json", file], { encoding: "utf8" })) as { format: { duration: string } };
+  expect(Math.abs(Number(p.format.duration) - head.durationMs / 1000)).toBeLessThanOrEqual(0.1);
+});

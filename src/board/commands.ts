@@ -7,7 +7,11 @@ import { normText, type OpName } from "./types";
  * Orders the grammar knows. "undo" is the session's own undo (Z); "focus" frames the newest drawing
  * ("focus on this", "zoom in on that"); the rest are board ops.
  */
-export type FastCommand = Exclude<OpName, "remove" | "zoom_to" | "highlight" | "enlarge" | "shrink"> | "undo" | "focus" | "take_back";
+export type FastCommand = Exclude<OpName, "remove" | "zoom_to" | "highlight" | "enlarge" | "shrink"> | "undo" | "focus" | "take_back" | RunCommand;
+
+/** Controls of a code drawing's run (trace.ts). Only orders while one has been run: otherwise ordinary speech. */
+export type RunCommand = "run_next" | "run_back" | "run_pause" | "run_play" | "run_again";
+export const RUN_COMMANDS: ReadonlySet<FastCommand> = new Set<RunCommand>(["run_next", "run_back", "run_pause", "run_play", "run_again"]);
 
 /** Commands safe to run on an interim transcript (cheap and harmless if the words change). */
 export const INTERIM_SAFE: ReadonlySet<FastCommand> = new Set(["zoom_in", "zoom_out", "zoom_fit", "focus"]);
@@ -33,6 +37,13 @@ const GRAMMAR: [FastCommand, RegExp][] = [
   // The teacher keeps what they said over a correction. Only within 20 s of one (the session checks); otherwise it is
   // ordinary speech.
   ["take_back", /^(?:no )?(?:leave it|thats fine|that is fine|i meant that)$/],
+  // A code drawing's run. Never a bare "next" or "wait": those move a lesson on, not the code.
+  ["run_next", /^(?:(?:go to |show (?:me |us )?)?(?:the )?next (?:step|line)|step (?:forward|ahead|on)|one step (?:forward|ahead))$/],
+  ["run_back", /^(?:(?:go to |show (?:me |us )?)?(?:the )?previous (?:step|line)|(?:go )?back (?:a|one) (?:step|line)|step back(?:wards)?|one step back)$/],
+  ["run_pause", /^(?:pause|pause (?:it|that|this|the code|the run|the animation)|stop the (?:code|run|animation))$/],
+  ["run_play", /^(?:play|play it|resume|resume it|continue|continue the run|keep going|carry on)$/],
+  // "Again" is a closer, so "run it again" arrives as "run it": with a run on the board, that is the same run again.
+  ["run_again", /^(?:replay|replay it|run it|run (?:the code|that|this)(?: code)?)$/],
 ];
 
 /** At most this many words after trimming openers/closers: orders are short. */

@@ -77,6 +77,17 @@ const all = (...cs: ((p: Plan) => string | null)[]) => (p: Plan) => cs.reduce<st
 
 /** Anything drawn (a picture-fit case checks the pictures, not the shape of the answer). */
 const DREW = "(?!nothing$).+";
+/** The code a plan writes: in `language`, several lines, real indentation (one line indented under another). */
+const codeIn = (language: RegExp) => (p: Plan) => {
+  const c = p.steps.flatMap((s) => (s.do === "draw" && s.item.kind === "code" ? [s.item] : []))[0];
+  if (!c) return "no code written";
+  if (!language.test(c.language)) return `language ${c.language}`;
+  if (c.lines.length < 3) return `only ${c.lines.length} lines`;
+  return c.lines.some((l) => /^\s+\S/.test(l)) ? null : "no indentation";
+};
+/** No code written: the speech never asked for any. */
+const noCode = (p: Plan) => (p.steps.some((s) => s.do === "draw" && s.item.kind === "code") ? "wrote code nobody asked for" : null);
+const STACK_CODE: Row = ["code", "A stack with push and pop", [["l1", "line 1: class Stack:"], ["l3", "line 3: self.items = []"], ["l6", "line 6: self.items.append(x)"], ["l9", "line 9: return self.items.pop()"]]];
 const CASES: Case[] = [
   // Picture fit, said the way people talk. People are people (never the thing they work on); no near icon.
   { board: [["note", "Hiring plan next quarter"]], say: "So, um, for next quarter we need, like, two backend engineers, one designer and, uh, a support lead.", want: DREW, check: fits(/engineer|designer|lead|developer|dev\\b/i, ["person", "people"]) },
@@ -196,6 +207,14 @@ const CASES: Case[] = [
   { say: "Draw a lighthouse standing on a rocky island, with its beam of light shining out.", want: "sketch|picture|doodle", check: says(/lighthouse/i) },
   { say: "Picture a suspension bridge: two tall towers, the main cables hanging between them, and the road deck below.", want: "sketch|component", check: all(says(/tower/i), says(/cable/i), says(/deck|road/i)) },
   { say: "so the, uh, the thing is like, a camera, you know, has a lens at the front and, um, the sensor at the back", want: DREW, check: all(says(/lens/i), says(/sensor/i)) },
+  // Code (added 2026-12-02): whole programs with their indentation, a run when they ask to see it, never code nobody asked for.
+  { say: "Can you write the code for a stack in Python with push and pop?", want: "code|heading\\+code(@below)?", check: codeIn(/python/i) },
+  { say: "Chalkify, write a Java function that reverses an array.", want: "code|heading\\+code(@below)?", check: codeIn(/java/i) },
+  { say: "Write binary search in C++ and walk us through it looking for 7 in 1, 3, 5, 7, 9.", want: "(heading\\+)?code(@below)?\\+animate:run:\\w+", check: codeIn(/c\+\+|cpp/i) },
+  { say: "Okay, now let's run it and see what happens to the stack.", board: [STACK_CODE], want: "animate:run:s1(\\.\\w+)?" },
+  { say: "so um, let's dry run this, uh, push three, push five and then pop", board: [STACK_CODE], want: "animate:run:s1(\\.\\w+)?" },
+  { say: "Look at line six, that's where the new item goes on top.", board: [STACK_CODE], want: "animate:point:s1\\.l6|annotate:s1\\.l6" },
+  { say: "A stack is last in, first out, like a pile of plates: the last plate you put on is the first one you take off.", want: DREW, check: noCode },
 ];
 
 const kindOf = (i: Item) => (i.kind === "diagram" && i.nodes.filter((n) => n.icon).length * 2 >= i.nodes.length ? "picture" : i.kind === "note" && i.style === "heading" ? "heading" : i.kind);

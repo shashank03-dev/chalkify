@@ -11,13 +11,17 @@ import { buildSketch, SKETCH } from "@/library/sketch";
 import { resolveComponent } from "./catalog";
 import { SPOTS, type Spot } from "./compose";
 import { LIMITS, resolveRef } from "./decision";
+import { cleanCode, cleanNotes, clip, CODE, codeSaid, languageName, runSaid } from "./trace";
 import type { BoardItem, InkItem, Item, Target } from "./types";
 import type { Tone } from "@/library/design";
 
 export const RELATIONS = ["inside", "around", "left_of", "right_of", "above", "below"] as const;
 export type Relation = (typeof RELATIONS)[number];
-/** point = ring it; flow = a dot travels its arrows; the rest move the drawing itself, in stop motion. */
-export const MOTIONS = ["point", "flow", "pulse", "shake", "spin", "grow"] as const;
+/**
+ * point = ring it; flow = a dot travels its arrows; run = step through a code drawing line by line (trace.ts); the rest
+ * move the drawing itself, in stop motion.
+ */
+export const MOTIONS = ["point", "flow", "pulse", "shake", "spin", "grow", "run"] as const;
 export type Motion = (typeof MOTIONS)[number];
 export const CAMERA_OPS = ["zoom_to", "zoom_in", "zoom_out", "zoom_fit", "back"] as const;
 export type CameraOp = (typeof CAMERA_OPS)[number];
@@ -116,7 +120,11 @@ const DrawDiagram = z.object({ ref, title: str(LIMITS.title), nodes: z.array(nod
 export const CORRECTION_WORDS = { wrong: 6, right: 8 } as const;
 const wordsMax = (n: number) => z.string().trim().min(1).max(80).refine((s) => s.split(/\s+/).length <= n).optional().catch(undefined);
 const Write = z.object({
-  ref, style: z.enum(["heading", "note", "formula", "correction"]), text: z.string().trim().max(LIMITS.tex).optional().catch(undefined), title: opt(LIMITS.title), color, at,
+  ref, style: z.enum(["heading", "note", "formula", "correction", "code"]), title: opt(LIMITS.title), color, at,
+  // Code is longer than any note or formula; its own limits are checked by cleanCode.
+  // Not trimmed: code keeps its first line's indentation (cleanCode); the other styles trim it (writeItem).
+  text: z.string().max(CODE.maxLines * (CODE.maxCols + 1) + 200).optional().catch(undefined),
+  language: opt(40), explain: z.array(z.unknown()).optional().catch(undefined),
   wrong: wordsMax(CORRECTION_WORDS.wrong), right: wordsMax(CORRECTION_WORDS.right),
   variables: z.array(z.object({ symbol: str(LIMITS.symbol), meaning: str(LIMITS.meaning) })).max(LIMITS.variables).catch([]).optional(),
 });
@@ -173,14 +181,28 @@ function pictureItem(picture: string, label: string | undefined, title: string |
 }
 
 function writeItem(w: z.infer<typeof Write>): Item | null {
+  if (w.style === "code") return codeItem(w);
+  // Longer than a formula: not a note, heading or formula the board can write.
+  if (w.text !== undefined && w.text.trim().length > LIMITS.tex) return null;
   if (w.style === "correction") return w.wrong && w.right ? { kind: "correction", wrong: w.wrong, right: w.right } : null;
-  const text = w.text;
+  const text = w.text?.trim();
   if (!text) return null;
   if (w.style === "formula") {
     const variables = (w.variables ?? []).filter((v) => text.includes(v.symbol)); // cards only for symbols in it
     return { kind: "formula", tex: text, variables, title: w.title ?? text, ...(w.color ? { color: w.color } : {}) };
   }
   return { kind: "note", style: w.style === "heading" ? "heading" : "text", text: text.slice(0, LIMITS.note), ...(w.color ? { color: w.color } : {}) };
+}
+
+/** A code drawing: the program in clean lines (cleanCode), a title, its language, notes on real lines only. */
+function codeItem(w: z.infer<typeof Write>): Item | null {
+  const lines = w.text ? cleanCode(w.text) : null;
+  if (!lines) return null;
+  const language = clip(languageName(w.language ?? ""), CODE.language);
+  const title = clip(w.title ?? "", CODE.title) || (language ? `${language} code` : "Code");
+  // The tool calls a note's words "note"; the drawing keeps them as "text".
+  const raw = (w.explain ?? []).map((x) => (x && typeof x === "object" ? { line: (x as { line?: unknown }).line, text: (x as { note?: unknown; text?: unknown }).note ?? (x as { text?: unknown }).text } : x));
+  return { kind: "code", title, language, lines, notes: cleanNotes(raw, lines) };
 }
 
 function componentItem(c: { component: string; params_json?: string; title?: string }): Item | null {
@@ -212,6 +234,8 @@ export function parsePlan(calls: ToolCall[], board: BoardItem[], said?: { text: 
   // speaker (seen live: "today, photosynthesis" drew all six parts at once, then the teaching line only pointed).
   const announcing = calls.some((c) => c.name === "write" && (c.args as { style?: unknown } | undefined)?.style === "heading");
   const refs = new Set<string>();
+  /** A code drawing: one on the board, or one this answer draws (its whole drawing, whatever part was named). */
+  const isCode = (t: PlanTarget) => ("id" in t ? board.find((b) => b.id === t.id)?.kind === "code" : plan.steps.some((x) => x.do === "draw" && x.ref === t.ref && x.item.kind === "code"));
   /** `exact`: a part that is not on the board fails, instead of meaning the whole drawing (erase and change). */
   const target = (s: string | undefined, exact = false): PlanTarget | null => {
     if (!s) return null;
@@ -286,6 +310,8 @@ export function parsePlan(calls: ToolCall[], board: BoardItem[], said?: { text: 
       }
       case "write": {
         const p = Write.safeParse(a);
+        // Code only when the speech is about code: a topic told in words never becomes a made-up program.
+        if (p.success && p.data.style === "code" && said && !codeSaid(said.text)) break;
         // A correction goes right of the drawing it is about, whatever placement was asked for.
         const at = p.success && p.data.style === "correction" && p.data.at ? { ...p.data.at, relation: "right_of" as const } : p.success ? p.data.at : undefined;
         if (p.success) step = draw(writeItem(p.data), p.data.ref, at);
@@ -355,6 +381,8 @@ export function parsePlan(calls: ToolCall[], board: BoardItem[], said?: { text: 
         const p = Animate.safeParse(a);
         // Their own ink can be pointed at, never moved by the board.
         const t = p.success ? target(p.data.target) ?? (p.data.motion === "point" ? inkRef(p.data.target) : null) : null;
+        // A run is only of code, and only when they asked to see it run (it costs a model call of its own).
+        if (p.success && t && p.data.motion === "run" && !(isCode(t) && (!said || runSaid(said.text)))) break;
         if (p.success && t) step = { do: "animate", target: t, motion: p.data.motion };
         break;
       }

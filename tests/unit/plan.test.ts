@@ -399,3 +399,47 @@ describe("parsePlan: annotate (a label with an arrow on what is already drawn)",
     expect(parsePlan([call("analyze", { to: "board", sure: 1 }), call("animate", { target: "i1", motion: "shake" }), call("erase", { what: "it", target: "i1" }), call("change", { target: "i1", size: "bigger" }), call("connect", { from: "i1", to: "s1" }), call("add_to", { target: "i1", nodes: [{ id: "a", label: "veins" }] }), call("camera", { op: "zoom_to" })], BOARD, said, [], INK).steps).toEqual([]);
   });
 });
+
+describe("parsePlan: code, and running it", () => {
+  const CODE_BOARD: BoardItem[] = [...BOARD, { id: "shape:c", kind: "code", title: "Stack", parts: [{ id: "l1", label: "line 1: s = []" }] }];
+  const asked = { text: "Can you write the code for a stack in Python and run it?" };
+  const writeCode = (more: Record<string, unknown> = {}) => call("write", { style: "code", text: "```python\ns = []\ns.append(3)\n```", language: "Python", title: "Stack", ...more });
+
+  it("writes code as clean lines with its title, language and notes on real lines", () => {
+    expect(parsePlan([writeCode({ ref: "c", explain: [{ line: 2, note: "adds 3" }, { line: 9, note: "no such line" }, { line: 1, text: "text works too" }, "junk"] })], BOARD, asked).steps).toEqual([
+      { do: "draw", ref: "c", item: { kind: "code", title: "Stack", language: "Python", lines: ["s = []", "s.append(3)"], notes: [{ line: 1, text: "text works too" }, { line: 2, text: "adds 3" }] } },
+    ]);
+  });
+
+  it("names untitled code by its language, keeps its first line's indentation relative to the rest", () => {
+    const s = parsePlan([call("write", { style: "code", text: "    x = 1\n        y = 2", language: "" })], BOARD, asked).steps[0] as Extract<Step, { do: "draw" }>;
+    expect(s.item).toEqual({ kind: "code", title: "Code", language: "", lines: ["x = 1", "    y = 2"], notes: [] });
+    const t = parsePlan([call("write", { style: "code", text: "x = 1", language: "Rust" })], BOARD, asked).steps[0] as Extract<Step, { do: "draw" }>;
+    expect(t.item).toMatchObject({ title: "Rust code", language: "Rust" });
+  });
+
+  it("drops code that is empty, too long, or not asked for (speech about anything but code)", () => {
+    expect(steps([writeCode({ text: "" })], asked)).toEqual([]);
+    expect(steps([writeCode({ text: undefined })], asked)).toEqual([]);
+    expect(steps([writeCode({ text: "x".repeat(120) })], asked)).toEqual([]);
+    expect(steps([writeCode()], { text: "A stack is last in, first out, like a pile of plates." })).toEqual([]);
+    expect(steps([writeCode()])).toHaveLength(1); // no speech to check (tests, warm-up): kept
+  });
+
+  it("never lets a note, heading or formula through longer than a formula", () => {
+    expect(steps([call("write", { style: "note", text: "x".repeat(400) })])).toEqual([]);
+    expect(steps([call("write", { style: "heading", text: "  Stacks  " })])).toEqual([{ do: "draw", item: { kind: "note", style: "heading", text: "Stacks" } }]);
+  });
+
+  it("runs only a code drawing (on the board or drawn in this answer), only when they asked to see it run", () => {
+    const run = (target: string) => call("animate", { target, motion: "run" });
+    expect(parsePlan([run("s3")], CODE_BOARD, asked).steps).toEqual([{ do: "animate", target: { id: "shape:c" }, motion: "run" }]);
+    expect(parsePlan([run("s3.l1")], CODE_BOARD, asked).steps).toEqual([{ do: "animate", target: { id: "shape:c", part: "l1" }, motion: "run" }]);
+    expect(parsePlan([writeCode({ ref: "c" }), run("c")], BOARD, asked).steps.map((s) => s.do)).toEqual(["draw", "animate"]);
+    expect(parsePlan([run("s1")], CODE_BOARD, asked).steps).toEqual([]); // a diagram is not code
+    expect(parsePlan([call("draw_shape", { ref: "c", shape: "circle" }), run("c")], BOARD, asked).steps.map((s) => s.do)).toEqual(["draw"]);
+    expect(parsePlan([run("s3")], CODE_BOARD, { text: "This is the stack we wrote." }).steps).toEqual([]);
+    expect(parsePlan([run("s3")], CODE_BOARD).steps).toHaveLength(1);
+    expect(parsePlan([call("animate", { target: "s3", motion: "point" })], CODE_BOARD, { text: "look at this" }).steps).toHaveLength(1);
+  });
+});

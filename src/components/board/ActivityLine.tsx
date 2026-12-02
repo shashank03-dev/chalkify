@@ -13,7 +13,8 @@ export function didText(d: Did): string {
   const t = en.board.activity;
   switch (d.k) {
     case "animated": return t.animated[d.motion](d.what);
-    case "cleared": case "undid": case "camera": case "unsure": case "missing": case "repeat": case "failed": case "whole_only": case "kept_clean": case "took_back": return t[d.k];
+    case "run": return t.run[d.c];
+    case "cleared": case "undid": case "camera": case "unsure": case "missing": case "repeat": case "failed": case "whole_only": case "kept_clean": case "took_back": case "run_failed": return t[d.k];
     default: return t[d.k](d.what);
   }
 }

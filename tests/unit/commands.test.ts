@@ -56,3 +56,40 @@ describe("matchCommand", () => {
     expect([...INTERIM_SAFE].sort()).toEqual(["focus", "zoom_fit", "zoom_in", "zoom_out"]);
   });
 });
+
+describe("run controls (a code drawing's run)", () => {
+  it.each([
+    ["Next step.", "run_next"],
+    ["Okay, show us the next line.", "run_next"],
+    ["Step forward please", "run_next"],
+    ["Previous step.", "run_back"],
+    ["Go back one step.", "run_back"],
+    ["Step back", "run_back"],
+    ["Pause.", "run_pause"],
+    ["Pause the code", "run_pause"],
+    ["Stop the animation.", "run_pause"],
+    ["Play.", "run_play"],
+    ["Continue.", "run_play"],
+    ["Keep going.", "run_play"],
+    ["Replay it.", "run_again"],
+    ["Run it again.", "run_again"],
+    ["Okay, run the code again please.", "run_again"],
+  ])("%s -> %s", (text, cmd) => {
+    expect(matchCommand(text)).toBe(cmd);
+  });
+
+  it.each([
+    "Next.", // moves a lesson on, not the code
+    "Go back.", // the camera's
+    "Wait.",
+    "Run it with seven instead.",
+    "The next step of mitosis is anaphase.",
+    "Stop.",
+  ])("not a run control: %s", (text) => {
+    expect(String(matchCommand(text))).not.toMatch(/^run_/);
+  });
+
+  it("never runs from a half-heard line", () => {
+    for (const c of ["run_next", "run_back", "run_pause", "run_play", "run_again"] as const) expect(INTERIM_SAFE.has(c)).toBe(false);
+  });
+});

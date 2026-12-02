@@ -18,7 +18,8 @@ vi.mock("mediabunny", () => ({
   AudioBufferSource: class { add = async () => { mb.audio++; }; },
 }));
 
-import { inlineImages, lookAt, LookCache, lookSvg, markupOf, planOf, rasterise } from "@/playback/looks";
+import { codeFrameAt, inlineImages, lookAt, LookCache, lookSvg, markupOf, planOf, rasterise } from "@/playback/looks";
+import { stepMs, type Trace } from "@/board/trace";
 import { FrameRenderer } from "@/playback/frame";
 import { timelineAudio } from "@/playback/audio";
 import { exportSupport, exportVideo, VIDEO } from "@/playback/export";
@@ -217,6 +218,70 @@ describe("FrameRenderer", () => {
     await r.draw(ctx2d() as never, new Replay([{ t: 0, k: "snapshot", records: [rec({ kind: "note", style: "text", text: "x" }, "shape:a")], page }]).at(0), 1280, 720);
     expect(drawn[0]).toMatchObject({ x: 0, y: 0 });
   });
+});
+
+describe("code runs in Playback and the export", () => {
+  const page = "page:1";
+  const LINES = ["s = []", "s.append(3)", "s.pop()"];
+  const code: Item = { kind: "code", title: "Stack", language: "Python", lines: LINES, notes: [] };
+  const TRACE: Trace = { input: "push 3", result: "empty again", views: [{ id: "s", kind: "stack", label: "s" }], steps: [
+    { line: 2, say: "3 on top", set: { s: { items: ["3"], pairs: [], edges: [], marks: [] } } },
+    { line: 3, say: "3 comes off", set: { s: { items: [], pairs: [], edges: [], marks: [] } } },
+  ] };
+  /** A code drawing as the store keeps it once it has run: its trace in the payload, the run's start in meta. */
+  const ran = (id: string, run: unknown, more: Partial<Rec> = {}) => {
+    const r = rec(code, id, more);
+    const props = r.props as Record<string, unknown>;
+    props.payload = JSON.stringify({ ...JSON.parse(String(props.payload)), trace: TRACE });
+    (r.meta as Record<string, unknown>).run = run;
+    return r;
+  };
+  const keys = (r: FrameRenderer) => [...(r.cache as unknown as { m: Map<string, unknown> }).m.keys()].join("\n");
+
+  it("markup of the program; of a run, every frame by step; a broken payload draws nothing", async () => {
+    const plain = (await markupOf(rec(code, "shape:c")))!;
+    expect(plain.svg).toContain('data-part="l2"');
+    expect(plain.code!.run).toBeNull();
+    expect(plain.code!.data.trace).toBeUndefined();
+    const m = (await markupOf(ran("shape:r", { at: 1000, from: 0 })))!;
+    expect(m.code!.run).toEqual({ at: 1000, from: 0 });
+    expect(m.svg).toContain('data-label="Runs with: push 3"'); // before it starts
+    expect(lookSvg(m.svg, { variant: 0, code: { step: 1, done: false } }, m)).toContain('data-label="Step 2 of 2: 3 comes off"');
+    expect(lookSvg(m.svg, { variant: 0, code: { step: 1, done: true } }, m)).toContain('data-label="Result: empty again"');
+    const broken = rec(code, "shape:b");
+    (broken.props as Record<string, unknown>).payload = "{";
+    expect(await markupOf(broken)).toBeNull();
+  });
+
+  it("the step at a moment comes from the run state alone, as on the board", async () => {
+    const m = (await markupOf(ran("shape:r", { at: 1000, from: 0 })))!;
+    expect(codeFrameAt(m.code!, 999)).toBeNull();
+    expect(codeFrameAt(m.code!, 1000)).toEqual({ frame: { step: 0, done: false }, since: 1000 });
+    const one = stepMs(TRACE.steps[0]!), two = stepMs(TRACE.steps[1]!);
+    expect(codeFrameAt(m.code!, 1000 + one)).toEqual({ frame: { step: 1, done: false }, since: 1000 + one });
+    expect(codeFrameAt(m.code!, 1000 + one + two)).toEqual({ frame: { step: 1, done: true }, since: 1000 + one + two });
+    expect(codeFrameAt((await markupOf(rec(code, "shape:c")))!.code!, 5000)).toBeNull();
+    expect(codeFrameAt((await markupOf(ran("shape:n", null)))!.code!, 5000)).toBeNull();
+  });
+
+  it("renders each step: its new parts drawing in, then boiling; under reduced motion, the step whole", async () => {
+    const startedAt = 10_000, one = stepMs(TRACE.steps[0]!);
+    const r = new FrameRenderer({ startedAt, background: "#fff" });
+    const c = ran("shape:r", { at: startedAt + 1000, from: 0 });
+    await r.draw(ctx2d() as never, new Replay(ev([c])).at(1200), 1280, 720);
+    expect(keys(r)).toMatch(/"reveal":2,"parts":\["now","say","s\.i0"\],"code":\{"step":0,"done":false\}/);
+    await r.draw(ctx2d() as never, new Replay(ev([c])).at(1000 + one + MOTION.maxRevealMs + 100), 1280, 720);
+    expect(keys(r)).toMatch(/"variant":\d,"code":\{"step":1,"done":false\}/);
+    await r.draw(ctx2d() as never, new Replay(ev([c])).at(500), 1280, 720); // before the run: the program
+    expect(keys(r).split("\n").at(-1)).not.toContain('"code"');
+    const reduced = new FrameRenderer({ startedAt, background: "#fff", reduced: true });
+    await reduced.draw(ctx2d() as never, new Replay(ev([c])).at(1200), 1280, 720);
+    expect(keys(reduced)).toContain('{"variant":0,"code":{"step":0,"done":false}}');
+  });
+
+  function ev(records: Rec[]): Timed[] {
+    return [{ t: 0, k: "snapshot", records, page, camera: { x: 0, y: 0, z: 1 }, screen: { w: 1280, h: 720 } } as unknown as Timed];
+  }
 });
 
 describe("timelineAudio", () => {

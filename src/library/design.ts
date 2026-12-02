@@ -9,7 +9,7 @@
 import rough from "roughjs";
 import type { Drawable, OpSet, Options } from "roughjs/bin/core";
 import { boilMarkup, MOTION, variantSeed } from "../canvas/animation/motion";
-import { HAND, handStrokes, penGroup, strokeD, strokePaths, strokeWidthFor } from "../canvas/handwriting/handwriting";
+import { glyphLook, glyphOf, HAND, handStrokes, penGroup, prng as handPrng, strokeD, strokePaths, strokeWidthFor, writeGlyph, type HandStroke } from "../canvas/handwriting/handwriting";
 
 /** Design tokens. Change the house style here, once. */
 export const DIAGRAM = {
@@ -252,6 +252,28 @@ export function label(x: number, y: number, s: string, size = DIAGRAM.labelSize,
   const sw = strokeWidthFor(size, weight >= 600);
   const halo = l.strokes.length ? `<path d="${l.strokes.map(strokeD).join(" ")}" fill="none" stroke="${DIAGRAM.paper}" stroke-width="${n(sw + size / 7)}"/>` : "";
   return `<g data-label="${esc(s)}" font-size="${size}" transform="translate(${n(left)} ${n(y - HAND.baseline * size)})" stroke-linecap="round" stroke-linejoin="round">${halo}${penGroup(sw, strokePaths(l.strokes, fill))}</g>`;
+}
+
+/**
+ * Handwritten text on a grid, for code: every character in its own `col`-wide column, centred in it and squeezed to fit,
+ * so indentation lines up and short marks ("." "," "-") never hide under the next letter. (x, y) is the left of the
+ * first column on the baseline. Same pen as label(): single strokes over a paper halo, seeded by the text and position.
+ */
+export function gridLabel(x: number, y: number, s: string, size: number, col: number, fill = "currentColor") {
+  const seed = String(seedFrom(s, x, y));
+  const lay = handPrng(seed), pen = handPrng(`${variantSeed(seed, 0)}:pen`);
+  const shear = Math.tan(((1 + lay() * 3) * Math.PI) / 180);
+  const strokes: HandStroke[] = [];
+  [...s].forEach((ch, i) => {
+    if (ch === " ") return;
+    const adv = (glyphOf(ch)[0] * size) / 1000, look = glyphLook(lay);
+    const wide = Math.min(look.wide, (col * 1.12) / Math.max(1, adv));
+    strokes.push(...writeGlyph(ch, x + i * col + (col - adv * wide) / 2, y, size, shear, { ...look, wide, dx: 0 }, pen, HAND.jitter * size));
+  });
+  if (!strokes.length) return "";
+  const sw = strokeWidthFor(size, true);
+  const halo = `<path d="${strokes.map(strokeD).join(" ")}" fill="none" stroke="${DIAGRAM.paper}" stroke-width="${n(sw + size / 7)}"/>`;
+  return `<g data-label="${esc(s)}" stroke-linecap="round" stroke-linejoin="round">${halo}${penGroup(sw, strokePaths(strokes, fill))}</g>`;
 }
 
 /**

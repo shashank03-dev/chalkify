@@ -6,11 +6,12 @@ import { closingLook, lookOf as openingLook, OPENING, openingSteps, STAGES as ST
 import { MOTION } from "@/canvas/animation/motion";
 import { namedIn, type TeamCues, type TeamDrawing } from "@/demo/team";
 import { CLOSING, closingSaid, pickRecap, topicSaid, type ClosingCues } from "@/demo/closing";
-import { INTERIM_SAFE, matchCommand, type FastCommand } from "./commands";
+import { INTERIM_SAFE, matchCommand, RUN_COMMANDS, type FastCommand, type RunCommand } from "./commands";
 import { CLEAN, fitsCallback, linkCheck } from "./place";
 import { addItem, cover, coveredBy, coverTitle, linesOf, type Roadmap } from "./roadmap";
 import { capGrowth, checkTake, eraseOrdered, fixSteps, framed, grounded, isDestructive, NOTES, SPELLINGS_MAX, type WordFix, type DiagramEdge, type DiagramNode, type Motion, type Plan, type PlanTarget, type Relation } from "./plan";
 import type { Spot } from "./compose";
+import { againSaid, TRACE, type CodeData, type RunControl, type Trace } from "./trace";
 import type { BoardItem, DecideContext, DecideResult, InkItem, Item, Target } from "./types";
 import { connectKey, itemKey, itemTitle, normText, notesText, SENT, type TopicNotes } from "./types";
  
@@ -140,6 +141,12 @@ export interface BoardPort {
   zoomTo(t: Target): boolean;
   /** A short name for a drawing or part, for the activity line ("the circle", "server"). */
   nameOf(t: Target): string;
+  /** The program of a code drawing, or null when it is not one. */
+  codeOf(t: Target): CodeData | null;
+  /** Starts a run of a code drawing with these steps (it grows to show the data and the caption); false if it can't. */
+  run(t: Target, trace: Trace): boolean;
+  /** Steps a code drawing's run on or back, pauses, plays or starts it again; false when that changes nothing. */
+  control(t: Target, c: RunControl): boolean;
 }
  
 export interface Clock {
@@ -152,9 +159,11 @@ export type Notice = "ai_busy" | "ai_failed" | "ai_quota" | "undone" | "nothing_
  
 /** One thing the board did (or refused) for a line of speech, shown in the activity line. */
 export type Did =
-  | { k: "drew" | "added" | "connected" | "moved" | "resized" | "recoloured" | "relabelled" | "zoomed" | "erased" | "copied" | "labelled"; what: string }
+  | { k: "drew" | "added" | "connected" | "moved" | "resized" | "recoloured" | "relabelled" | "zoomed" | "erased" | "copied" | "labelled" | "tracing" | "ran"; what: string }
   | { k: "animated"; what: string; motion: Motion }
-  | { k: "cleared" | "undid" | "camera" | "unsure" | "missing" | "repeat" | "failed" | "whole_only" | "kept_clean" | "took_back" };
+  /** A voice control of a code drawing's run. */
+  | { k: "run"; c: RunControl }
+  | { k: "cleared" | "undid" | "camera" | "unsure" | "missing" | "repeat" | "failed" | "whole_only" | "kept_clean" | "took_back" | "run_failed" };
  
 /** What the board did for the last line it acted on: the words, then each result. */
 export interface Activity { id: number; said: string; did: Did[] }
@@ -177,6 +186,12 @@ export interface RoadmapHolder { get(): Roadmap; set(r: Roadmap): void }
 /** A thing drawn live in a demo that the pack didn't have (session-setup rule 7): offered back to the pack after the talk. */
 export interface DrawnLive { words: string; title: string; picture?: string; at: number }
  
+/** What a run is worked out from: the program, and what was said (the example they want it run with). */
+export interface TraceRequest { language: string; lines: string[]; said: string }
+
+/** Each voice control of a run, as the board port names it. */
+const RUN_CONTROL: Record<RunCommand, RunControl> = { run_next: "next", run_back: "back", run_pause: "pause", run_play: "play", run_again: "again" };
+
 export interface SessionDeps {
   decide(ctx: DecideContext): Promise<DecideResult>;
   roadmap?: RoadmapHolder;
@@ -184,6 +199,8 @@ export interface SessionDeps {
   onDrawnLive?(e: DrawnLive): void;
   /** Looks a lesson topic up on the web in the background (src/server/research.ts); optional. */
   research?(topic: string): Promise<TopicNotes | null>;
+  /** Works out how a program runs, step by step (src/server/trace.ts); null when it couldn't. Optional. */
+  trace?(r: TraceRequest): Promise<Trace | null>;
   board: BoardPort;
   clock: Clock;
 }
@@ -193,7 +210,7 @@ export interface SessionDeps {
  * is left out (its id must come back exactly as stored), and the content key stays here (only the repeat check
  * needs it). Without this, one long note or formula made every later request fail.
  */
-const sendable = ({ key: _key, box: _box, ends: _ends, ...b }: BoardItem): BoardItem => ({
+const sendable = ({ key: _key, box: _box, ends: _ends, runs: _runs, ...b }: BoardItem): BoardItem => ({
   ...b, title: b.title.slice(0, SENT.title),
   ...(b.parts ? { parts: b.parts.filter((p) => p.id.length <= SENT.partId).map((p) => ({ id: p.id, label: p.label.slice(0, SENT.partLabel) })) } : {}),
 });
@@ -313,7 +330,8 @@ export class BoardSession {
     const midSentence = (this.pending.length > 0 && !this.ready) || this.liveHeld() !== "";
     const found = matchCommand(t);
     // "Leave it" takes a correction back only just after one appeared; any other time it is ordinary speech.
-    const cmd = found && (!midSentence || INTERIM_SAFE.has(found)) && (found !== "take_back" || this.correctionLive()) ? found : null;
+    // A run control is an order only while a code drawing has been run; otherwise ordinary speech for the model.
+    const cmd = found && (!midSentence || INTERIM_SAFE.has(found)) && (found !== "take_back" || this.correctionLive()) && (!RUN_COMMANDS.has(found) || this.runOrder(found)) ? found : null;
     const fired = this.firedCmd;
     this.interimCmd = this.firedCmd = null;
     if (cmd) {
@@ -454,6 +472,11 @@ export class BoardSession {
         if (this.lastWasCamera && this.d.board.camera("back")) return;
         this.undo();
         return;
+      case "run_next": case "run_back": case "run_pause": case "run_play": case "run_again": {
+        const id = this.runTarget(), c = RUN_CONTROL[cmd];
+        if (id && this.d.board.control({ id }, c)) this.report(said, [{ k: "run", c }]);
+        return;
+      }
       case "focus": {
         // "Focus on this": the newest drawing still on the board.
         const id = this.lastCreated() ?? this.d.board.items().at(-1)?.id;
@@ -467,6 +490,7 @@ export class BoardSession {
   }
  
   dispose() {
+    this.disposed = true;
     this.clearTimer("flushTimer");
     this.clearTimer("retryTimer");
     for (const t of [...this.openingTimers, ...this.closingTimers]) this.d.clock.clearTimeout(t);
@@ -780,6 +804,7 @@ export class BoardSession {
           }
           case "animate": {
             const t = resolve(s.target);
+            if (s.motion === "run") { did.push(t ? this.startRun({ id: t.id }, said) : { k: "missing" }); break; }
             if (t && board.animate(t, s.motion)) { did.push({ k: "animated", what: board.nameOf(t), motion: s.motion }); moved ||= s.motion === "point"; }
             else did.push({ k: "missing" });
             break;
@@ -1050,6 +1075,62 @@ export class BoardSession {
     return { plan: { ...plan, steps } };
   }
  
+  /** The code drawing a run control acts on: the newest one that has been run, on screen first. */
+  private runTarget(): string | undefined {
+    const runs = this.d.board.items().filter((i) => i.runs);
+    return (runs.filter((i) => i.inView !== false).at(-1) ?? runs.at(-1))?.id;
+  }
+
+  /**
+   * Whether a run control is an order now: there is a run to steer, and "run it" ("again" is a closer) means that
+   * run only when it is the newest code on screen; code written since and not run yet is the model's to run.
+   */
+  private runOrder(c: FastCommand): boolean {
+    const id = this.runTarget();
+    if (!id || c !== "run_again") return !!id;
+    const code = this.d.board.items().filter((i) => i.kind === "code");
+    return (code.filter((i) => i.inView !== false).at(-1) ?? code.at(-1))!.id === id;
+  }
+
+  /**
+   * "Run it": a code drawing that has run before and is asked again plays the same steps from the start; otherwise
+   * its steps are worked out in the background (one model call) and the run starts when they come back, as its own
+   * undo step. One request per drawing at a time.
+   */
+  private startRun(t: Target, said: string): Did {
+    const board = this.d.board, code = board.codeOf(t);
+    if (!code) return { k: "missing" };
+    const what = board.nameOf(t);
+    if (code.trace && againSaid(said)) return board.control(t, "again") ? { k: "run", c: "again" } : { k: "failed" };
+    if (!this.d.trace) return { k: "run_failed" };
+    if (this.tracing.has(t.id)) return { k: "tracing", what };
+    this.tracing.add(t.id);
+    // What was said lately, this line included (it is in RECENT): the example to run it with is usually in it.
+    const words = this.finals.map((f) => f.text).join(" ").slice(-TRACE.said);
+    const lines = JSON.stringify(code.lines);
+    const done = (trace: Trace | null) => this.ranTrace(t.id, lines, trace, said);
+    void this.d.trace({ language: code.language, lines: code.lines, said: words }).then(done, () => done(null));
+    return { k: "tracing", what };
+  }
+
+  /** A run's steps came back: the run starts, unless the drawing is gone or its code changed meanwhile. */
+  private ranTrace(id: string, lines: string, trace: Trace | null, said: string) {
+    this.tracing.delete(id);
+    const board = this.d.board, code = this.disposed ? null : board.codeOf({ id });
+    if (!code || JSON.stringify(code.lines) !== lines) return;
+    const wide = trace ? board.snapshot(board.items().map((b) => b.id)) : null;
+    if (!trace || !board.run({ id }, trace)) return this.report(said, [{ k: "run_failed" }]);
+    const changed = wide && board.trim(wide);
+    if (changed) this.history.push({ created: [], removed: [], before: [changed] });
+    this.lastActed = this.d.clock.now();
+    board.reveal([id]);
+    this.report(said, [{ k: "ran", what: board.nameOf({ id }) }]);
+  }
+
+  /** Code drawings whose run is being worked out now. */
+  private tracing = new Set<string>();
+  private disposed = false;
+
   private lookUp(topic: string) {
     if (this.pack || this.notesFixed || !this.d.research || norm(topic) === norm(this.notesTopic ?? "")) return;
     this.notesTopic = topic;

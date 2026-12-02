@@ -13,7 +13,7 @@ import { LevelMeter } from "@/ai/audio/level";
 import { BrowserAsr, KEYTERMS, type AsrStatus, type WsLike } from "@/board/asr";
 import { withWords } from "@/demo/pack";
 import { CameraFollow } from "@/board/camera";
-import { fetchAsrToken, fetchInlinePack, fetchPack, postDecide, postResearch, warmUp } from "@/board/client";
+import { fetchAsrToken, fetchInlinePack, fetchPack, postDecide, postResearch, postTrace, warmUp } from "@/board/client";
 import { Listener, statusFor, type MicState } from "@/board/listener";
 import { BoardSession, type Clock, type DemoLook, type DrawnLive, type SessionState } from "@/board/session";
 import { TldrawBoardPort } from "@/board/tldrawPort";
@@ -190,7 +190,7 @@ export function BoardPage({ initialDoc }: { initialDoc?: { document: unknown; ve
       close();
       const camera = new CameraFollow(editor, Date.now, reducedMotion, panelCover);
       const port = new TldrawBoardPort(editor, camera, { reducedMotion, cover: panelCover, onMotion: (e) => recorder.event({ k: "motion", ...e }) });
-      const s = new BoardSession({ decide: (ctx) => postDecide(ctx), research: (topic) => postResearch(topic), board: port, clock, roadmap, onDrawnLive: logLive });
+      const s = new BoardSession({ decide: (ctx) => postDecide(ctx), research: (topic) => postResearch(topic), trace: (r) => postTrace(r), board: port, clock, roadmap, onDrawnLive: logLive });
       if (pack) s.setPack(pack.name, pack.look, pack.inline);
       if (notes) s.setNotes(notes.topic, notes.text);
       sessionRef.current = s;

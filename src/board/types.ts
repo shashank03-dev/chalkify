@@ -27,10 +27,12 @@ export type Item =
   | { kind: "closing"; look: OpeningLook }
   | { kind: "recap"; titles: string[] }
   /** A plain fact the teacher got wrong, corrected in one red line (lessons only). */
-  | { kind: "correction"; wrong: string; right: string };
+  | { kind: "correction"; wrong: string; right: string }
+  /** A program, its lines exactly as written (indentation kept), with short notes beside key lines (src/board/trace.ts). */
+  | { kind: "code"; title: string; language: string; lines: string[]; notes: { line: number; text: string }[] };
 
 /** Every drawing kind, for checks that must accept all of them (the decide route's board list). */
-export const ITEM_KINDS = ["component", "formula", "diagram", "note", "doodle", "shape", "opening", "team", "closing", "recap", "sketch", "correction"] as const satisfies readonly Item["kind"][];
+export const ITEM_KINDS = ["component", "formula", "diagram", "note", "doodle", "shape", "opening", "team", "closing", "recap", "sketch", "correction", "code"] as const satisfies readonly Item["kind"][];
 // Compile error here when a kind is added to Item but not to ITEM_KINDS.
 const _allKinds: Record<Item["kind"], true> = Object.fromEntries(ITEM_KINDS.map((k) => [k, true])) as Record<(typeof ITEM_KINDS)[number], true>;
 void _allKinds;
@@ -116,6 +118,8 @@ export interface BoardItem {
   /** Board only (never sent): its page box, and for an arrow drawn by connect, the two drawings it joins. */
   box?: { x: number; y: number; w: number; h: number };
   ends?: [string, string];
+  /** Board only (never sent): a code drawing that has been run, so "next step" or "pause" has something to control. */
+  runs?: boolean;
 }
 
 export interface DecideContext {
@@ -183,6 +187,8 @@ export function itemKey(item: Item): string {
     case "closing": return `closing:${item.look.stage}`;
     case "recap": return `recap:${item.titles.map(normText).join("|")}`;
     case "correction": return `correction:${normText(item.wrong)}|${normText(item.right)}`;
+    // The program itself, spacing inside a line ignored: the same code under another title is a repeat.
+    case "code": return `code:${item.lines.map((l) => l.replace(/\s+/g, " ").trim()).filter(Boolean).join("\n")}`;
   }
 }
 

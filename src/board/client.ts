@@ -2,7 +2,8 @@
 import type { ClosingCues } from "@/demo/closing";
 import type { OpeningCues } from "@/demo/opening";
 import { safePhoto, type TeamCues } from "@/demo/team";
-import type { DemoLook } from "./session";
+import type { DemoLook, TraceRequest } from "./session";
+import { cleanTrace, type Trace } from "./trace";
 import type { Plan } from "./plan";
 import type { DecideContext, DecideResult, TopicNotes } from "./types";
 
@@ -100,6 +101,18 @@ export async function postResearch(topic: string, f: typeof fetch = fetch): Prom
     const res = await f("/api/board/research", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ topic }) });
     const body = (await res.json().catch(() => ({}))) as { notes?: TopicNotes | null };
     return res.ok && body.notes && Array.isArray(body.notes.things) ? body.notes : null;
+  } catch {
+    return null;
+  }
+}
+
+/** How a code drawing runs, step by step, checked against its lines; null when it couldn't be worked out. */
+export async function postTrace(r: TraceRequest, f: typeof fetch = fetch): Promise<Trace | null> {
+  try {
+    const res = await f("/api/board/trace", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(r) });
+    whenSignedOut(res);
+    const body = (await res.json().catch(() => ({}))) as { trace?: unknown };
+    return res.ok ? cleanTrace(body.trace, r.lines) : null;
   } catch {
     return null;
   }

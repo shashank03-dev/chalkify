@@ -11,11 +11,16 @@ import { handMarkup } from "@/canvas/handwriting/handwriting";
 import { grainFilter, toneHex } from "@/library/design";
 import { MORPH_CLASS, morphSvg, openingLookOf, openingSvg, type OpeningLook } from "@/demo/opening";
 import type { Rec } from "./replay";
+import { codeLayout, codeMarkup, type CodeFrame } from "@/library/code";
+import { readCode, readRun, runAt, type CodeData, type RunState } from "@/board/trace";
 
 const NS = "http://www.w3.org/2000/svg";
 
-/** A drawing's markup with all its boil variants, in its own box; an opening's morph from the step before; flow dots. */
-export interface Markup { svg: string; w: number; h: number; morph?: { svg: string; frames: number }; dots?: true }
+/**
+ * A drawing's markup with all its boil variants, in its own box; an opening's morph from the step before; flow dots; a
+ * code drawing's run (each frame's markup, by step).
+ */
+export interface Markup { svg: string; w: number; h: number; morph?: { svg: string; frames: number }; dots?: true; code?: { data: CodeData; run: RunState | null; frame: (f: CodeFrame) => string } }
 
 /** Pictures a drawing links to (a teammate's photo), inlined: an image decoder loads nothing from outside. */
 const inlined = new Map<string, Promise<string>>();
@@ -58,15 +63,29 @@ export async function markupOf(r: Rec): Promise<Markup | null> {
       const morph = mo?.from ? morphSvg(mo.from, look, seed, mo.dx ?? 0) : null;
       return { svg: await inlineImages(wrap(openingSvg(look, seed).svg)), w, h, ...(morph ? { morph: { svg: await inlineImages(wrap(morph.svg)), frames: Math.round(morph.ms / MOTION.frameMs) } } : {}) };
     }
+    case "chalk-code": {
+      const data = readCode(String(p.payload));
+      if (!data) return null;
+      const l = codeLayout(data), frame = (f: CodeFrame) => wrap(codeMarkup(data, f), l.w, l.h);
+      return { svg: frame(null), w, h, code: { data, run: readRun(m.run), frame } };
+    }
     default: return null;
   }
+}
+
+/** A code drawing at epoch time `at`: the frame its run shows, and since when (null: no run, or not started yet). */
+export function codeFrameAt(code: NonNullable<Markup["code"]>, at: number): { frame: { step: number; done: boolean }; since: number } | null {
+  const { data, run } = code;
+  if (!data.trace || !run || at < run.at) return null;
+  const r = runAt(data.trace, run, at);
+  return { frame: { step: r.step, done: r.done }, since: r.since };
 }
 
 /**
  * One look: a draw-in frame (all of it, or only `parts` growing in), a boil variant (with one part wiggling), a frame
  * of an opening morph, or the flow dots `dots` frames after they started.
  */
-export type LookKey = { reveal: number; parts?: string[] } | { variant: number; wiggle?: { part: string; deg: number } } | { morph: number } | { dots: number };
+export type LookKey = ({ reveal: number; parts?: string[] } | { variant: number; wiggle?: { part: string; deg: number } }) & { code?: { step: number; done: boolean } } | { morph: number } | { dots: number };
 
 /** The draw-in plan of a drawing's markup (the same units, in the same order, as the live board's draw-in). */
 export function planOf(svg: string): { frames: number; slots: ReturnType<typeof planReveal>["slots"] } {
@@ -128,7 +147,9 @@ function dotsAt(root: Element, frame: number) {
 }
 
 /** The markup for one look of a drawing. */
-export function lookSvg(svg: string, key: LookKey, m?: Pick<Markup, "morph">): string {
+export function lookSvg(svg: string, key: LookKey, m?: Pick<Markup, "morph" | "code">): string {
+  // A code drawing's run: that step's frame, then drawn in or boiling like any drawing.
+  if ("code" in key && key.code && m?.code) svg = m.code.frame(key.code);
   if ("morph" in key) {
     const doc = new DOMParser().parseFromString(m!.morph!.svg, "image/svg+xml");
     [...doc.documentElement.querySelectorAll(`.${MORPH_CLASS.frame}`)].forEach((f, i) => { if (i !== key.morph) f.remove(); else f.removeAttribute("class"); });

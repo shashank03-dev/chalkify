@@ -15,6 +15,7 @@
     "eval:decide": "vitest run -c vitest.eval.config.ts",
     "eval:agent": "vitest run -c vitest.eval.config.ts tests/eval/agent.eval.ts",
     "eval:copresenter": "vitest run -c vitest.eval.config.ts tests/eval/copresenter.eval.ts",
+    "eval:trace": "vitest run -c vitest.eval.config.ts tests/eval/trace.eval.ts",
     "pack:check": "vitest run -c vitest.eval.config.ts tests/eval/pack-check.eval.ts",
     "search:up": "docker-compose -f docker/search/compose.yml up -d",
     "search:down": "docker-compose -f docker/search/compose.yml down",
@@ -24,7 +25,8 @@
     "db:migrate": "node scripts/migrate.mjs",
     "sheet:doodles": "vitest run -c vitest.sheet.config.ts tests/sheet/doodles.sheet.ts",
     "sheet:diagrams": "vitest run -c vitest.sheet.config.ts tests/sheet/diagrams.sheet.ts",
-    "sheet:site": "vitest run -c vitest.sheet.config.ts tests/sheet/site.sheet.ts"
+    "sheet:site": "vitest run -c vitest.sheet.config.ts tests/sheet/site.sheet.ts",
+    "sheet:code": "vitest run -c vitest.sheet.config.ts tests/sheet/code.sheet.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.14.0",

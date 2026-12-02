@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { eraseOrdered, framed, NOTES, NOTHING, type Plan, type Step } from "@/board/plan";
-import { BoardSession, SESSION, type BoardPort, type Clock, type DemoLook, type PortChange, type PortPlacement, type Removed, type SessionState, type ShapeMark } from "@/board/session";
+import { BoardSession, SESSION, type TraceRequest, type BoardPort, type Clock, type DemoLook, type PortChange, type PortPlacement, type Removed, type SessionState, type ShapeMark } from "@/board/session";
 import type { OpeningCues, OpeningLook } from "@/demo/opening";
 import type { TeamCues, TeamDrawing } from "@/demo/team";
 import { CLOSING, type ClosingCues } from "@/demo/closing";
@@ -8,6 +8,9 @@ import { OPENING } from "@/demo/opening";
 import { MOTION } from "@/canvas/animation/motion";
 import { itemKey, itemTitle, type BoardItem, type DecideContext, type DecideResult, type InkItem, type Item, type Target } from "@/board/types";
 import { addedItems, EMPTY, fromOutline, fromTopics, type Roadmap } from "@/board/roadmap";
+import { TRACE as TRACE_LIMITS, type CodeData, type RunControl, type Trace } from "@/board/trace";
+
+const TRACE_SAID = TRACE_LIMITS.said;
 
 const note = (text: string, style: "heading" | "text" = "text"): Item => ({ kind: "note", style, text });
 const formula = (title: string): Item => ({ kind: "formula", tex: "F = m a", variables: [], title });
@@ -54,7 +57,32 @@ class FakeBoard implements BoardPort {
   headings = new Set<string>();
   items() {
     const notesOn = (id: string) => this.list.filter((x) => x.noteOn === id).map((x) => x.label!);
-    return this.list.filter((x) => !x.noteOn).map(({ id, kind, title, item, parts, inView, takeOf, take, copyOf, box, ends }) => ({ id, kind, title, key: itemKey(item), ...(this.headings.has(id) ? { heading: true } : {}), ...(parts ? { parts } : {}), ...(inView !== undefined ? { inView } : {}), ...(takeOf ? { takeOf, take } : {}), ...(copyOf ? { copyOf } : {}), ...(box ? { box } : {}), ...(ends ? { ends } : {}), ...(notesOn(id).length ? { notes: notesOn(id) } : {}) }));
+    return this.list.filter((x) => !x.noteOn).map(({ id, kind, title, item, parts, inView, takeOf, take, copyOf, box, ends }) => ({ id, kind, title, key: itemKey(item), ...(this.headings.has(id) ? { heading: true } : {}), ...(parts ? { parts } : {}), ...(inView !== undefined ? { inView } : {}), ...(takeOf ? { takeOf, take } : {}), ...(copyOf ? { copyOf } : {}), ...(box ? { box } : {}), ...(ends ? { ends } : {}), ...(notesOn(id).length ? { notes: notesOn(id) } : {}), ...(this.traces.has(id) ? { runs: true } : {}) }));
+  }
+  /** Code drawings that have run, with their steps. */
+  traces = new Map<string, Trace>();
+  /** A run that fails to start (the steps don't fit the code). */
+  failRun = false;
+  codeOf(t: Target): CodeData | null {
+    const row = this.list.find((x) => x.id === t.id);
+    if (!row || row.item.kind !== "code") return null;
+    const { title, language, lines, notes } = row.item;
+    const trace = this.traces.get(t.id);
+    return { title, language, lines, notes, ...(trace ? { trace } : {}) };
+  }
+  run(t: Target, trace: Trace) {
+    if (this.failRun || !this.codeOf(t)) return false;
+    this.traces.set(t.id, trace);
+    this.list.find((x) => x.id === t.id)!.title += " (run)"; // the drawing grows: a changed row
+    this.ops.push(`run ${t.id} ${trace.steps.length}`);
+    return true;
+  }
+  /** Controls that change nothing (the run is at its end, say). */
+  stuck = new Set<string>();
+  control(t: Target, c: RunControl) {
+    if (!this.traces.has(t.id) || this.stuck.has(c)) return false;
+    this.ops.push(`control ${t.id} ${c}`);
+    return true;
   }
   /** The speaker's own ink on screen (set by a test). */
   inkList: InkItem[] = [];
@@ -2449,5 +2477,193 @@ describe("BoardSession: annotate (a label on what is already drawn)", () => {
     r.s.onFinal("label x again.", true);
     await settle();
     expect(r.s.state.activity?.did).toEqual([{ k: "missing" }]);
+  });
+});
+
+describe("BoardSession: code, and running it", () => {
+  const LINES = ["s = []", "s.append(3)", "s.pop()"];
+  const code = (title = "Stack", lines = LINES): Item => ({ kind: "code", title, language: "Python", lines, notes: [] });
+  const TRACE: Trace = { input: "push 3, pop", result: "empty", views: [{ id: "s", kind: "stack", label: "s" }], steps: [
+    { line: 1, say: "empty", set: {} }, { line: 2, say: "3 on top", set: {} },
+  ] };
+  const writeAndRun = (sure = 0.9) => plan(sure, { do: "draw", ref: "c", item: code() }, { do: "animate", target: { ref: "c" }, motion: "run" });
+  const runIt = (id = "s1") => plan(0.9, { do: "animate", target: { id, part: "l1" }, motion: "run" });
+  /** A rig whose trace answers are held until the test lets them go. */
+  function runRig(answers: DecideResult[], trace?: (r: TraceRequest) => Promise<Trace | null>) {
+    const c = fakeClock();
+    const board = new FakeBoard();
+    const decide = vi.fn(async () => answers.shift() ?? ok(NOTHING));
+    const s = new BoardSession({ decide, board, clock: c.clock, ...(trace ? { trace } : {}) });
+    return { s, board, decide, ...c };
+  }
+  const held = () => {
+    const waiting: ((t: Trace | null) => void)[] = [];
+    const fn = vi.fn((r: TraceRequest) => { void r; return new Promise<Trace | null>((res) => waiting.push(res)); });
+    return { fn, answer: (t: Trace | null) => waiting.shift()!(t), waiting };
+  };
+
+  it("writes the code, works out its run in the background, then starts it as its own undo step", async () => {
+    const h = held();
+    const r = runRig([ok(writeAndRun())], h.fn);
+    r.s.onFinal("Write a stack in Python and run it with 3.", true);
+    await settle();
+    expect(r.s.state.activity!.did).toEqual([{ k: "drew", what: "Stack" }, { k: "tracing", what: "Stack" }]);
+    expect(h.fn).toHaveBeenCalledWith({ language: "Python", lines: LINES, said: "Write a stack in Python and run it with 3." });
+    h.answer(TRACE);
+    await settle();
+    expect(r.board.ops).toContain("run s1 2");
+    expect(r.s.state.activity!.did).toEqual([{ k: "ran", what: "Stack (run)" }]);
+    expect(r.board.revealed.at(-1)).toEqual(["s1"]);
+    // Undo takes the run back first (the drawing as it was), then the drawing.
+    r.s.undo();
+    expect(r.board.titles()).toEqual(["Stack"]);
+    r.s.undo();
+    expect(r.board.titles()).toEqual([]);
+  });
+
+  it("sends what was said lately (the example), cut to its latest part", async () => {
+    const h = held();
+    const r = runRig([ok(NOTHING), ok(draw(0.9, code())), ok(runIt())], h.fn);
+    r.s.onFinal("x".repeat(1600) + ".", true);
+    await settle();
+    r.s.onFinal("Here is a stack in Python code.", true);
+    await settle();
+    r.s.onFinal("Now trace it with 7.", true);
+    await settle();
+    const said = h.fn.mock.calls[0]![0].said;
+    expect(said.length).toBe(TRACE_SAID);
+    expect(said.endsWith("Here is a stack in Python code. Now trace it with 7.")).toBe(true);
+  });
+
+  it("says so when the run can't be worked out: no answer, a failed call, no trace service, or steps that don't fit", async () => {
+    for (const how of ["null", "reject", "none", "unfit"] as const) {
+      const r = runRig([ok(draw(0.9, code())), ok(runIt())], how === "none" ? undefined : async () => { if (how === "reject") throw new Error("down"); return how === "null" ? null : TRACE; });
+      r.board.failRun = how === "unfit";
+      r.s.onFinal("A stack in code.", true);
+      await settle();
+      r.s.onFinal("Run it.", true);
+      await settle();
+      expect(r.s.state.activity!.did, how).toEqual([{ k: "run_failed" }]);
+      expect(r.board.ops.some((o) => o.startsWith("run ")), how).toBe(false);
+      r.s.undo(); // nothing of the run to take back: the drawing goes
+      expect(r.board.titles(), how).toEqual([]);
+    }
+  });
+
+  it("asks once per drawing at a time; a drawing gone or changed meanwhile, or a closed board, is left alone", async () => {
+    const h = held();
+    const r = runRig([ok(draw(0.9, code())), ok(runIt()), ok(runIt())], h.fn);
+    r.s.onFinal("A stack in code.", true);
+    await settle();
+    r.s.onFinal("Run it.", true);
+    await settle();
+    r.s.onFinal("Run it now.", true);
+    await settle();
+    expect(h.fn).toHaveBeenCalledTimes(1);
+    expect(r.s.state.activity!.did).toEqual([{ k: "tracing", what: "Stack" }]);
+    // Its code changed meanwhile (a redraw in place would do this): the old steps are not used.
+    (r.board.list[0]!.item as Extract<Item, { kind: "code" }>).lines = ["x = 1"];
+    h.answer(TRACE);
+    await settle();
+    expect(r.board.ops.some((o) => o.startsWith("run "))).toBe(false);
+    expect(r.s.state.activity!.did).toEqual([{ k: "tracing", what: "Stack" }]);
+
+    const gone = runRig([ok(draw(0.9, code())), ok(runIt())], h.fn);
+    gone.s.onFinal("A stack in code.", true); await settle();
+    gone.s.onFinal("Run it.", true); await settle();
+    gone.s.undo();
+    h.answer(TRACE); await settle();
+    expect(gone.board.ops.some((o) => o.startsWith("run "))).toBe(false);
+
+    const closed = runRig([ok(draw(0.9, code())), ok(runIt())], h.fn);
+    closed.s.onFinal("A stack in code.", true); await settle();
+    closed.s.onFinal("Run it.", true); await settle();
+    closed.s.dispose();
+    h.answer(TRACE); await settle();
+    expect(closed.board.ops.some((o) => o.startsWith("run "))).toBe(false);
+  });
+
+  it("a run that changed nothing on the board adds no undo step", async () => {
+    const r = runRig([ok(draw(0.9, code())), ok(runIt())], async () => TRACE);
+    r.board.run = (t, trace) => { r.board.traces.set(t.id, trace); return true; }; // the drawing looks the same
+    r.s.onFinal("A stack in code.", true); await settle();
+    r.s.onFinal("Run it.", true); await settle();
+    expect(r.s.state.activity!.did).toEqual([{ k: "ran", what: "Stack" }]);
+    r.s.undo();
+    expect(r.board.titles()).toEqual([]); // the undo took the drawing: there was no run step to take
+  });
+
+  it("runs again from the start, with no new call, when asked again; a run of something that is not code is missing", async () => {
+    const trace = vi.fn(async () => TRACE);
+    const r = runRig([ok(draw(0.9, code())), ok(runIt()), ok(runIt()), ok(runIt()), ok(draw(0.9, note("Heading"))), ok(runIt("s2")), ok(plan(0.9, { do: "animate", target: { ref: "nope" }, motion: "run" }))], trace);
+    r.s.onFinal("A stack in code.", true); await settle();
+    r.s.onFinal("Run it.", true); await settle();
+    r.s.onFinal("Run that once more, step by step.", true); await settle();
+    expect(trace).toHaveBeenCalledTimes(1);
+    expect(r.board.ops).toContain("control s1 again");
+    expect(r.s.state.activity!.did).toEqual([{ k: "run", c: "again" }]);
+    r.board.stuck.add("again");
+    r.s.onFinal("Again, run it from the top.", true); await settle();
+    expect(r.s.state.activity!.did).toEqual([{ k: "failed" }]);
+    r.s.onFinal("A heading.", true); await settle();
+    r.s.onFinal("Run the heading.", true); await settle();
+    expect(r.s.state.activity!.did).toEqual([{ k: "missing" }]);
+    r.s.onFinal("Run the thing.", true); await settle();
+    expect(r.s.state.activity!.did).toEqual([{ k: "missing" }]);
+  });
+
+  it("next step, step back, pause, play and replay steer the newest run (on screen first), without the model", async () => {
+    const r = runRig([ok(draw(0.9, code("A"))), ok(runIt("s1")), ok(draw(0.9, code("B", ["y = 2", "y += 1"]))), ok(runIt("s2"))], async () => TRACE);
+    for (const line of ["Code A.", "Run it.", "Code B.", "Run it."]) { r.s.onFinal(line, true); await settle(); }
+    const calls = r.decide.mock.calls.length;
+    for (const [said, c] of [["Next step.", "next"], ["Step back.", "back"], ["Pause.", "pause"], ["Play.", "play"], ["Replay it.", "again"]] as const) {
+      r.s.onFinal(said, true);
+      expect(r.board.ops.at(-1)).toBe(`control s2 ${c}`);
+      expect(r.s.state.activity!.did).toEqual([{ k: "run", c }]);
+    }
+    expect(r.decide).toHaveBeenCalledTimes(calls);
+    // Off screen: the one on screen is steered.
+    r.board.list[1]!.inView = false;
+    r.s.onFinal("Next step.", true);
+    expect(r.board.ops.at(-1)).toBe("control s1 next");
+    // Nothing to change (at the end): nothing said.
+    r.board.stuck.add("next");
+    const before = r.s.state.activity;
+    r.s.onFinal("Next step.", true);
+    expect(r.s.state.activity).toBe(before);
+    // Every run off screen: the newest.
+    r.board.list[0]!.inView = false;
+    r.board.stuck.clear();
+    r.s.onFinal("Next step.", true);
+    expect(r.board.ops.at(-1)).toBe("control s2 next");
+  });
+
+  it("\"run it\" with newer code on screen that has not run goes to the model (to run that one)", async () => {
+    const trace = vi.fn(async () => TRACE);
+    const r = runRig([ok(draw(0.9, code("A"))), ok(runIt("s1")), ok(draw(0.9, code("B", ["y = 2", "y += 1"]))), ok(runIt("s2"))], trace);
+    for (const line of ["Code A.", "Run it.", "Code B.", "Run it."]) { r.s.onFinal(line, true); await settle(); }
+    expect(trace).toHaveBeenCalledTimes(2);
+    expect(r.board.ops.filter((o) => o.startsWith("run "))).toEqual(["run s1 2", "run s2 2"]);
+    // Now B is the newest run: "run it" replays it without the model.
+    const calls = r.decide.mock.calls.length;
+    r.s.onFinal("Run it.", true);
+    expect(r.board.ops.at(-1)).toBe("control s2 again");
+    expect(r.decide).toHaveBeenCalledTimes(calls);
+    // B off screen: A is the code on screen, and it has run: "run it" replays A.
+    r.board.list[1]!.inView = false;
+    r.s.onFinal("Run it.", true);
+    expect(r.board.ops.at(-1)).toBe("control s1 again");
+    // Both off screen: the newest code, B, is the newest run.
+    r.board.list[0]!.inView = false;
+    r.s.onFinal("Run it.", true);
+    expect(r.board.ops.at(-1)).toBe("control s2 again");
+  });
+
+  it("with no run on the board, those words are ordinary speech for the model", async () => {
+    const r = runRig([]);
+    r.s.onFinal("Next step.", true);
+    await settle();
+    expect(r.decide).toHaveBeenCalledTimes(1);
+    expect(r.board.ops).toEqual([]);
   });
 });

@@ -14,6 +14,7 @@ import type { Plan } from "@/board/plan";
 import { BoardSession } from "@/board/session";
 import { INK_WHERE, itemKey, PARTS_MAX, SENT, type Item } from "@/board/types";
 import { registry } from "@/library/registry";
+import { codeLayout } from "@/library/code";
 import { buildSketch } from "@/library/sketch";
 import { RateLimiter } from "@/server/guard";
 import { decideHandler } from "@/server/handlers";
@@ -480,6 +481,93 @@ describe("TldrawBoardPort", () => {
     };
   }
   const heading: Item = { kind: "note", style: "heading", text: "Forces" };
+
+  describe("code drawings", () => {
+    const LINES = ["s = []", "s.append(3)", "", "s.pop()"];
+    const code: Item = { kind: "code", title: "Stack", language: "Python", lines: LINES, notes: [{ line: 2, text: "push" }] };
+    const TRACE = { input: "push 3, pop", result: "empty", views: [{ id: "s", kind: "stack" as const, label: "s" }], steps: [
+      { line: 1, say: "empty", set: { s: { items: [], pairs: [], edges: [], marks: [] } } },
+      { line: 2, say: "3 on top", set: { s: { items: ["3"], pairs: [], edges: [], marks: [] } } },
+    ] };
+
+    it("builds a code shape: the program as data, sized by its layout, its lines as parts", () => {
+      const b = buildShape(code, "c")!;
+      const l = codeLayout({ title: "Stack", language: "Python", lines: LINES, notes: [{ line: 2, text: "push" }] });
+      expect(b.type).toBe("chalk-code");
+      expect(JSON.parse(String(b.props.payload))).toEqual({ title: "Stack", language: "Python", lines: LINES, notes: [{ line: 2, text: "push" }] });
+      expect([b.w, b.h, b.props.w, b.props.h, b.props.ai]).toEqual([l.w, l.h, l.w, l.h, true]);
+      expect(b.parts!.map((p) => p.id)).toEqual(["l1", "l2", "l4"]);
+      expect(b.parts![1]!.bbox).toEqual(l.lines[1]);
+    });
+
+    it("lists it as code with its lines; reads its program back; nothing else is code", () => {
+      const ed = fakeEditor();
+      const port = new TldrawBoardPort(ed as never, null, { now: () => 5 });
+      const id = port.create(code)!, other = port.create(heading)!;
+      expect(port.items()[0]).toMatchObject({ kind: "code", title: "Stack", parts: [{ id: "l1", label: "line 1: s = []" }, { id: "l2", label: "line 2: s.append(3)" }, { id: "l4", label: "line 4: s.pop()" }] });
+      expect(port.items()[0]!.runs).toBeUndefined();
+      expect(port.codeOf({ id, part: "l2" })).toEqual({ title: "Stack", language: "Python", lines: LINES, notes: [{ line: 2, text: "push" }] });
+      expect(port.codeOf({ id: other })).toBeNull();
+      expect(port.codeOf({ id: "shape:gone" })).toBeNull();
+      // A saved board's broken payload reads as no code.
+      ed.shapes.find((x) => x.id === id)!.props.payload = "{";
+      expect(port.codeOf({ id })).toBeNull();
+    });
+
+    it("starts a run: the steps checked again, the drawing grown at its scale, the run's start kept; what it covers moves aside", () => {
+      const ed = fakeEditor();
+      let t = 1000;
+      const port = new TldrawBoardPort(ed as never, null, { now: () => t });
+      const id = port.create(code)!;
+      const s = ed.shapes.find((x) => x.id === id)!;
+      s.props = { ...s.props, w: Number(s.props.w) * 2, h: Number(s.props.h) * 2 }; // made bigger by hand
+      const grown = codeLayout({ title: "Stack", language: "Python", lines: LINES, notes: [{ line: 2, text: "push" }], trace: TRACE });
+      // A drawing just right of where the run will reach.
+      const near: S = { id: "shape:near", type: "chalk-freeform", x: s.x + Number(s.props.w) + 40, y: s.y, props: { w: 100, h: 100, svg: "" }, meta: { origin: "ai", ai_kind: "shape", title: "near" } };
+      ed.shapes.push(near);
+      t = 2000;
+      expect(port.run({ id, part: "l1" }, TRACE as never)).toBe(true);
+      expect(JSON.parse(String(s.props.payload)).trace).toEqual(TRACE);
+      expect([s.props.w, s.props.h]).toEqual([grown.w * 2, grown.h * 2]);
+      expect(s.meta).toMatchObject({ base_w: grown.w, base_h: grown.h, run: { at: 2000, from: 0 } });
+      expect(near.x).toBeGreaterThanOrEqual(s.x + Number(s.props.w));
+      expect(port.items().find((x) => x.id === id)!.runs).toBe(true);
+      // A drawing from before sizes were kept: its scale is read against its own layout.
+      const old = port.create(code)!, o = ed.shapes.find((x) => x.id === old)!;
+      o.props = { ...o.props, w: Number(o.props.w) * 1.5, h: Number(o.props.h) * 1.5 };
+      delete o.meta.base_w;
+      expect(port.run({ id: old }, TRACE as never)).toBe(true);
+      expect(o.props.w).toBeCloseTo(grown.w * 1.5);
+      // Steps that don't fit its code, a drawing that is not code, or one that is gone: nothing happens.
+      expect(port.run({ id }, { ...TRACE, steps: TRACE.steps.map((x) => ({ ...x, line: 3 })) } as never)).toBe(false);
+      expect(port.run({ id: "shape:near" }, TRACE as never)).toBe(false);
+      expect(port.run({ id: "shape:gone" }, TRACE as never)).toBe(false);
+    });
+
+    it("steers a run by voice, kept out of undo; a control that changes nothing, or no run, is false; pointing stands in for an unstarted run", () => {
+      const ed = fakeEditor();
+      let t = 1000;
+      const port = new TldrawBoardPort(ed as never, null, { now: () => t, setTimeout: () => 0, clearTimeout: () => undefined });
+      const id = port.create(code)!;
+      expect(port.control({ id }, "next")).toBe(false); // no run yet
+      expect(port.control({ id: "shape:gone" }, "again")).toBe(false);
+      port.run({ id }, TRACE as never);
+      t = 1500;
+      expect(port.control({ id }, "pause")).toBe(true);
+      expect(ed.shapes.find((x) => x.id === id)!.meta.run).toEqual({ at: 1500, from: 0, paused: true });
+      expect(ed.run).toHaveBeenLastCalledWith(expect.any(Function), { history: "ignore" });
+      expect(port.control({ id }, "pause")).toBe(false);
+      expect(port.control({ id }, "next")).toBe(true);
+      expect(ed.shapes.find((x) => x.id === id)!.meta.run).toEqual({ at: 1500, from: 1, paused: true });
+      // A run state a saved board mangled: play starts over.
+      ed.shapes.find((x) => x.id === id)!.meta.run = "junk";
+      expect(port.control({ id }, "play")).toBe(true);
+      expect(ed.shapes.find((x) => x.id === id)!.meta.run).toEqual({ at: 1500, from: 0 });
+      const rings = ed.shapes.length;
+      expect(port.animate({ id }, "run")).toBe(true);
+      expect(ed.shapes.length).toBe(rings + 1); // the red ring
+    });
+  });
 
   it("creates AI shapes in reading order with meta, frames each one, and lists them oldest first", () => {
     const hand: S = { id: "shape:hand", type: "draw", x: 0, y: 0, props: { w: 100, h: 50 }, meta: {} };

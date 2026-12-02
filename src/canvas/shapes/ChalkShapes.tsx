@@ -16,6 +16,8 @@ import { exportInk, formulaExportSvg, formulaMarkup, freeformExportSvg, handExpo
 import { SHAPE_TYPES } from "./mapping";
 import { CHALK_SHAPE_PROPS } from "./schema";
 import { morphCss, morphSvg, OPENING, openingLookOf, openingSvg, type OpeningLook } from "@/demo/opening";
+import { codeLayout, codeMarkup, framePartsIn, type CodeFrame } from "@/library/code";
+import { readCode, readRun, runAt } from "@/board/trace";
 
 declare module "tldraw" {
   interface TLGlobalShapePropsMap {
@@ -24,6 +26,7 @@ declare module "tldraw" {
     "chalk-formula": { payload: string; w: number; h: number; ai: boolean };
     "chalk-hand": { text: string; w: number; h: number; fontPx: number; fontUrl: string; ai: boolean; seed: string };
     "chalk-freeform": { svg: string; w: number; h: number; ai: boolean };
+    "chalk-code": { payload: string; w: number; h: number; ai: boolean };
     "chalk-opening": { stage: string; text: string; fontPx: number; ink: string; underline: boolean; logo: string; w: number; h: number; seed: string };
   }
 }
@@ -34,6 +37,7 @@ type FormulaShape = TLShape<"chalk-formula">;
 type HandShape = TLShape<"chalk-hand">;
 type FreeformShape = TLShape<"chalk-freeform">;
 type OpeningShape = TLShape<"chalk-opening">;
+type CodeShape = TLShape<"chalk-code">;
 
 const inkVar = (ai: boolean) => (ai ? `var(--color-ai-ink, ${aiInkTint("#1C1D22")})` : "var(--color-ink, #1C1D22)");
 /** The drawing's meaning colour (meta.tone, set by the AI) or the normal ink. */
@@ -78,7 +82,7 @@ function MotionDefs() {
   );
 }
 
-abstract class BoxUtil<S extends ComponentShape | StickerShape | FormulaShape | HandShape | FreeformShape | OpeningShape> extends ShapeUtil<S> {
+abstract class BoxUtil<S extends ComponentShape | StickerShape | FormulaShape | HandShape | FreeformShape | OpeningShape | CodeShape> extends ShapeUtil<S> {
   override isAspectRatioLocked = () => true;
   override canResize = () => true;
   getGeometry(shape: S) { return box(shape.props.w, shape.props.h); }
@@ -256,5 +260,56 @@ export class OpeningShapeUtil extends BoxUtil<OpeningShape> {
   }
 }
 
+const reducedMotion = () => typeof window !== "undefined" && (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false);
+
+/**
+ * A code drawing: the program, and when it runs, the step showing now (runAt: from the run state and the clock
+ * alone, so Playback and the export show the same step). Each new step draws in its marker, caption and changed data.
+ */
+function CodeBody({ shape }: { shape: CodeShape }) {
+  const data = useMemo(() => readCode(shape.props.payload), [shape.props.payload]);
+  const runKey = JSON.stringify(shape.meta?.run ?? null);
+  const run = useMemo(() => readRun(JSON.parse(runKey)), [runKey]);
+  const [now, setNow] = useState(() => Date.now());
+  // A new run state (started, stepped, paused) shows at once; then the clock moves it on at each step's end.
+  useEffect(() => { queueMicrotask(() => setNow(Date.now())); }, [run]);
+  const at = data?.trace && run ? runAt(data.trace, run, now) : null;
+  const next = at?.next ?? null;
+  useEffect(() => {
+    if (next === null) return;
+    // At least the step's end: a timer can fire a few ms early (Firefox rounds its clock), and a clock read short of
+    // the end would keep the same step and the same end, so no new timer would ever be set and the run would stall.
+    const t = setTimeout(() => setNow(Math.max(Date.now(), next)), Math.max(0, next - Date.now()));
+    return () => clearTimeout(t);
+  }, [next]);
+  const step = at?.step ?? -1, done = at?.done ?? false, since = at?.since ?? 0;
+  const frame = useMemo<CodeFrame>(() => (step < 0 ? null : { step, done }), [step, done]);
+  const markup = useMemo(() => (data ? codeMarkup(data, frame) : ""), [data, frame]);
+  const drawRef = useDrawIn<SVGSVGElement>(shape.meta?.appear_at);
+  useEffect(() => {
+    if (!drawRef.current || !data || !frame) return;
+    return animatePartsIn(drawRef.current, framePartsIn(data, frame), drawInMode(since, Date.now(), reducedMotion()));
+  }, [drawRef, data, frame, since]);
+  if (!data) return <div role="img" aria-label="Code" style={{ width: shape.props.w, height: shape.props.h, border: "2px dashed var(--color-muted, #6B6F7B)" }} />;
+  const l = codeLayout(data);
+  const caption = data.trace && frame ? (frame.done ? data.trace.result : data.trace.steps[frame.step]!.say) : "";
+  return <svg ref={drawRef} width={shape.props.w} height={shape.props.h} viewBox={`0 0 ${l.w} ${l.h}`} role="img" aria-label={[`${data.title}${data.language ? ` (${data.language})` : ""}`, caption].filter(Boolean).join(": ")} style={{ color: inkOf(shape), overflow: "visible" }} dangerouslySetInnerHTML={{ __html: markup }} />;
+}
+
+export class CodeShapeUtil extends BoxUtil<CodeShape> {
+  static override type = SHAPE_TYPES.code;
+  static override props: RecordProps<CodeShape> = CHALK_SHAPE_PROPS[SHAPE_TYPES.code];
+  getDefaultProps(): CodeShape["props"] { return { payload: "", w: 320, h: 200, ai: true }; }
+  component(shape: CodeShape) { return <HTMLContainer><CodeBody shape={shape} /></HTMLContainer>; }
+  /** Export = the program, and once it has run, its result: the last step's data with the result caption. */
+  override toSvg(shape: CodeShape) {
+    const d = readCode(shape.props.payload);
+    if (!d) return null;
+    const l = codeLayout(d);
+    const f: CodeFrame = d.trace ? { step: d.trace.steps.length - 1, done: true } : null;
+    return <g transform={`scale(${shape.props.w / l.w} ${shape.props.h / l.h})`} color={toneHex(shape.meta?.tone) ?? exportInk(shape.props.ai)} dangerouslySetInnerHTML={{ __html: codeMarkup(d, f, 1) }} />;
+  }
+}
+
 /** Pass to <Tldraw shapeUtils={CHALK_SHAPE_UTILS} />. */
-export const CHALK_SHAPE_UTILS = [ComponentShapeUtil, StickerShapeUtil, FormulaShapeUtil, HandShapeUtil, FreeformShapeUtil, OpeningShapeUtil];
+export const CHALK_SHAPE_UTILS = [ComponentShapeUtil, StickerShapeUtil, FormulaShapeUtil, HandShapeUtil, FreeformShapeUtil, OpeningShapeUtil, CodeShapeUtil];

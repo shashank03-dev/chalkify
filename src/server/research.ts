@@ -46,11 +46,15 @@ export async function searchWeb(topic: string, d: Pick<ResearchDeps, "searchUrl"
   return askSearch(topic, d.fallbackUrl, d.fallbackKey, d.fetchFn).catch(() => []);
 }
 
-/** One search backend: Tavily (a basic search, 1 credit), else SearXNG behind its key gate. */
+/**
+ * One search backend: Tavily (a "fast" search, 1 credit like "basic"), else SearXNG behind its key gate.
+ * "fast" over "basic": measured 2026-12-04 on 8 new topics, median 0.77 s against 2.28 s (basic reached 2.99 s, near
+ * the 3 s cutoff) with notes as good. "ultra-fast" (0.35 s) put off-topic things in the notes for 2 of the 8.
+ */
 async function askSearch(topic: string, url: string, key: string, fetchFn: typeof fetch): Promise<SearchHit[]> {
   const signal = AbortSignal.timeout(RESEARCH.searchMs);
   const res = isTavily(url)
-    ? await fetchFn("https://api.tavily.com/search", { method: "POST", headers: { authorization: `Bearer ${key}`, "content-type": "application/json" }, body: JSON.stringify({ query: topic, max_results: RESEARCH.results, search_depth: "basic", topic: "general" }), signal })
+    ? await fetchFn("https://api.tavily.com/search", { method: "POST", headers: { authorization: `Bearer ${key}`, "content-type": "application/json" }, body: JSON.stringify({ query: topic, max_results: RESEARCH.results, search_depth: "fast", topic: "general" }), signal })
     : await fetchFn(`${url.replace(/\/+$/, "")}/search?format=json&q=${encodeURIComponent(topic)}`, { headers: { "x-search-key": key }, signal });
   if (!res.ok) return [];
   const body = (await res.json()) as { results?: { title?: unknown; url?: unknown; content?: unknown }[] };

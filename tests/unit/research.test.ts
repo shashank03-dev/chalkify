@@ -27,12 +27,12 @@ describe("searching the web", () => {
     expect(await searchWeb("x", { searchUrl: "http://s", searchKey: "K", fetchFn: (async () => Response.json({})) as never })).toEqual([]);
   });
 
-  it("asks Tavily (production) with a bearer key, a basic search and only the topic; its results are read the same way", async () => {
+  it("asks Tavily (production) with a bearer key, a fast search and only the topic; its results are read the same way", async () => {
     const f = vi.fn(async (url: string, init?: RequestInit) => {
       expect(url).toBe("https://api.tavily.com/search");
       expect(init!.method).toBe("POST");
       expect((init!.headers as Record<string, string>).authorization).toBe("Bearer tvly-K");
-      expect(JSON.parse(init!.body as string)).toEqual({ query: "The water cycle", max_results: RESEARCH.results, search_depth: "basic", topic: "general" });
+      expect(JSON.parse(init!.body as string)).toEqual({ query: "The water cycle", max_results: RESEARCH.results, search_depth: "fast", topic: "general" });
       return Response.json({ query: "The water cycle", answer: null, images: [], response_time: 1, ...hits });
     });
     for (const searchUrl of ["https://api.tavily.com", "https://api.tavily.com/"]) {

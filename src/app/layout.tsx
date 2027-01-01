@@ -6,9 +6,12 @@ import { introScript } from "@/components/site/Intro";
 import { en } from "@/i18n/en";
 import "@/styles/theme.css";
 
-const inter = Inter({ subsets: ["latin"], weight: ["400", "500", "600"], variable: "--font-inter", display: "swap" });
-const space = Space_Grotesk({ subsets: ["latin"], weight: ["600", "700"], variable: "--font-space-grotesk", display: "swap" });
-const mono = JetBrains_Mono({ subsets: ["latin"], variable: "--font-jetbrains-mono", display: "swap" });
+// The app's fonts. Not preloaded: every page would fetch them first, and on the landing page (which uses the site
+// fonts, src/components/site/fonts.ts) they only compete with its render-blocking CSS. The app's pages load them as
+// their CSS asks, shown in a fallback font until then (swap).
+const inter = Inter({ subsets: ["latin"], weight: ["400", "500", "600"], variable: "--font-inter", display: "swap", preload: false });
+const space = Space_Grotesk({ subsets: ["latin"], weight: ["600", "700"], variable: "--font-space-grotesk", display: "swap", preload: false });
+const mono = JetBrains_Mono({ subsets: ["latin"], variable: "--font-jetbrains-mono", display: "swap", preload: false });
 
 export const metadata: Metadata = {
   title: { default: BRAND.name, template: `%s · ${BRAND.name}` },

@@ -6,6 +6,8 @@ import { useEffect, useState } from "react";
 import { incoming } from "@/account/boardSync";
 import { TalkGate } from "@/components/account/TalkGate";
 import { useMe } from "@/components/account/Me";
+import { PageLoading } from "@/components/ui";
+import { en } from "@/i18n/en";
 import { talkOf } from "@/playback/media";
 import { BoardPage } from "./BoardPage";
 
@@ -23,6 +25,6 @@ export function BoardWithAccount() {
     void incoming(me.id, talk, window.localStorage).then((r) => done(r ?? undefined), () => done()).finally(() => clearTimeout(t));
     return () => { live = false; clearTimeout(t); };
   }, [me, talk]);
-  if (!doc.ready) return null;
+  if (!doc.ready) return <PageLoading label={en.board.loading} />;
   return <TalkGate talk={talk}><BoardPage initialDoc={doc.got} /></TalkGate>;
 }

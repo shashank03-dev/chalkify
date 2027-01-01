@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { saidAt, topicMarkers } from "@/playback/player";
+import { recordingLength, saidAt, topicMarkers } from "@/playback/player";
 import { Replay } from "@/playback/replay";
 
 describe("topicMarkers", () => {
@@ -19,5 +19,18 @@ describe("saidAt", () => {
     expect(saidAt(s, "shape:b", 0)).toBeNull();
     expect(saidAt(s, "shape:c", 0)).toBeNull();
     expect(saidAt(s, "shape:z", 0)).toBeNull();
+  });
+});
+
+describe("recordingLength", () => {
+  it("is the header's length when it is the longest", () => {
+    expect(recordingLength(120_000, [{ t: 0, k: "snapshot" }, { t: 30_000, k: "store" }])).toBe(120_000);
+  });
+  it("reaches the last event and the end of the sound when the header was written before them (mic never stopped)", () => {
+    expect(recordingLength(25_000, [{ t: 0, k: "snapshot" }, { t: 31_500, k: "store" }])).toBe(31_500);
+    expect(recordingLength(25_000, [{ t: 0, k: "snapshot" }], 118_000)).toBe(118_000);
+  });
+  it("is never negative", () => {
+    expect(recordingLength(0, [])).toBe(0);
   });
 });

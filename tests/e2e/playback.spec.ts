@@ -90,15 +90,40 @@ test("an export can be cancelled midway", async ({ page }) => {
   await expect(page.getByTestId("playback-download")).toBeEnabled();
 });
 
-test("no VideoEncoder: the download says why; playback still works", async ({ page }) => {
-  test.setTimeout(120_000);
+test("no VideoEncoder: the download is a WebM recorded as it plays, and the page says so", async ({ page }) => {
+  test.setTimeout(150_000);
   await recordTalk(page);
   await page.addInitScript(() => { delete (window as { VideoEncoder?: unknown }).VideoEncoder; });
+  await openPlayback(page);
+  const dl = page.waitForEvent("download", { timeout: 90_000 });
+  await page.getByTestId("playback-download").click();
+  const file = "test-results/playback.webm";
+  await (await dl).saveAs(file);
+  await expect(page.getByTestId("playback-note")).toContainText("WebM");
+  const p = JSON.parse(execFileSync("ffprobe", ["-v", "error", "-show_streams", "-show_format", "-of", "json", file], { encoding: "utf8" })) as { format: { format_name: string }; streams: { codec_type: string }[] };
+  expect(p.format.format_name).toContain("webm");
+  expect(p.streams.some((s) => s.codec_type === "video")).toBe(true);
+});
+
+test("neither VideoEncoder nor MediaRecorder: the download says why; playback still works", async ({ page }) => {
+  test.setTimeout(120_000);
+  await recordTalk(page);
+  await page.addInitScript(() => { delete (window as { VideoEncoder?: unknown }).VideoEncoder; delete (window as { MediaRecorder?: unknown }).MediaRecorder; });
   await openPlayback(page);
   await expect(page.getByTestId("playback-download")).toBeDisabled();
   await expect(page.getByTestId("playback-why")).toContainText("can't make videos");
   await page.getByTestId("playback-play").click();
   await expect.poll(async () => (await page.getByTestId("playback-time").textContent())!.split(" / ")[0]).not.toBe("0:00");
+});
+
+test("opened for one talk, Playback shows only that talk: it never asks for the list of the others", async ({ page }) => {
+  test.setTimeout(120_000);
+  await recordTalk(page);
+  const lists: string[] = [];
+  page.on("request", (r) => { if (new URL(r.url()).pathname === "/api/recordings") lists.push(r.url()); });
+  await openPlayback(page);
+  await expect(page.getByRole("combobox")).toHaveCount(0);
+  expect(lists).toEqual([]);
 });
 
 test("no AAC encoder: the sound is Opus, and the page says so", async ({ page }) => {

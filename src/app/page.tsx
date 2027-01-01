@@ -21,7 +21,7 @@ import { drawingSize } from "@/site/art";
 export const metadata: Metadata = {
   title: { absolute: `${BRAND.name}: ${BRAND.tagline}` },
   description: en.site.description,
-  openGraph: { title: `${BRAND.name}: ${BRAND.tagline}`, description: en.site.description, type: "website" },
+  openGraph: { title: `${BRAND.name}: ${BRAND.tagline}`, description: en.site.description, type: "website", siteName: BRAND.name },
 };
 export const viewport: Viewport = { themeColor: "#f6f8fc", colorScheme: "light" };
 

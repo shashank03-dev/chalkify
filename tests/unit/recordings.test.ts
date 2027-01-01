@@ -66,9 +66,24 @@ describe("recordings API", () => {
     expect(decodeChunk(new Uint8Array(await one.arrayBuffer()))).toEqual(chunk(0, 0, [1, 2, 3]));
     expect((await (await listRecordings(ada, { db })).json()).recordings).toEqual([{ ...head(), bytes: meta.bytes }]);
     await deleteRecording(at("t1", { method: "DELETE" }), ada, { db, store });
-    expect((await getRecording(at("t1"), ada, { db, store })).status).toBe(404);
+    expect(await (await getRecording(at("t1"), ada, { db, store })).json()).toEqual({ header: null, bytes: 0, chunks: [] });
     expect(store.files.size).toBe(0);
     expect(await storageUsed(db, "u1")).toBe(0);
+  });
+
+  it("a new board asks for its recording before the mic starts: an empty answer (200), not a 404", async () => {
+    const db = await seeded();
+    const res = await getRecording(at("fresh-talk"), ada, { db, store: memStore() });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ header: null, bytes: 0, chunks: [] });
+  });
+
+  it("the list can be scoped to one talk: only that talk's recording comes back", async () => {
+    const db = await seeded();
+    await putHeader(at("t1", { method: "PUT", body: JSON.stringify(head()) }), ada, { db });
+    await putHeader(at("t2", { method: "PUT", body: JSON.stringify({ ...head(), talk: "t2" }) }), ada, { db });
+    expect((await (await listRecordings(ada, { db })).json()).recordings).toHaveLength(2);
+    expect((await (await listRecordings(ada, { db }, "t2")).json()).recordings.map((h: { talk: string }) => h.talk)).toEqual(["t2"]);
   });
 
   it("a chunk can come before its header; it isn't listed until the header comes", async () => {
@@ -85,7 +100,9 @@ describe("recordings API", () => {
     const store = memStore();
     await putHeader(at("t1", { method: "PUT", body: JSON.stringify(head()) }), ada, { db });
     await putChunk(at("t1/0/0", { method: "PUT", body: (await encodeChunk(chunk(0, 0))) as BodyInit }), ada, { db, store, limit: 1e9 });
-    expect((await getRecording(at("t1"), bo, { db, store })).status).toBe(404);
+    // Someone else's talk reads exactly like one with no recording yet: nothing, and no hint that it exists.
+    expect(await (await getRecording(at("t1"), bo, { db, store })).json()).toEqual({ header: null, bytes: 0, chunks: [] });
+    expect((await (await listRecordings(bo, { db }, "t1")).json()).recordings).toEqual([]);
     expect((await getRecording(at("t1/0/0"), bo, { db, store })).status).toBe(404);
     await deleteRecording(at("t1", { method: "DELETE" }), bo, { db, store });
     expect((await getRecording(at("t1"), ada, { db, store })).status).toBe(200);

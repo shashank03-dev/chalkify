@@ -16,7 +16,7 @@ export const RECORD = { chunkMs: 5000, capMs: 2 * 3600_000, minFreeBytes: 50 * 1
 export type RecNotice = "rec_full" | "rec_cap" | "rec_failed" | "rec_no_audio";
 
 /** The audio, recorded in RECORD.chunkMs slices; null when this browser can't record it (no MediaRecorder). */
-export type AudioStart = (onData: (b: Blob) => void) => { mime: string; stop(): void } | null;
+export type AudioStart = (onData: (b: Blob) => void) => { mime: string; stop(): void | Promise<void> } | null;
 
 /** The audio formats tried, in order. */
 export const AUDIO_TYPES = ["audio/webm;codecs=opus", "audio/mp4"] as const;
@@ -39,7 +39,7 @@ export class Recorder {
   private buffer: Timed[] = [];
   private audio: Blob[] = [];
   private timer: unknown = null;
-  private mic: { mime: string; stop(): void } | null = null;
+  private mic: { mime: string; stop(): void | Promise<void> } | null = null;
   private lastCamera = -Infinity;
   private pendingCamera: Timed | null = null;
   private cameraTimer: unknown = null;
@@ -161,9 +161,9 @@ export class Recorder {
   async stop(): Promise<void> {
     if (!this.head) return;
     this.d.clock.clearTimeout(this.timer);
-    this.mic?.stop();
-    // MediaRecorder hands over its last slice after stop: give it a turn before the final write.
-    await Promise.resolve();
+    // MediaRecorder hands over its last slice after stop (media.ts resolves once it has): wait for it before the final
+    // write, or the last second of the voice is lost.
+    await this.mic?.stop();
     await this.flush(true);
     this.halt();
   }

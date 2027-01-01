@@ -43,10 +43,24 @@ test("a first board walks through listen, draw, point, take back and record, eac
   expect(c2!.y).toBeGreaterThan(menu!.y + menu!.height); // below the strip, pointing up at it
   await coach(page).getByRole("button", { name: "Start talking" }).click();
   await expect(coach(page)).toHaveCount(0);
+  await expect(page.getByTestId("mic-status")).toHaveAttribute("data-status", "listening"); // already on: left on
 
   await page.reload();
   await page.waitForFunction(() => !!(window as unknown as { __chalkEditor?: unknown }).__chalkEditor);
   await expect(coach(page)).toHaveCount(0);
+});
+
+test("Start talking at the end of a tour walked with Next starts listening", async ({ page }) => {
+  await fakeDeepgram(page);
+  await mockRoutes(page, []);
+  await page.goto("/board");
+  for (const step of ["mic", "marker", "arrow", "eraser"]) {
+    await expect(coach(page)).toHaveAttribute("data-step", step);
+    await coach(page).getByRole("button", { name: "Next" }).click();
+  }
+  await coach(page).getByRole("button", { name: "Start talking" }).click();
+  await expect(coach(page)).toHaveCount(0);
+  await expect(page.getByTestId("mic-status")).toHaveAttribute("data-status", "listening");
 });
 
 test("Next always works (a blocked mic never traps anyone); Skip and Escape end it for good; never in a clean recording", async ({ page }) => {

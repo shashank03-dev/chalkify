@@ -8,10 +8,12 @@ class FakeMR {
   static isTypeSupported(t: string) { return FakeMR.supported.has(t); }
   state = "inactive";
   ondataavailable: ((e: { data: Blob }) => void) | null = null;
+  onstop: (() => void) | null = null;
   started = 0;
   constructor(public stream: unknown, public o: { mimeType: string }) { FakeMR.last = this; }
   start(ms: number) { this.state = "recording"; this.started = ms; }
-  stop() { this.state = "inactive"; }
+  /** Like the browser: the last slice, then the stop event, a moment later. */
+  stop() { this.state = "inactive"; setTimeout(() => { this.ondataavailable?.({ data: new Blob(["end"]) }); this.onstop?.(); }, 1); }
 }
 
 describe("mediaAudio", () => {
@@ -29,6 +31,16 @@ describe("mediaAudio", () => {
     expect(FakeMR.last!.state).toBe("inactive");
     FakeMR.supported = new Set(["audio/mp4"]);
     expect(mediaAudio(() => stream, FakeMR as never)(() => undefined)!.mime).toBe("audio/mp4");
+  });
+  it("stopping resolves once the last slice has been handed over", async () => {
+    FakeMR.supported = new Set(["audio/webm;codecs=opus"]);
+    const got: string[] = [];
+    const a = mediaAudio(() => stream, FakeMR as never)((b) => void b.text().then((s) => got.push(s)))!;
+    const slices: Blob[] = [];
+    FakeMR.last!.ondataavailable = (e) => slices.push(e.data);
+    await a.stop();
+    expect(slices).toHaveLength(1);
+    await a.stop(); // already stopped: resolves at once
   });
   it("null with no MediaRecorder, no stream, or no format it can record", () => {
     expect(mediaAudio(() => stream, undefined)(() => undefined)).toBeNull();

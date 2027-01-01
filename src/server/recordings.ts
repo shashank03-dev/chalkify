@@ -51,8 +51,9 @@ const Header = z.object({
 });
 
 /** GET /api/recordings: their recordings' headers, newest first. */
-export async function listRecordings(who: SignedIn, d: Pick<RecDeps, "db">): Promise<Response> {
-  const rows = await d.db.select({ header: recording.header, bytes: recording.bytes }).from(recording).where(eq(recording.userId, who.id)).orderBy(desc(recording.createdAt));
+export async function listRecordings(who: SignedIn, d: Pick<RecDeps, "db">, talk?: string | null): Promise<Response> {
+  const mine = eq(recording.userId, who.id);
+  const rows = await d.db.select({ header: recording.header, bytes: recording.bytes }).from(recording).where(talk ? and(mine, eq(recording.talk, talk)) : mine).orderBy(desc(recording.createdAt));
   return json(200, { recordings: rows.filter((r) => (r.header as { startedAt?: unknown }).startedAt !== undefined).map((r) => ({ ...(r.header as object), bytes: r.bytes })) });
 }
 
@@ -102,7 +103,9 @@ export async function getRecording(req: Request, who: SignedIn, d: Pick<RecDeps,
   if (!p) return json(400, { error: "bad_path" });
   if (p.seg === undefined) {
     const [row] = await d.db.select().from(recording).where(and(eq(recording.userId, who.id), eq(recording.talk, p.talk)));
-    if (!row) return json(404, { error: "not_found" });
+    // No recording yet (a new board asks before its mic has started): nothing, not an error. Someone else's talk reads
+    // the same, so this never tells whether a talk exists.
+    if (!row) return json(200, { header: null, bytes: 0, chunks: [] });
     const chunks = await d.db.select({ seg: recordingChunk.seg, seq: recordingChunk.seq }).from(recordingChunk)
       .where(and(eq(recordingChunk.userId, who.id), eq(recordingChunk.talk, p.talk))).orderBy(asc(recordingChunk.seg), asc(recordingChunk.seq));
     return json(200, { header: row.header, bytes: row.bytes, chunks });

@@ -116,6 +116,15 @@ export function Loading({ label, className = "" }: { label: string; className?: 
   );
 }
 
+/** A whole page still loading (a client-only page, or the account check before it): never a blank screen. */
+export function PageLoading({ label }: { label: string }) {
+  return (
+    <div role="status" data-testid="page-loading" className="fixed inset-0 z-10 flex bg-paper">
+      <Loading label={label} />
+    </div>
+  );
+}
+
 /** Empty or not-found state with an optional action. */
 export function EmptyState({ icon, title, body, action, className = "" }: { icon?: ReactNode; title: ReactNode; body?: ReactNode; action?: ReactNode; className?: string }) {
   return (

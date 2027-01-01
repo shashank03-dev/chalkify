@@ -70,6 +70,12 @@ describe("the bowl", () => {
 });
 
 describe("Go", () => {
+  it("a setup whose board was opened is not offered as unfinished; one never opened is", () => {
+    const b = withTyped({ ...emptyBowl(), session: "talk-9" }, "How card payments work")!;
+    expect(draftOf(JSON.stringify(b))).toEqual({ n: 1, title: "How card payments work" });
+    expect(draftOf(JSON.stringify({ ...b, opened: true }))).toBeNull();
+  });
+
   it("a lesson: its roadmap and notes (with who is watching) wait for the board", () => {
     const s = mem(), l = mem();
     const b = setResult(addPieces(emptyBowl(), [piece("notes.md")]), lesson);

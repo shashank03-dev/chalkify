@@ -104,6 +104,10 @@ export function SetupPage() {
   // Words typed since the last pause are taken in now; the old result no longer matches them, so the board reads it all.
   const go = () => {
     const fresh = withTyped(b, typed);
+    // Saved now, not by the effect: the page is leaving. Back still finds it; home no longer lists it as unfinished.
+    const opened = { ...(fresh ?? b), opened: true };
+    saveBowl(window.sessionStorage, opened);
+    setB(opened);
     router.push(openBoard(window.sessionStorage, window.localStorage, fresh ? { ...fresh, result: null } : b, thinking || !!fresh));
   };
 

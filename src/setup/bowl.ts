@@ -27,6 +27,8 @@ export interface Bowl {
   history: Understood[];
   /** Pieces flagged as not fitting that they chose to keep. */
   kept: string[];
+  /** Go opened its board. Kept so Back returns to it whole, but it is no longer an unfinished setup. */
+  opened?: boolean;
 }
 export const emptyBowl = (make?: () => string): Bowl => ({ session: newSession(make), pieces: [], refused: [], result: null, history: [], kept: [] });
 
@@ -72,7 +74,7 @@ export function draftOf(raw: string | null): { n: number; title: string } | null
   if (!raw) return null;
   try {
     const b = JSON.parse(raw) as Partial<Bowl>;
-    if (!Array.isArray(b.pieces) || !b.pieces.length) return null;
+    if (b.opened || !Array.isArray(b.pieces) || !b.pieces.length) return null;
     const typed = b.pieces.find((p) => p.kind === "typed")?.text.split("\n")[0]?.trim();
     const title = b.result?.title?.trim() || (typed && typed.length > 60 ? `${typed.slice(0, 59).trimEnd()}…` : typed) || b.pieces[0]!.name;
     return { n: b.pieces.length, title };

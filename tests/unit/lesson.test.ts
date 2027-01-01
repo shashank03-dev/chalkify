@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isDefaultName, lessonTitle, renamed, TITLE_MAX } from "@/board/lesson";
+import { boardTitle, isDefaultName, lessonTitle, renamed, TITLE_MAX } from "@/board/lesson";
 
 const heading = (title: unknown, at: unknown) => ({ meta: { heading: true, title, appear_at: at } });
 
@@ -36,5 +36,18 @@ describe("renamed", () => {
     expect(renamed("  Forces  ", "Board 1")).toBe("Forces");
     expect(renamed("   ", "Board 2")).toBe("Board 2");
     expect(renamed("x".repeat(TITLE_MAX + 10), "Board 1")).toHaveLength(TITLE_MAX);
+  });
+});
+
+describe("boardTitle", () => {
+  it("a board with a name of its own keeps it", () => {
+    expect(boardTitle("Forces", "Newton's laws")).toBe("Forces");
+  });
+  it("a board with none yet takes the talk's topic from setup", () => {
+    expect(boardTitle(null, "Newton's laws")).toBe("Newton's laws");
+  });
+  it("no name and no topic: none (the strip says Untitled talk)", () => {
+    expect(boardTitle(null, null)).toBeNull();
+    expect(boardTitle(null, "   ")).toBeNull();
   });
 });

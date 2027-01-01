@@ -18,5 +18,10 @@ export function lessonTitle(pageName: string, shapes: TitleShape[]): string | nu
   return first ? String(first.meta.title).trim() : null;
 }
 
+/** The name the strip shows: the board's own (lessonTitle), else the talk's topic from setup, else none ("Untitled talk"). */
+export function boardTitle(own: string | null, topic: string | null | undefined): string | null {
+  return own ?? (topic?.trim().slice(0, TITLE_MAX) || null);
+}
+
 /** What a rename saves: the trimmed text, or the board's default name (so the heading names it again) when empty. */
 export const renamed = (text: string, fallback: string) => text.trim().slice(0, TITLE_MAX) || fallback;

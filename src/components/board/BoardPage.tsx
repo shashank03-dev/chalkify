@@ -33,7 +33,7 @@ import { CHALK_SHAPE_UTILS } from "@/canvas/shapes/ChalkShapes";
 import { en } from "@/i18n/en";
 import { MicPill } from "./MicPill";
 import { ActivityLine } from "./ActivityLine";
-import { BoardActions, LessonStrip, LightBoard } from "./LessonStrip";
+import { BoardActions, LessonStrip, LightBoard, TalkTopic } from "./LessonStrip";
 import { ThinkingMark } from "./ThinkingMark";
 import { RoadmapSection } from "./RoadmapSection";
 import { SidePanel } from "./SidePanel";
@@ -139,6 +139,8 @@ export function BoardPage({ initialDoc }: { initialDoc?: { document: unknown; ve
       setTimeout(() => setNotice((x) => (x === text ? null : x)), PACK_NOTICE_MS);
     },
   }));
+  // The topic setup gave the talk (a lesson's title), for the strip until the board has a name of its own.
+  const [notesTopic, setNotesTopic] = useState(() => notesFor(window.sessionStorage, talk)?.topic ?? null);
   const plan = useSyncExternalStore((fn) => roadmap.subscribe(fn), () => roadmap.get(), () => roadmap.get());
   // The panel's "minutes so far" line moves on its own; once a minute is enough.
   const [now, setNow] = useState(() => Date.now());
@@ -246,7 +248,7 @@ export function BoardPage({ initialDoc }: { initialDoc?: { document: unknown; ve
         if (!u?.kind || editorRef.current !== editor) return;
         const got = finishOnBoard(window.sessionStorage, window.localStorage, talk, u);
         if (got.roadmap) roadmap.set(got.roadmap as Roadmap);
-        if (got.notes) { notes = got.notes; sessionRef.current?.setNotes(got.notes.topic, got.notes.text); }
+        if (got.notes) { notes = got.notes; sessionRef.current?.setNotes(got.notes.topic, got.notes.text); setNotesTopic(got.notes.topic); }
         if (got.pack) { setDemo(true); void loadPack(got.pack); }
       });
     // Every mic frame also feeds the dock's waveform (read on the renderer's clock, not through React).
@@ -355,10 +357,12 @@ export function BoardPage({ initialDoc }: { initialDoc?: { document: unknown; ve
   return (
     <main id="main" aria-label={en.board.label} className="fixed inset-0">
       <BoardActions.Provider value={actions}>
-        <Tldraw licenseKey={licenseKey} persistenceKey={boardKey(me?.id, talk)} shapeUtils={CHALK_SHAPE_UTILS} onMount={onMount} hideUi={clean} components={COMPONENTS}>
-          <ThinkingMark at={session.thinkingAt} />
-          <LightBoard />
-        </Tldraw>
+        <TalkTopic.Provider value={plan.title || notesTopic}>
+          <Tldraw licenseKey={licenseKey} persistenceKey={boardKey(me?.id, talk)} shapeUtils={CHALK_SHAPE_UTILS} onMount={onMount} hideUi={clean} components={COMPONENTS}>
+            <ThinkingMark at={session.thinkingAt} />
+            <LightBoard />
+          </Tldraw>
+        </TalkTopic.Provider>
       </BoardActions.Provider>
       {!clean && !demo && <SidePanel sections={[{ id: "roadmap", title: plan.title || en.board.roadmap.title, body: <RoadmapSection roadmap={plan} now={now} /> }]} />}
       {/* Bottom centre: the tool bar is on the left and the lesson strip top left, so nothing ever sits under it. */}

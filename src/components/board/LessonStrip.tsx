@@ -18,7 +18,7 @@ import {
   useValue,
   type TLPageId,
 } from "tldraw";
-import { isDefaultName, lessonTitle, renamed, TITLE_MAX } from "@/board/lesson";
+import { boardTitle, isDefaultName, lessonTitle, renamed, TITLE_MAX } from "@/board/lesson";
 import { BRAND } from "@/config/brand";
 import { talkOf } from "@/playback/media";
 import { Library } from "./Library";
@@ -26,6 +26,8 @@ import { en } from "@/i18n/en";
 
 /** What the strip asks of the page: undo goes through the session, so it takes back the AI's last step like Z. */
 export const BoardActions = createContext<{ undo(): void }>({ undo: () => undefined });
+/** The talk's topic as setup named it (its roadmap's title, or the lesson's): the name of a board that has none yet. */
+export const TalkTopic = createContext<string | null>(null);
 
 const t = en.board.strip;
 const iconBtn =
@@ -34,6 +36,7 @@ const iconBtn =
 export function LessonStrip() {
   const editor = useEditor();
   const actions = useContext(BoardActions);
+  const topic = useContext(TalkTopic);
   const router = useRouter();
   const pages = useValue("pages", () => editor.getPages(), [editor]);
   const page = useValue("page", () => editor.getCurrentPage(), [editor]);
@@ -45,7 +48,7 @@ export function LessonStrip() {
   const cancelled = useRef(false);
   const input = useRef<HTMLInputElement>(null);
   const index = pages.findIndex((p) => p.id === page.id);
-  const title = titles[index] ?? null;
+  const title = boardTitle(titles[index] ?? null, topic);
 
   // tldraw takes Escape at the document and blurs the field (which would save). The window's capture phase runs
   // first, so the cancel is caught here while the field is open.

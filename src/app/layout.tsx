@@ -14,7 +14,11 @@ export const metadata: Metadata = {
   title: { default: BRAND.name, template: `%s · ${BRAND.name}` },
   description: BRAND.tagline,
   applicationName: BRAND.name,
-  metadataBase: new URL(`https://${BRAND.domain}`),
+  // Link previews need absolute image URLs on a host that serves this app. On Vercel that is the project's production
+  // address (a system variable Vercel sets itself); BRAND.domain is kept for builds elsewhere.
+  metadataBase: new URL(`https://${process.env.VERCEL_PROJECT_PRODUCTION_URL ?? BRAND.domain}`),
+  openGraph: { siteName: BRAND.name, type: "website" },
+  twitter: { card: "summary_large_image" },
 };
 
 export const viewport: Viewport = {

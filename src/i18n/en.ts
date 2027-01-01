@@ -358,6 +358,13 @@ export const en = {
   board: {
     label: "Board",
     loading: "Opening the board…",
+    /** The typed line and the sample talk, for when talking isn't possible (TypeBar.tsx). */
+    typed: {
+      label: "Type what you would say",
+      placeholder: "No mic? Type a line, then Enter",
+      sample: "Play sample talk",
+      stopSample: "Stop sample",
+    },
     start: "Start listening",
     stop: "Stop listening",
     retry: "Try again",

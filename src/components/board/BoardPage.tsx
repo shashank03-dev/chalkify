@@ -32,6 +32,7 @@ import { snapshotOf, tapEditor, type TapEditor } from "@/playback/tap";
 import { CHALK_SHAPE_UTILS } from "@/canvas/shapes/ChalkShapes";
 import { en } from "@/i18n/en";
 import { MicPill } from "./MicPill";
+import { TypeBar } from "./TypeBar";
 import { ActivityLine } from "./ActivityLine";
 import { BoardActions, LessonStrip, LightBoard, TalkTopic } from "./LessonStrip";
 import { ThinkingMark } from "./ThinkingMark";
@@ -276,6 +277,15 @@ export function BoardPage({ initialDoc }: { initialDoc?: { document: unknown; ve
     };
   }, [meter, roadmap, recorder, stream, talk, logLive, initialDoc, me]);
 
+  // A typed line, or one of the sample talk's, goes where a finished spoken sentence goes.
+  const sayLine = useCallback((text: string) => {
+    const s = sessionRef.current;
+    if (!s) return;
+    recorder.event({ k: "line", text });
+    s.onFinal(text, true);
+    s.onUtteranceEnd();
+  }, [recorder]);
+
   // Leaving the board with the mic still on (to Playback, home): the recording is written up to this moment, its last
   // chunk and the voice's last slice included, instead of ending at the last 5 s chunk.
   useEffect(() => () => void recorder.stop(), [recorder]);
@@ -367,6 +377,7 @@ export function BoardPage({ initialDoc }: { initialDoc?: { document: unknown; ve
       {!clean && !demo && <SidePanel sections={[{ id: "roadmap", title: plan.title || en.board.roadmap.title, body: <RoadmapSection roadmap={plan} now={now} /> }]} />}
       {/* Bottom centre: the tool bar is on the left and the lesson strip top left, so nothing ever sits under it. */}
       <div className="pointer-events-none absolute inset-x-0 bottom-2 z-[400] flex flex-col-reverse items-center gap-2 px-3">
+        {!clean && <TypeBar onLine={sayLine} />}
         <MicPill mic={mic} status={statusFor(mic, asr, session.thinking)} notice={notice} meter={meter} onStart={start} onStop={() => listenerRef.current?.stop()} />
         <ActivityLine activity={session.activity} />
       </div>

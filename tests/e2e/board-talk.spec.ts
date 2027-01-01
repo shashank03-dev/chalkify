@@ -12,6 +12,17 @@ test("a talk set up with a topic is named by it in the strip until the board has
   await expect(page.getByTestId("lesson-title")).toHaveText("How card payments work");
 });
 
+test("a new board shows that it is opening while the account is slow, and nothing it asks for is a 404", async ({ page }) => {
+  const missing: string[] = [];
+  page.on("response", (r) => { if (r.url().includes("/api/") && r.status() === 404) missing.push(`${r.status()} ${new URL(r.url()).pathname}`); });
+  await page.route("**/api/board/doc/**", async (route) => { await new Promise((r) => setTimeout(r, 1500)); await route.continue(); });
+  await page.goto(`/board?s=${TALK}-new-${Date.now()}`);
+  await expect(page.getByTestId("page-loading")).toBeVisible();
+  await expect(page.getByTestId("mic-toggle")).toBeVisible({ timeout: 20_000 });
+  await page.waitForTimeout(3000);
+  expect(missing).toEqual([]); // a new talk has no recording yet: that is an empty answer, not a missing one
+});
+
 test("a talk opened from setup leaves no unfinished setup behind on the home page", async ({ page }) => {
   await page.goto("/start/new");
   await page.getByTestId("drop-text").fill("How card payments work");

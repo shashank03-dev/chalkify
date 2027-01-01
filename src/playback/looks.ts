@@ -189,6 +189,26 @@ export async function rasterise(svg: string, w: number, h: number, scale: number
   }
 }
 
+/**
+ * tldraw's SVG of a shape Chalkify doesn't draw (ink.ts), as a bitmap. Not through a blob: URL or
+ * createImageBitmap(img) like rasterise: tldraw's SVG of typed text holds a <foreignObject>, and Chrome marks a canvas
+ * that drew one that way as tainted, so the MP4 encoder refused every frame after it ("VideoFrames can't be created
+ * from tainted sources", reproduced 2027-01-01 with a real recording). A data: URL drawn onto a canvas stays clean.
+ */
+export async function rasteriseInk(svg: string, w: number, h: number, scale: number): Promise<ImageBitmap> {
+  const img = new Image();
+  img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+  const W = Math.max(1, Math.round(w * scale)), H = Math.max(1, Math.round(h * scale));
+  try {
+    await img.decode();
+    const c = new OffscreenCanvas(W, H);
+    c.getContext("2d")!.drawImage(img, 0, 0, W, H);
+    return await createImageBitmap(c, { resizeWidth: W, resizeHeight: H });
+  } catch (e) {
+    throw new Error(`could not draw ink (${Math.round(w)}x${Math.round(h)} at ${scale}): ${(e as Error).message}`);
+  }
+}
+
 /** Bitmaps by look, kept until the cache passes `maxBytes` (oldest dropped first): memory stays flat on a long talk. */
 export class LookCache {
   private m = new Map<string, ImageBitmap>();

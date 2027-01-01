@@ -47,6 +47,14 @@ function rig(o: { estimate?: () => Promise<{ quota?: number; usage?: number }>; 
 const snap = () => ({ records: [], page: "page:1" });
 
 describe("Recorder", () => {
+  it("stopping waits for the audio's last slice before the final write, so the end of the voice is kept", async () => {
+    const x = rig({ audio: ((onData: (b: Blob) => void) => ({ mime: "audio/webm", stop: () => new Promise<void>((ok) => setTimeout(() => { onData(new Blob(["last"])); ok(); }, 5)) })) as AudioStart });
+    await x.r.start("talk", snap);
+    await x.r.stop();
+    const last = x.store.all.at(-1)!;
+    expect(new TextDecoder().decode(last.audio as ArrayBuffer)).toBe("last");
+  });
+
   it("starts with a snapshot, time-stamps every event in ms since the start, and writes a chunk every 5 s with the audio of that time", async () => {
     const x = rig();
     expect(await x.r.start("talk", snap)).toBe(true);

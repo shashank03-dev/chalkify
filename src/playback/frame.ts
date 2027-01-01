@@ -7,7 +7,7 @@ import { moveAt, morphAt, wiggleAt } from "@/canvas/animation/frameAt";
 import { MOTION } from "@/canvas/animation/motion";
 import type { Move } from "@/canvas/animation/meaning";
 import { DRAW_IN } from "@/canvas/animation/drawIn";
-import { codeFrameAt, LookCache, lookAt, lookSvg, markupOf, planOf, rasterise, type LookKey, type Markup } from "./looks";
+import { codeFrameAt, LookCache, lookAt, lookSvg, markupOf, planOf, rasterise, rasteriseInk, type LookKey, type Markup } from "./looks";
 import { framePartsIn } from "@/library/code";
 import { fitScreen, type Rec, type Scene } from "./replay";
 
@@ -58,7 +58,7 @@ export class FrameRenderer {
 
   /** Draws the board of `scene` into a W x H frame. */
   async draw(ctx: Ctx, s: Scene, W: number, H: number): Promise<void> {
-    const t = s.t, fit = fitScreen(s.screen, W, H);
+    const fit = fitScreen(s.screen, W, H);
     const cam = s.camera ?? { x: 0, y: 0, z: 1 };
     const k = cam.z * fit.k;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -67,24 +67,36 @@ export class FrameRenderer {
     this.placed = [];
     const shapes = [...s.records.values()].filter((l) => l.rec.typeName === "shape" && l.rec.parentId === s.page).sort((a, b) => (String(a.rec.index) < String(b.rec.index) ? -1 : 1));
     for (const { rec, ver, since } of shapes) {
-      const m = await this.markup(rec, ver);
-      const meta = (rec.meta ?? {}) as Record<string, unknown>;
-      let bmp: ImageBitmap, left: number, top: number, w: number, h: number;
-      if (m) {
-        left = (Number(rec.x) + cam.x) * k + fit.ox; top = (Number(rec.y) + cam.y) * k + fit.oy; w = m.w * k; h = m.h * k;
-        if (left > W || top > H || left + w < 0 || top + h < 0) continue; // off screen
-        const key = this.lookOf(m, meta, t, since, s);
-        const scale = bucket(k);
-        bmp = await this.cache.get(`${rec.id}@${ver}|${keyText(key)}|${scale}`, () => rasterise(lookSvg(m.svg, key, m), m.w, m.h, scale));
-      } else {
-        const f = await this.fallbackOf(rec, ver);
-        if (!f) { this.skipped.add(String(rec.type)); continue; }
-        left = (f.x + cam.x) * k + fit.ox; top = (f.y + cam.y) * k + fit.oy; w = f.w * k; h = f.h * k;
-        if (left > W || top > H || left + w < 0 || top + h < 0) continue;
-        const scale = bucket(k);
-        bmp = await this.cache.get(`${rec.id}@${ver}|ink|${scale}`, () => rasterise(f.svg, f.w, f.h, scale));
+      // One drawing that can't be drawn is left out of this frame; it never takes the rest of the board with it.
+      try {
+        await this.drawShape(ctx, s, rec, ver, since, cam, k, fit, W, H);
+      } catch {
+        this.skipped.add(String(rec.type));
       }
-      ctx.save();
+    }
+  }
+
+  private async drawShape(ctx: Ctx, s: Scene, rec: Rec, ver: number, since: number, cam: { x: number; y: number; z: number }, k: number, fit: { ox: number; oy: number }, W: number, H: number) {
+    const t = s.t;
+    const m = await this.markup(rec, ver);
+    const meta = (rec.meta ?? {}) as Record<string, unknown>;
+    let bmp: ImageBitmap, left: number, top: number, w: number, h: number;
+    if (m) {
+      left = (Number(rec.x) + cam.x) * k + fit.ox; top = (Number(rec.y) + cam.y) * k + fit.oy; w = m.w * k; h = m.h * k;
+      if (left > W || top > H || left + w < 0 || top + h < 0) return; // off screen
+      const key = this.lookOf(m, meta, t, since, s);
+      const scale = bucket(k);
+      bmp = await this.cache.get(`${rec.id}@${ver}|${keyText(key)}|${scale}`, () => rasterise(lookSvg(m.svg, key, m), m.w, m.h, scale));
+    } else {
+      const f = await this.fallbackOf(rec, ver);
+      if (!f) { this.skipped.add(String(rec.type)); return; }
+      left = (f.x + cam.x) * k + fit.ox; top = (f.y + cam.y) * k + fit.oy; w = f.w * k; h = f.h * k;
+      if (left > W || top > H || left + w < 0 || top + h < 0) return;
+      const scale = bucket(k);
+      bmp = await this.cache.get(`${rec.id}@${ver}|ink|${scale}`, () => rasteriseInk(f.svg, f.w, f.h, scale));
+    }
+    ctx.save();
+    try {
       for (const mo of this.o.reduced ? [] : s.motions) {
         if (mo.id !== rec.id || mo.part) continue;
         const css = ["pulse", "shake", "spin", "grow"].includes(mo.motion) ? moveAt(mo.motion as Move, t - mo.at) : null;
@@ -92,9 +104,10 @@ export class FrameRenderer {
       }
       ctx.globalAlpha = Number(rec.opacity ?? 1);
       ctx.drawImage(bmp, left, top, w, h);
+    } finally {
       ctx.restore();
-      if (meta.origin === "ai") this.placed.push({ id: rec.id, x: left, y: top, w, h });
     }
+    if (meta.origin === "ai") this.placed.push({ id: rec.id, x: left, y: top, w, h });
   }
 
   /** Which look a drawing has at t: a morph frame, a grow-in or draw-in step, flow dots, or a boil variant (with a wiggle). */

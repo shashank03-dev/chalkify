@@ -274,6 +274,10 @@ export function BoardPage({ initialDoc }: { initialDoc?: { document: unknown; ve
     };
   }, [meter, roadmap, recorder, stream, talk, logLive, initialDoc, me]);
 
+  // Leaving the board with the mic still on (to Playback, home): the recording is written up to this moment, its last
+  // chunk and the voice's last slice included, instead of ending at the last 5 s chunk.
+  useEffect(() => () => void recorder.stop(), [recorder]);
+
   // The waveform falls silent when the mic stops (no frames come to bring it down).
   useEffect(() => {
     if (mic !== "on") meter.reset();

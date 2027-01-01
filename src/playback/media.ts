@@ -2,7 +2,10 @@
 // is recording. Takes its browser APIs as arguments so it is testable without a browser.
 import { pickAudioType, RECORD, type AudioStart } from "./recorder";
 
-type MR = { isTypeSupported(t: string): boolean; new (s: MediaStream, o: { mimeType: string }): { state: string; ondataavailable: ((e: { data: Blob }) => void) | null; start(ms: number): void; stop(): void } };
+type MR = { isTypeSupported(t: string): boolean; new (s: MediaStream, o: { mimeType: string }): { state: string; ondataavailable: ((e: { data: Blob }) => void) | null; onstop: (() => void) | null; start(ms: number): void; stop(): void } };
+
+/** How long stopping waits for MediaRecorder's last slice before giving up on it. */
+export const LAST_SLICE_MS = 1000;
 
 /** The audio of the mic stream, in RECORD.audioSliceMs slices; null when there is no stream, no MediaRecorder or no format. */
 export function mediaAudio(stream: () => MediaStream | null, Recorder: MR | undefined = (globalThis as { MediaRecorder?: MR }).MediaRecorder): AudioStart {
@@ -13,7 +16,14 @@ export function mediaAudio(stream: () => MediaStream | null, Recorder: MR | unde
     const r = new Recorder(s, { mimeType: mime });
     r.ondataavailable = (e) => { if (e.data.size) onData(e.data); };
     r.start(RECORD.audioSliceMs);
-    return { mime, stop: () => { if (r.state !== "inactive") r.stop(); } };
+    // Resolves once the last slice has been handed over (its dataavailable comes before stop), or after LAST_SLICE_MS.
+    const stop = () => new Promise<void>((done) => {
+      if (r.state === "inactive") return done();
+      const t = setTimeout(done, LAST_SLICE_MS);
+      r.onstop = () => { clearTimeout(t); done(); };
+      r.stop();
+    });
+    return { mime, stop };
   };
 }
 

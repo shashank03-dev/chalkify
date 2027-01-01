@@ -22,7 +22,8 @@ import { codeFrameAt, inlineImages, lookAt, LookCache, lookSvg, markupOf, planOf
 import { stepMs, type Trace } from "@/board/trace";
 import { FrameRenderer } from "@/playback/frame";
 import { timelineAudio } from "@/playback/audio";
-import { exportSupport, exportVideo, VIDEO } from "@/playback/export";
+import { exportSupport, exportVideo, makeVideo, pickWebm, VIDEO } from "@/playback/export";
+import { INK_PAD, inkFallback, type InkEditor } from "@/playback/ink";
 import { Replay, type Rec } from "@/playback/replay";
 import type { Timed } from "@/playback/chunks";
 import { buildShape } from "@/board/tldrawPort";
@@ -308,22 +309,77 @@ describe("timelineAudio", () => {
   });
 });
 
+describe("the speaker's own ink in frames and videos", () => {
+  it("is drawn from tldraw's SVG with a margin, so a straight arrow (0 px tall) still has a size", async () => {
+    const put = vi.fn();
+    const ed: InkEditor = {
+      getPage: () => null, createPage: vi.fn(), store: { put },
+      getShapePageBounds: () => ({ x: 100, y: 50, w: 300, h: 0 }),
+      getSvgString: async (_ids, o) => ({ svg: "<svg/>", width: 300 + 2 * o.padding, height: 2 * o.padding }),
+    };
+    const f = await inkFallback(ed)({ id: "shape:arrow", typeName: "shape", type: "arrow", parentId: "page:1" });
+    expect(put).toHaveBeenCalledTimes(1);
+    expect(f).toEqual({ svg: "<svg/>", x: 100 - INK_PAD, y: 50 - INK_PAD, w: 300 + 2 * INK_PAD, h: 2 * INK_PAD });
+    expect(await inkFallback(null)({ id: "shape:x", typeName: "shape" })).toBeNull();
+  });
+
+  it("is rasterised through a data: URL (a blob: URL taints the canvas and the MP4 encoder refuses it)", async () => {
+    const srcs: string[] = [];
+    const decode = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "decode")!;
+    Object.defineProperty(HTMLImageElement.prototype, "decode", { configurable: true, value: function (this: HTMLImageElement) { srcs.push(this.src); return Promise.resolve(); } });
+    const ink: Rec = { id: "shape:t", typeName: "shape", type: "text", x: 0, y: 0, parentId: "page:1", index: "a1", props: {} };
+    const r = new FrameRenderer({ startedAt: 0, background: "#fff", fallback: async () => ({ svg: "<svg><foreignObject/></svg>", x: 0, y: 0, w: 40, h: 20 }) });
+    await r.draw(ctx2d() as never, new Replay([{ t: 0, k: "snapshot", records: [ink], page: "page:1" }]).at(0), 1280, 720);
+    Object.defineProperty(HTMLImageElement.prototype, "decode", decode);
+    expect(srcs).toHaveLength(1);
+    expect(srcs[0]!.startsWith("data:image/svg+xml")).toBe(true);
+    expect(r.skipped.size).toBe(0);
+  });
+
+  it("one drawing that can't be drawn is left out of the frame; the rest of the board still is", async () => {
+    const bad: Rec = { id: "shape:bad", typeName: "shape", type: "arrow", x: 0, y: 0, parentId: "page:1", index: "a1", props: {} };
+    const good = rec(diagram, "shape:good", { index: "a2" });
+    const r = new FrameRenderer({ startedAt: 0, background: "#fff", fallback: async () => { throw new Error("no svg"); } });
+    drawn.length = 0;
+    await r.draw(ctx2d() as never, new Replay([{ t: 0, k: "snapshot", records: [bad, good], page: "page:1", camera: { x: 0, y: 0, z: 1 } }]).at(0), 1280, 720);
+    expect([...r.skipped]).toEqual(["arrow"]);
+    expect(drawn.length).toBeGreaterThan(0);
+  });
+});
+
+describe("the WebM fallback", () => {
+  it("takes the first WebM format the browser records", () => {
+    expect(pickWebm((t) => t === "video/webm")).toBe("video/webm");
+    expect(pickWebm((t) => t.includes("vp9"))).toBe("video/webm;codecs=vp9,opus");
+    expect(pickWebm(() => false)).toBeNull();
+  });
+});
+
 describe("exportVideo", () => {
   const events = [{ t: 0, k: "snapshot", records: [rec(diagram, "shape:a")], page: "page:1", camera: { x: 0, y: 0, z: 1 } }];
 
-  it("support: Main H.264 and AAC here; Baseline, Opus or nothing elsewhere; no VideoEncoder says why", async () => {
-    expect(await exportSupport()).toEqual({ video: VIDEO.main, audio: "aac" });
+  it("support: Main H.264 and AAC here; Baseline, Opus or nothing elsewhere; no way to make a video says why", async () => {
+    expect(await exportSupport()).toEqual({ video: VIDEO.main, audio: "aac", webm: null });
     const g = globalThis as Record<string, unknown>;
     const ve = g.VideoEncoder, ae = g.AudioEncoder;
     g.VideoEncoder = { isConfigSupported: async (c: { codec: string }) => ({ supported: c.codec === VIDEO.baseline }) };
     g.AudioEncoder = { isConfigSupported: async (c: { codec: string }) => ({ supported: c.codec === "opus" }) };
-    expect(await exportSupport()).toEqual({ video: VIDEO.baseline, audio: "opus" });
+    expect(await exportSupport()).toEqual({ video: VIDEO.baseline, audio: "opus", webm: null });
     g.VideoEncoder = { isConfigSupported: async () => ({ supported: false }) };
     g.AudioEncoder = undefined;
-    expect(await exportSupport()).toEqual({ video: null, audio: null, why: "no_h264" });
+    expect(await exportSupport()).toEqual({ video: null, audio: null, webm: null, why: "no_video" });
     g.VideoEncoder = undefined;
-    expect(await exportSupport()).toEqual({ video: null, audio: null, why: "no_video_encoder" });
-    await expect(exportVideo({ events, startedAt: 0, durationMs: 100, background: "#fff" })).rejects.toThrow("no_video_encoder");
+    expect(await exportSupport()).toEqual({ video: null, audio: null, webm: null, why: "no_video" });
+    await expect(exportVideo({ events, startedAt: 0, durationMs: 100, background: "#fff" })).rejects.toThrow("no_h264");
+    await expect(makeVideo({ events, startedAt: 0, durationMs: 100, background: "#fff" })).rejects.toThrow("unsupported");
+    // No WebCodecs, but MediaRecorder on a canvas: the WebM fallback is offered instead of nothing.
+    const mr = g.MediaRecorder, cs = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, "captureStream");
+    g.MediaRecorder = { isTypeSupported: (t: string) => t === "video/webm;codecs=vp8,opus" };
+    Object.defineProperty(HTMLCanvasElement.prototype, "captureStream", { configurable: true, value: () => null });
+    expect(await exportSupport()).toEqual({ video: null, audio: null, webm: "video/webm;codecs=vp8,opus" });
+    g.MediaRecorder = mr;
+    if (cs) Object.defineProperty(HTMLCanvasElement.prototype, "captureStream", cs);
+    else delete (HTMLCanvasElement.prototype as { captureStream?: unknown }).captureStream;
     Object.assign(g, { VideoEncoder: ve, AudioEncoder: ae });
   });
 

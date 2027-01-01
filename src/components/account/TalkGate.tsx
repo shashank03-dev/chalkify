@@ -3,6 +3,8 @@
 // The account being slow or down never blocks the talk: after a short wait the board opens with what this browser has.
 import { useEffect, useState } from "react";
 import { hydrate, TalkMirror, type Stores } from "@/account/talkSync";
+import { PageLoading } from "@/components/ui";
+import { en } from "@/i18n/en";
 import { useMe } from "./Me";
 
 const WAIT_MS = 2500;
@@ -22,5 +24,5 @@ export function TalkGate({ talk, children }: { talk: string; children: React.Rea
     addEventListener("pagehide", leave);
     return () => { live = false; clearTimeout(t); mirror.stop(); removeEventListener("pagehide", leave); void mirror.tick(); };
   }, [talk, owner]);
-  return ready ? children : null;
+  return ready ? children : <PageLoading label={en.board.loading} />;
 }

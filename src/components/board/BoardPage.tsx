@@ -371,7 +371,7 @@ export function BoardPage({ initialDoc }: { initialDoc?: { document: unknown; ve
         <ActivityLine activity={session.activity} />
       </div>
       <RotateHint />
-      {touring && <Coach mic={mic === "on"} activity={session.activity} undone={session.notice === "undone" ? session.noticeId : 0} onDone={endTour} />}
+      {touring && <Coach mic={mic === "on"} activity={session.activity} undone={session.notice === "undone" ? session.noticeId : 0} onDone={endTour} onStart={start} />}
     </main>
   );
 }

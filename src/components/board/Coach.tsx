@@ -20,9 +20,9 @@ function targetBox(target: string): { x: number; y: number; w: number; h: number
 
 /**
  * `undone`: changes each time Z (or the strip's undo) takes a step back: that raises a notice, not an activity line, as
- * saying "scratch that" does.
+ * saying "scratch that" does. `onStart`: what the last button, Start talking, does when the mic is not already on.
  */
-export function Coach({ mic, activity, undone, onDone }: { mic: boolean; activity: Activity | null; undone: number; onDone: () => void }) {
+export function Coach({ mic, activity, undone, onDone, onStart }: { mic: boolean; activity: Activity | null; undone: number; onDone: () => void; onStart: () => void }) {
   const [step, setStep] = useState(0);
   const card = useRef<HTMLDivElement>(null);
   const [spot, setSpot] = useState<ReturnType<typeof cardSpot> | null>(null);
@@ -98,7 +98,7 @@ export function Coach({ mic, activity, undone, onDone }: { mic: boolean; activit
           {words.wait && <p className="mt-2 text-[12.5px] text-s-muted">{words.wait}</p>}
           <div className="mt-3 flex items-center justify-between gap-2">
             {!last ? <button type="button" onClick={finish} className="coach-skip">{t.skip}</button> : <span />}
-            <button type="button" autoFocus onClick={() => (last ? finish() : setStep(step + 1))} data-testid="coach-next" className="s-key coach-next">{last ? t.done : t.next}</button>
+            <button type="button" autoFocus onClick={() => { if (!last) return setStep(step + 1); finish(); if (!mic) onStart(); }} data-testid="coach-next" className="s-key coach-next">{last ? t.done : t.next}</button>
           </div>
         </div>
       </div>
